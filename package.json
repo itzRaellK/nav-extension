@@ -16,8 +16,64 @@
       {
         "command": "nextdev.helloWorld",
         "title": "Hello World"
+      },
+      {
+        "command": "nextdev.openChat",
+        "title": "Open NextDev",
+        "icon": {
+          "light": "resources/ndv-dark.svg",
+          "dark": "resources/ndv-light.svg"
+        }
+      },
+      {
+        "command": "nextdev.newChat",
+        "title": "New Chat",
+        "icon": "$(add)"
+      },
+      {
+        "command": "nextdev.chatHistory",
+        "title": "Chat History",
+        "icon": "$(history)"
       }
-    ]
+    ],
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "nextdev",
+          "title": "NextDev",
+          "icon": "resources/ndv-light.svg"
+        }
+      ]
+    },
+    "views": {
+      "nextdev": [
+        {
+          "id": "nextdev.chatView",
+          "name": "NextDev",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "nextdev.openChat",
+          "group": "navigation"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "nextdev.newChat",
+          "when": "view == nextdev.chatView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "nextdev.chatHistory",
+          "when": "view == nextdev.chatView",
+          "group": "navigation@2"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run package",
@@ -34,19 +90,22 @@
     "test": "vscode-test"
   },
   "devDependencies": {
-    "@types/vscode": "^1.125.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
-    "typescript-eslint": "^8.61.1",
-    "eslint": "^10.5.0",
+    "@types/vscode": "^1.125.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0",
     "esbuild": "^0.28.1",
+    "eslint": "^10.5.0",
     "npm-run-all": "^4.1.5",
     "typescript": "^6.0.3",
-    "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.0.0"
+    "typescript-eslint": "^8.61.1"
   },
   "overrides": {
     "diff": "^8.0.4",
     "serialize-javascript": "^7.0.6"
+  },
+  "dependencies": {
+    "@vscode/codicons": "^0.0.46-24"
   }
 }
