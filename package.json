@@ -137,6 +137,7 @@
                   "type": "string",
                   "enum": [
                     "chat",
+                    "context",
                     "coder",
                     "agent",
                     "review",
@@ -205,12 +206,29 @@
         "nextdev.navBrain.maxContextChunks": {
           "type": "number",
           "default": 5,
-          "markdownDescription": "Maximum number of NavBrain chunks injected into chat context."
+          "markdownDescription": "Maximum number of NavBrain reference chunks made available to the context pipeline."
         },
         "nextdev.navBrain.maxCharsPerChunk": {
           "type": "number",
           "default": 1400,
-          "markdownDescription": "Maximum characters per NavBrain chunk injected into chat context."
+          "markdownDescription": "Maximum characters per NavBrain reference chunk made available to the context pipeline."
+        },
+        "nextdev.context.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Use the first available configured model with the `context` capability to condense conversation history and NavBrain references. Falls back to the regular chat flow when no context model is configured."
+        },
+        "nextdev.context.recentMessageCount": {
+          "type": "number",
+          "default": 6,
+          "minimum": 1,
+          "markdownDescription": "Number of recent user and assistant messages preserved literally after context condensation."
+        },
+        "nextdev.context.maxInputChars": {
+          "type": "number",
+          "default": 30000,
+          "minimum": 4000,
+          "markdownDescription": "Approximate character budget for raw conversation, previous translated context and NavBrain references sent to the context condenser."
         }
       }
     },

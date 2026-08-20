@@ -15,11 +15,11 @@ ChatViewProvider
   ↓
 ModelRouter
   ↓
-AIProvider
+NavBrain References
   ↓
-ProviderFactory
+ContextCondenser (opcional, modelo com capability "context")
   ↓
-NvidiaProvider ou OllamaProvider
+AIProvider principal via ProviderFactory
   ↓
 ChatViewProvider
   ↓
@@ -45,6 +45,7 @@ mensagem renderizada
 - Contrato comum `AIProvider`.
 - Presets sugeridos de modelos e capacidades.
 - Configuração `nextdev.models` para modelos definidos pelo usuário.
+- Capability `context` para selecionar explicitamente o modelo condensador.
 - Roteador simples de modelo por intenção usando apenas modelos configurados.
 - Comandos para adicionar, remover e testar modelos.
 - Comando para editar modelo configurado, incluindo endpoint, API key, capacidades e limites.
@@ -58,7 +59,8 @@ mensagem renderizada
 - Timeout por modelo para evitar requisições presas.
 - Comando para parar resposta em andamento.
 - Settings Hub visual dentro da sidebar para modelos, providers, NavBrain e ações avançadas.
-- NavBrain local para indexar, gerar embeddings e buscar arquivos do workspace.
+- NavBrain local para localizar e manter referências navegáveis do workspace; a implementação inicial usa indexação, embeddings e busca para encontrar essas referências.
+- `ContextCondenser` com saída estruturada, histórico usuário/IA, contexto anterior, referências do NavBrain, mensagens recentes literais e fallback seguro.
 - Renderização básica de Markdown nas mensagens.
 - Tela inicial visual da Nav.
 
@@ -91,6 +93,65 @@ const response = await this.conversation.send({
 ```
 
 Assim, trocar NVIDIA por Ollama, Kimi ou outro provider não deve exigir mudanças relevantes na UI.
+
+## Separação entre NavBrain e contexto
+
+O NavBrain não é o contexto completo da Nav e não deve evoluir como um RAG absoluto responsável pelo contexto da conversa. Seu papel é servir como uma camada local e objetiva de referências do repositório: localizar arquivos, símbolos e trechos relacionados ao trabalho atual e manter links úteis para aquilo que o agente está lendo, discutindo ou modificando.
+
+Embeddings e busca semântica são mecanismos internos possíveis para descobrir essas referências, não a definição arquitetural do NavBrain. O resultado ideal é um conjunto quantificado, navegável e verificável de referências. Cada referência deve poder informar, quando disponível:
+
+- id estável;
+- arquivo, símbolo e intervalo de linhas;
+- link/URI para navegação;
+- trecho objetivo;
+- score de relevância ou posição no ranking;
+- motivo da relação com a tarefa;
+- indicador de atualização, versão ou hash da fonte.
+
+O score mede relevância para a consulta ou para o working set; ele não transforma uma inferência em fato. O arquivo referenciado continua sendo a fonte de verdade.
+
+O contexto geral será responsabilidade de uma camada separada. A decisão arquitetural é usar um modelo de linguagem dedicado, rápido e objetivo como **condensador/tradutor de contexto**. A entrada principal desse modelo é o histórico do chat: mensagens do usuário e respostas da própria IA. As referências quantificadas do NavBrain entram como material auxiliar sobre o repositório. O condensador combina essas fontes e produz um pacote curto, estruturado e adequado ao modelo principal ou aos modelos seguintes do workflow.
+
+Fluxo desejado:
+
+```text
+Histórico do chat
+  ├── mensagens do usuário
+  └── respostas da IA
+             +
+Estado do editor + observações das tools
+             +
+Referências quantificadas do NavBrain
+             ↓
+Context Orchestrator
+             ↓
+Modelo rápido condensador/tradutor
+             ↓
+Contexto preparado para o modelo seguinte
+             ↓
+Modelo principal / agente / reviewer
+```
+
+O tradutor de contexto não deve responder ao usuário nem operar o repositório. Sua função é preservar e condensar, de forma objetiva:
+
+- objetivo atual;
+- pedidos, correções e mudanças de direção do usuário;
+- respostas, decisões e compromissos assumidos pela IA;
+- decisões e restrições relevantes;
+- arquivos, símbolos e linhas em foco;
+- alterações e observações recentes;
+- fatos confirmados e incertezas;
+- pendências e próximo passo do workflow.
+
+O contexto traduzido é uma representação derivada, não uma nova fonte de verdade. Ele deve preservar ids de referência e proveniência para que os modelos seguintes possam voltar aos arquivos, linhas, mensagens ou observações originais quando precisarem confirmar algo. A tradução deve ser refeita ou invalidada quando suas entradas relevantes mudarem.
+
+Mensagens recentes e instruções críticas do usuário devem continuar disponíveis de forma literal. Mensagens antigas podem ser condensadas, mas o sistema deve preservar autoria, ordem, decisões, correções e restrições. Em caso de conflito, prevalecem as instruções originais aplicáveis e as mensagens mais recentes do usuário, não a interpretação produzida pelo condensador.
+
+**Estado atual:** a primeira versão funcional do condensador está implementada. Um modelo configurado com a capability `context` recebe o histórico disponível de mensagens do usuário e da IA, o contexto condensado anterior e as referências encontradas pelo NavBrain. Ele devolve um `TranslatedContext` estruturado; o modelo principal recebe esse resultado junto das mensagens recentes preservadas literalmente.
+
+O fluxo possui fallback seguro. Se não houver modelo com capability `context`, se o condensador falhar ou se sua resposta não for um JSON válido, a conversa continua pelo fluxo anterior com o histórico bruto. Falhas na obtenção de referências do NavBrain também não devem impedir a condensação do histórico nem a resposta principal.
+
+Ainda não existem um `ContextOrchestrator` separado do `ChatViewProvider`, referências estruturadas do NavBrain, ids/proveniência completos para cada mensagem, persistência do contexto entre sessões ou working set vivo do repositório.
 
 ## Modelos configuráveis
 
@@ -196,7 +257,7 @@ Observação: o health check aceita resposta vazia concluída em modelos locais 
 
 **Milestone: NavBrain Foundation**
 
-Objetivo concluído: criar a primeira base local do NavBrain, com indexação de arquivos do workspace, chunking, persistência em storage da extensão e busca lexical por trechos relevantes.
+Objetivo concluído: criar a primeira base local do NavBrain para localizar referências do workspace, com indexação, chunking, persistência em storage da extensão e busca lexical por trechos relevantes.
 
 Comandos atuais:
 
@@ -206,7 +267,7 @@ Comandos atuais:
 - `NavBrain: Semantic Search`
 - `NavBrain: Status`
 
-O NavBrain agora usa embeddings locais via Ollama e salva vetores em arquivos locais por workspace, sem vector DB externo.
+O NavBrain agora pode usar embeddings locais via Ollama para localizar referências relacionadas e salva vetores em arquivos locais por workspace, sem vector DB externo. Esses embeddings são um mecanismo de descoberta de referências, não o contexto geral do agente.
 
 Persistência:
 
@@ -226,15 +287,19 @@ Arquivos locais do índice:
 - `navbrain-vectors.json`: manifesto dos vetores.
 - `navbrain-vectors.bin`: vetores em `Float32Array`.
 
-Concluído: quando `nextdev.navBrain.enabled` está ativo e existem índice/vetores, o chat recupera chunks semânticos relevantes e injeta um bloco `NavBrain context` no system prompt.
+Concluído: quando `nextdev.navBrain.enabled` está ativo e existem índice/vetores, o chat recupera referências semanticamente relacionadas e injeta seus trechos em um bloco `NavBrain context` no system prompt. Essa injeção direta é a integração inicial e provisória; futuramente as referências devem entrar no `Context Orchestrator` antes de chegar ao modelo principal.
 
 **Milestone: NavBrain Local Embeddings**
 
-Objetivo concluído: adicionar embeddings locais via Ollama, vector store local em arquivo e busca semântica top K por workspace.
+Objetivo concluído: adicionar embeddings locais via Ollama, vector store local em arquivo e busca semântica top K para descoberta de referências por workspace.
 
 **Milestone: NavBrain Chat Context**
 
-Objetivo concluído: conectar busca semântica do NavBrain ao chat para enviar trechos relevantes do workspace automaticamente ao modelo principal.
+Objetivo concluído: criar uma primeira ponte entre as referências encontradas pelo NavBrain e o chat. Este marco não representa a arquitetura final de contexto.
+
+**Milestone: Context Condenser Foundation**
+
+Objetivo concluído: adicionar a capability `context`, selecionar explicitamente o primeiro modelo disponível com esse papel, condensar histórico usuário/IA + contexto anterior + referências do NavBrain em um contrato estruturado e entregar o resultado ao modelo principal junto das mensagens recentes literais. O fluxo mantém fallback para a conversa sem condensador.
 
 Settings de contexto:
 
@@ -245,33 +310,35 @@ Settings de contexto:
 ## Próximos marcos prováveis
 
 1. Consolidar a camada de conversa para reduzir lógica no `ChatViewProvider`.
-2. Adicionar compressão de contexto/memória da conversa.
-3. Validar empiricamente os modelos configurados pelo usuário com prompts de programação.
-4. Persistir estado da conversa e implementar histórico real.
-5. Melhorar loading visual e streaming de resposta.
-6. Adicionar seleção manual de provider/modelo.
-7. Evoluir para agente com tools.
+2. Extrair um `Context Orchestrator` para fora do `ChatViewProvider` e separar coleta, condensação e preparação do prompt.
+3. Transformar os resultados textuais do NavBrain em referências estruturadas, quantificadas e navegáveis.
+4. Adicionar ids/proveniência às mensagens e referências incluídas no `TranslatedContext`.
+5. Fazer o NavBrain manter referências do working set atual, não apenas resultados isolados de busca.
+6. Validar empiricamente fidelidade, latência e custo do condensador com diferentes modelos.
+7. Persistir conversa e contexto condensado para implementar histórico real.
+8. Melhorar loading visual e streaming de resposta.
+9. Evoluir para agente com tools.
 
 Visão futura:
 
 ```text
-Agent
-  ↓
-Conversation
-  ↓
-Tools
-  ├── readFile
-  ├── writeFile
-  ├── editFile
-  ├── searchFiles
-  ├── terminal
-  └── tests
-  ↓
-AIProvider
+Agent Runtime
+  ├── Conversation
+  ├── Context Orchestrator
+  │   ├── Context Translator LLM
+  │   └── NavBrain References
+  ├── Tools
+  │   ├── readFile
+  │   ├── writeFile
+  │   ├── editFile
+  │   ├── searchFiles
+  │   ├── terminal
+  │   └── tests
+  └── ModelRouter → AIProvider
 ```
 
 ## Prioridade atual
 
-O chat simples já está funcionando de ponta a ponta. A prioridade agora é estabilizar a arquitetura ao redor desse fluxo antes de adicionar camadas maiores como histórico completo, múltiplos providers, contexto de workspace, tools e agentes.
+O chat e o primeiro condensador já funcionam no mesmo fluxo. A prioridade agora é separar a orquestração de contexto do `ChatViewProvider`, estruturar as referências do NavBrain e validar a fidelidade do condensador antes de adicionar tools e autonomia ao agente.
 
-Com modelos configuráveis e roteamento por capacidade, a próxima prioridade prática é testar os modelos cadastrados com tarefas reais de programação e depois extrair a camada de conversa para preparar o agente.
+O modelo condensador é escolhido pela capability `context`; sem esse perfil, a Nav preserva o fluxo anterior. O próximo marco prático é testar modelos rápidos nesse papel e medir se objetivos, instruções, compromissos e referências sobrevivem corretamente entre turnos longos.

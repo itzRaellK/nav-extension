@@ -16,6 +16,7 @@ import { createAIProvider } from "../providers/providerFactory";
 
 const MODEL_CAPABILITIES: ModelCapability[] = [
   "chat",
+  "context",
   "coder",
   "agent",
   "review",

@@ -1,5 +1,6 @@
 export type ModelCapability =
   | "chat"
+  | "context"
   | "coder"
   | "agent"
   | "review"

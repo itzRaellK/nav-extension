@@ -16,6 +16,14 @@ import { NavBrainContextProvider } from "../core/navBrain/navBrainContext";
 import { getNavBrainContextOptions } from "../core/navBrain/navBrainContext";
 import { NavBrainStore } from "../core/navBrain/navBrainStore";
 import { getNavBrainWorkspaceStorage } from "../core/navBrain/navBrainWorkspaceStorage";
+import {
+  ContextCondenser,
+  formatTranslatedContext,
+} from "../core/context/contextCondenser";
+import {
+  PreparedContext,
+  TranslatedContext,
+} from "../core/context/contextTypes";
 
 type ChatWebviewMessage =
   | {
@@ -64,13 +72,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private chatSessionId = 0;
   private currentAbortController?: AbortController;
   private readonly modelRouter = new ModelRouter();
+  private readonly contextCondenser: ContextCondenser;
+  private translatedContext?: TranslatedContext;
   private activePanel: "chat" | "settings" = "chat";
 
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly secretStorage: SecretStorage,
     private readonly globalStorageUri: vscode.Uri,
-  ) {}
+  ) {
+    this.contextCondenser = new ContextCondenser(secretStorage);
+  }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.webviewView = webviewView;
@@ -104,6 +116,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.stopResponse();
     this.chatSessionId += 1;
     this.messages.length = 0;
+    this.translatedContext = undefined;
     this.isThinking = false;
 
     void this.postToWebview({
@@ -220,13 +233,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       });
 
       const navBrainContext = await this.getNavBrainContext(content);
+      const preparedContext = await this.prepareContext(
+        navBrainContext,
+        abortController.signal,
+      );
+      const modelContext = preparedContext
+        ? formatTranslatedContext(preparedContext.translatedContext)
+        : navBrainContext;
       const response = await provider.chat({
         messages: [
           {
             role: "system",
-            content: this.buildSystemPrompt(route.intent, navBrainContext),
+            content: this.buildSystemPrompt(route.intent, modelContext),
           },
-          ...this.messages,
+          ...(preparedContext?.recentMessages ?? this.messages),
         ],
         signal: abortController.signal,
       });
@@ -284,11 +304,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private buildSystemPrompt(
     intent: ModelIntent,
-    navBrainContext: string | undefined,
+    preparedContext: string | undefined,
   ): string {
     const basePrompt =
       "You are Nav, an AI programming assistant inside VS Code. The user is building and maintaining their own software project. Help with programming, architecture, debugging, refactoring, and implementation tasks. Be concise, practical, and specific.";
-    const contextPrompt = navBrainContext ? `\n\n${navBrainContext}` : "";
+    const contextPrompt = preparedContext ? `\n\n${preparedContext}` : "";
 
     if (intent === "agent") {
       return `${basePrompt} Think like an agent: produce clear plans, identify required tools or file operations, and separate proposed actions from explanation.${contextPrompt}`;
@@ -308,12 +328,47 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async getNavBrainContext(
     content: string,
   ): Promise<string | undefined> {
-    const workspaceStorage = getNavBrainWorkspaceStorage(this.globalStorageUri);
-    const navBrainContextProvider = new NavBrainContextProvider(
-      new NavBrainStore(workspaceStorage.storageUri),
-    );
+    try {
+      const workspaceStorage = getNavBrainWorkspaceStorage(this.globalStorageUri);
+      const navBrainContextProvider = new NavBrainContextProvider(
+        new NavBrainStore(workspaceStorage.storageUri),
+      );
 
-    return navBrainContextProvider.getContext(content);
+      return await navBrainContextProvider.getContext(content);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error.";
+      console.warn(`NavBrain reference fallback: ${message}`);
+      return undefined;
+    }
+  }
+
+  private async prepareContext(
+    repositoryReferences: string | undefined,
+    signal: AbortSignal,
+  ): Promise<PreparedContext | undefined> {
+    try {
+      const prepared = await this.contextCondenser.prepare({
+        messages: this.messages,
+        repositoryReferences,
+        previousContext: this.translatedContext,
+        signal,
+      });
+
+      if (prepared) {
+        this.translatedContext = prepared.translatedContext;
+      }
+
+      return prepared;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error.";
+
+      if (message === "Request canceled.") {
+        throw error;
+      }
+
+      console.warn(`Nav context condenser fallback: ${message}`);
+      return undefined;
+    }
   }
 
   private async handleSettingsAction(
