@@ -34,6 +34,14 @@
         "command": "nextdev.chatHistory",
         "title": "Chat History",
         "icon": "$(history)"
+      },
+      {
+        "command": "nextdev.setNvidiaApiKey",
+        "title": "Set NVIDIA API Key"
+      },
+      {
+        "command": "nextdev.testNvidia",
+        "title": "Test NVIDIA Connection"
       }
     ],
     "viewsContainers": {
@@ -106,6 +114,7 @@
     "serialize-javascript": "^7.0.6"
   },
   "dependencies": {
-    "@vscode/codicons": "^0.0.46-24"
+    "@vscode/codicons": "^0.0.46-24",
+    "openai": "^7.5.0"
   }
 }

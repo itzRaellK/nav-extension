@@ -1,10 +1,10 @@
 export function renderChatInputScript(): string {
   return `
         <script>
-            const vsode = acquireVsCodeApi();
+            const vscode = acquireVsCodeApi();
 
             const textarea = document.getElementById('chat-message');
-            const sendButton = document.getElementById('send-message-button);
+            const sendButton = document.getElementById('send-message-button');
 
             textarea.addEventListener('input', () => {
                 textarea.style.height = 'auto';
