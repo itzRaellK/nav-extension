@@ -7,6 +7,8 @@ export interface AIMessage {
 
 export interface AIChatRequest {
   messages: AIMessage[];
+  signal?: AbortSignal;
+  allowEmptyResponse?: boolean;
 }
 
 export interface AIChatResponse {

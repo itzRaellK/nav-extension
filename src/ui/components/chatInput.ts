@@ -4,7 +4,7 @@ export function renderChatInput(): string {
             <textarea
                 id="chat-message"
                 class="chat-input__textarea"
-                placeholder="Ask NextDev"
+                placeholder="Navegue com o Nav"
                 rows="1"
             ></textarea>
 
@@ -24,7 +24,7 @@ export function renderChatInput(): string {
                     id="send-message-button"
                     class="chat-input__send"
                     type="button"
-                    title="Send message"
+                    title="Send message with Enter"
                 >
                     <span class="codicon codicon-arrow-up"></span>
                 </button>

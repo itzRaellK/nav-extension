@@ -1,0 +1,132 @@
+export type ModelCapability =
+  | "chat"
+  | "coder"
+  | "agent"
+  | "review"
+  | "reasoning"
+  | "tool-use"
+  | "vision";
+
+export type ModelStatus = "available" | "deprecated" | "unavailable";
+export type ModelProvider = "nvidia" | "ollama" | (string & {});
+
+export interface ModelProfile {
+  id: string;
+  label: string;
+  provider: ModelProvider;
+  capabilities: ModelCapability[];
+  contextWindow?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+  status?: ModelStatus;
+  notes?: string;
+  requestOptions?: Record<string, unknown>;
+  endpoint?: string;
+  apiKeySecretKey?: string;
+}
+
+export const SUGGESTED_MODEL_PROFILES: ModelProfile[] = [
+  {
+    id: "poolside/laguna-xs-2.1",
+    label: "Laguna XS 2.1",
+    provider: "nvidia",
+    capabilities: ["chat", "coder", "agent", "reasoning", "tool-use"],
+    contextWindow: 262_144,
+    maxTokens: 8_192,
+    timeoutMs: 60_000,
+    status: "available",
+    notes:
+      "Primary coding model for software engineering, terminal-style tasks, and tool-oriented agent work.",
+    requestOptions: {
+      temperature: 1,
+      top_p: 0.95,
+    },
+  },
+  {
+    id: "nvidia/nemotron-3-ultra-550b-a55b",
+    label: "Nemotron 3 Ultra",
+    provider: "nvidia",
+    capabilities: ["chat", "agent", "review", "reasoning", "tool-use"],
+    contextWindow: 1_048_576,
+    maxTokens: 16_384,
+    timeoutMs: 60_000,
+    status: "available",
+    notes:
+      "Free NVIDIA endpoint candidate for analysis, planning, review, long-context reasoning, and heavier agent work.",
+    requestOptions: {
+      temperature: 1,
+      top_p: 1,
+    },
+  },
+  {
+    id: "nvidia/nemotron-3-super-120b-a12b",
+    label: "Nemotron 3 Super",
+    provider: "nvidia",
+    capabilities: ["chat", "agent", "review", "reasoning", "tool-use"],
+    contextWindow: 1_048_576,
+    maxTokens: 16_384,
+    timeoutMs: 60_000,
+    status: "available",
+    notes:
+      "Existing fallback for planning, long-context reasoning, and general assistant behavior.",
+    requestOptions: {
+      temperature: 1,
+      top_p: 1,
+    },
+  },
+  {
+    id: "minimaxai/minimax-m3",
+    label: "MiniMax M3",
+    provider: "nvidia",
+    capabilities: ["chat", "coder", "agent", "review", "reasoning", "tool-use"],
+    contextWindow: 1_048_576,
+    maxTokens: 16_384,
+    timeoutMs: 60_000,
+    status: "available",
+    notes:
+      "Free endpoint candidate for coding, reasoning, tool-calling, and large-context agent work.",
+    requestOptions: {
+      temperature: 0.7,
+      top_p: 0.95,
+    },
+  },
+  {
+    id: "moonshotai/kimi-k2.6",
+    label: "Kimi K2.6",
+    provider: "nvidia",
+    capabilities: ["chat", "coder", "agent", "review", "reasoning", "tool-use"],
+    maxTokens: 16_384,
+    timeoutMs: 60_000,
+    status: "available",
+    notes:
+      "Free endpoint candidate for long-horizon coding, agentic tool use, and general reasoning.",
+    requestOptions: {
+      temperature: 0.6,
+      top_p: 0.95,
+    },
+  },
+  {
+    id: "qwen2.5-coder:7b",
+    label: "Qwen 2.5 Coder 7B",
+    provider: "ollama",
+    capabilities: ["chat", "coder", "agent", "review", "reasoning"],
+    maxTokens: 4_096,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Local Ollama preset. Requires the model to be installed locally with ollama pull qwen2.5-coder:7b.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.3,
+      top_p: 0.9,
+      think: false,
+      keep_alive: "10m",
+    },
+  },
+];
+
+export function getSuggestedModelProfile(
+  modelId: string,
+): ModelProfile | undefined {
+  return SUGGESTED_MODEL_PROFILES.find((profile) => profile.id === modelId);
+}

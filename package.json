@@ -1,6 +1,6 @@
 {
   "name": "nextdev",
-  "displayName": "NextDev",
+  "displayName": "Nav",
   "description": "AI-powered coding assistant for Visual Studio Code with support for local and cloud models.",
   "version": "0.0.1",
   "engines": {
@@ -19,7 +19,7 @@
       },
       {
         "command": "nextdev.openChat",
-        "title": "Open NextDev",
+        "title": "Open Nav",
         "icon": {
           "light": "resources/ndv-dark.svg",
           "dark": "resources/ndv-light.svg"
@@ -28,7 +28,17 @@
       {
         "command": "nextdev.newChat",
         "title": "New Chat",
-        "icon": "$(add)"
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "nextdev.stopResponse",
+        "title": "Nav: Stop Response",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "nextdev.openSettings",
+        "title": "Nav: Settings",
+        "icon": "$(gear)"
       },
       {
         "command": "nextdev.chatHistory",
@@ -42,13 +52,173 @@
       {
         "command": "nextdev.testNvidia",
         "title": "Test NVIDIA Connection"
+      },
+      {
+        "command": "nextdev.testOllama",
+        "title": "Test Ollama Connection"
+      },
+      {
+        "command": "nextdev.addModel",
+        "title": "Nav: Add Model",
+        "icon": "$(server-process)"
+      },
+      {
+        "command": "nextdev.removeModel",
+        "title": "Nav: Remove Model",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "nextdev.editModel",
+        "title": "Nav: Edit Model",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "nextdev.testModels",
+        "title": "Nav: Test Models",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "nextdev.navBrainIndex",
+        "title": "NavBrain: Index Workspace",
+        "icon": "$(database)"
+      },
+      {
+        "command": "nextdev.navBrainSearch",
+        "title": "NavBrain: Search",
+        "icon": "$(search)"
+      },
+      {
+        "command": "nextdev.navBrainBuildEmbeddings",
+        "title": "NavBrain: Build Embeddings",
+        "icon": "$(symbol-numeric)"
+      },
+      {
+        "command": "nextdev.navBrainSemanticSearch",
+        "title": "NavBrain: Semantic Search",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "nextdev.navBrainStatus",
+        "title": "NavBrain: Status",
+        "icon": "$(info)"
       }
     ],
+    "configuration": {
+      "title": "Nav",
+      "properties": {
+        "nextdev.models": {
+          "type": "array",
+          "default": [],
+          "markdownDescription": "Models configured by the user for Nav. Models are tried in array order for matching capabilities.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "provider",
+              "capabilities"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Provider model ID."
+              },
+              "label": {
+                "type": "string",
+                "description": "Display name shown by Nav."
+              },
+              "provider": {
+                "type": "string",
+                "description": "Model provider, for example nvidia or ollama."
+              },
+              "capabilities": {
+                "type": "array",
+                "description": "Capabilities this model should be used for.",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "chat",
+                    "coder",
+                    "agent",
+                    "review",
+                    "reasoning",
+                    "tool-use",
+                    "vision"
+                  ]
+                }
+              },
+              "contextWindow": {
+                "type": "number",
+                "description": "Approximate input context window in tokens."
+              },
+              "maxTokens": {
+                "type": "number",
+                "description": "Maximum output tokens for this model."
+              },
+              "timeoutMs": {
+                "type": "number",
+                "description": "Request timeout in milliseconds for this model."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "available",
+                  "deprecated",
+                  "unavailable"
+                ],
+                "default": "available",
+                "description": "User-declared model status."
+              },
+              "notes": {
+                "type": "string",
+                "description": "User notes about this model."
+              },
+              "requestOptions": {
+                "type": "object",
+                "description": "Extra OpenAI-compatible request options passed to the provider."
+              },
+              "endpoint": {
+                "type": "string",
+                "description": "Optional provider endpoint, for example http://localhost:11434 for Ollama or an OpenAI-compatible base URL."
+              },
+              "apiKeySecretKey": {
+                "type": "string",
+                "description": "Secret Storage key used for this provider API key. Used by OpenAI-compatible custom providers."
+              }
+            }
+          }
+        },
+        "nextdev.navBrain.embeddingModel": {
+          "type": "string",
+          "default": "nomic-embed-text",
+          "markdownDescription": "Local Ollama embedding model used by NavBrain semantic search."
+        },
+        "nextdev.navBrain.ollamaEndpoint": {
+          "type": "string",
+          "default": "http://localhost:11434",
+          "markdownDescription": "Ollama endpoint used by NavBrain embeddings."
+        },
+        "nextdev.navBrain.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Enable NavBrain context retrieval for chat prompts when an index and embeddings are available."
+        },
+        "nextdev.navBrain.maxContextChunks": {
+          "type": "number",
+          "default": 5,
+          "markdownDescription": "Maximum number of NavBrain chunks injected into chat context."
+        },
+        "nextdev.navBrain.maxCharsPerChunk": {
+          "type": "number",
+          "default": 1400,
+          "markdownDescription": "Maximum characters per NavBrain chunk injected into chat context."
+        }
+      }
+    },
     "viewsContainers": {
       "secondarySidebar": [
         {
           "id": "nextdev",
-          "title": "NextDev",
+          "title": "Nav",
           "icon": "resources/ndv-light.svg"
         }
       ]
@@ -57,7 +227,7 @@
       "nextdev": [
         {
           "id": "nextdev.chatView",
-          "name": "NextDev",
+          "name": "Nav",
           "type": "webview"
         }
       ]
@@ -76,9 +246,14 @@
           "group": "navigation@1"
         },
         {
-          "command": "nextdev.chatHistory",
+          "command": "nextdev.stopResponse",
           "when": "view == nextdev.chatView",
           "group": "navigation@2"
+        },
+        {
+          "command": "nextdev.openSettings",
+          "when": "view == nextdev.chatView",
+          "group": "navigation@3"
         }
       ]
     }

@@ -11,6 +11,10 @@ export class SecretStorage {
     return this.storage.get(key);
   }
 
+  async delete(key: string): Promise<void> {
+    await this.storage.delete(key);
+  }
+
   async delet(key: string): Promise<void> {
     await this.storage.delete(key);
   }

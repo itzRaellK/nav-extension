@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { SecretStorage } from "../core/secretStorage";
-import { NvidiaProvider } from "../providers/nvidia/nvidiaProvider";
+import { getConfiguredModelProfiles } from "../core/userModelSettings";
+import { createAIProvider } from "../providers/providerFactory";
 
 export function registerTestNvidiaCommand(
   context: vscode.ExtensionContext,
@@ -20,17 +21,29 @@ export function registerTestNvidiaCommand(
         await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
-            title: "NextDev: Testing NVIDIA connection...",
+            title: "Nav: Testing NVIDIA connection...",
             cancellable: false,
           },
           async () => {
-            const provider = new NvidiaProvider(apiKey);
+            const modelProfile = getConfiguredModelProfiles().find(
+              (profile) =>
+                profile.provider === "nvidia" &&
+                (profile.status ?? "available") === "available",
+            );
+
+            if (!modelProfile) {
+              throw new Error(
+                "No available Nav model configured. Run Nav: Add Model.",
+              );
+            }
+
+            const provider = await createAIProvider(modelProfile, secretStorage);
 
             const response = await provider.chat({
               messages: [
                 {
                   role: "user",
-                  content: "Reply only with: NextDev NVIDIA connection OK",
+                  content: `Reply only with: Nav NVIDIA connection OK via ${modelProfile.label}`,
                 },
               ],
             });
