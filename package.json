@@ -213,10 +213,59 @@
           "default": 1400,
           "markdownDescription": "Maximum characters per NavBrain reference chunk made available to the context pipeline."
         },
+        "nextdev.navBrain.cacheTtlMs": {
+          "type": "number",
+          "default": 600000,
+          "minimum": 1000,
+          "markdownDescription": "Idle lifetime in milliseconds for the in-memory NavBrain index and vector cache. Reindexing invalidates derived vectors immediately."
+        },
+        "nextdev.navBrain.liveIndexing.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Incrementally update an existing NavBrain lexical index when supported workspace files are created, changed, deleted or renamed."
+        },
+        "nextdev.navBrain.liveIndexing.debounceMs": {
+          "type": "number",
+          "default": 750,
+          "minimum": 100,
+          "markdownDescription": "Debounce window used to batch workspace file changes before updating the NavBrain index."
+        },
+        "nextdev.navBrain.autoBootstrap.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Automatically create the initial NavBrain index and schedule embeddings when an eligible workspace opens. Manual actions remain available."
+        },
+        "nextdev.navBrain.autoEmbeddings.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Automatically rebuild NavBrain embeddings after bootstrap or after live lexical updates invalidate the previous vectors."
+        },
+        "nextdev.navBrain.autoEmbeddings.debounceMs": {
+          "type": "number",
+          "default": 30000,
+          "minimum": 1000,
+          "markdownDescription": "Idle delay before automatically rebuilding embeddings after workspace changes."
+        },
         "nextdev.context.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Use the first available configured model with the `context` capability to condense conversation history and NavBrain references. Falls back to the regular chat flow when no context model is configured."
+          "markdownDescription": "Condense conversation history and NavBrain references with the selected context model, or the first available model with the `context` capability when selection is automatic."
+        },
+        "nextdev.context.model": {
+          "type": "object",
+          "markdownDescription": "Optional exact model assigned to context condensation. When omitted, Nav uses the first available model with the `context` capability.",
+          "required": [
+            "id",
+            "provider"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            }
+          }
         },
         "nextdev.context.recentMessageCount": {
           "type": "number",
@@ -229,6 +278,25 @@
           "default": 30000,
           "minimum": 4000,
           "markdownDescription": "Approximate character budget for raw conversation, previous translated context and NavBrain references sent to the context condenser."
+        },
+        "nextdev.context.maxOutputTokens": {
+          "type": "number",
+          "default": 2048,
+          "minimum": 1,
+          "markdownDescription": "Maximum output tokens for the context condenser. The model profile limit still applies when it is lower."
+        },
+        "nextdev.context.temperature": {
+          "type": "number",
+          "default": 0.2,
+          "minimum": 0,
+          "maximum": 2,
+          "markdownDescription": "Sampling temperature used only while the selected model acts as the context condenser."
+        },
+        "nextdev.context.keepAlive": {
+          "type": "string",
+          "default": "10m",
+          "pattern": "^(?:-1|0|[0-9]+(?:ms|s|m|h))$",
+          "markdownDescription": "How long Ollama should keep the context model loaded, for example `10m`. Applied only to Ollama condensers."
         }
       }
     },
@@ -288,7 +356,8 @@
     "pretest": "npm run compile-tests && npm run compile && npm run lint",
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
-    "test": "vscode-test"
+    "test": "vscode-test",
+    "test:agent:e2e": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",

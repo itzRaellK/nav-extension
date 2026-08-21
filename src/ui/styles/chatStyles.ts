@@ -301,6 +301,335 @@ export function renderChatStyles(): string {
                 background: transparent;
             }
 
+            .chat-activity-dock {
+                flex: none;
+                max-height: min(52vh, 420px);
+                margin: 0 10px 7px;
+                overflow: auto;
+            }
+
+            .chat-activity-dock[hidden] {
+                display: none;
+            }
+
+            .chat-activity {
+                width: 100%;
+                margin: 0;
+                border: 0;
+                border-radius: 7px;
+                overflow: hidden;
+                color: var(--vscode-descriptionForeground);
+                background: var(--vscode-editorWidget-background);
+                box-sizing: border-box;
+                animation: message-in 160ms ease-out both;
+            }
+
+            .chat-activity--leaving {
+                opacity: 0;
+                transform: translateY(5px);
+                transition: opacity 220ms ease, transform 220ms ease;
+            }
+
+            .chat-activity__progress {
+                position: relative;
+                display: block;
+                width: 100%;
+                height: 2px;
+                overflow: hidden;
+                background: color-mix(
+                    in srgb,
+                    var(--vscode-progressBar-background) 18%,
+                    transparent
+                );
+            }
+
+            .chat-activity__progress::after {
+                position: absolute;
+                inset: 0 auto 0 -38%;
+                width: 38%;
+                background: var(--vscode-progressBar-background);
+                content: "";
+                animation: nav-activity-progress 1.15s ease-in-out infinite;
+            }
+
+            .chat-activity:not(.chat-activity--running) .chat-activity__progress {
+                display: none;
+            }
+
+            .chat-activity__header {
+                display: grid;
+                grid-template-columns: 18px minmax(0, 1fr) 16px;
+                align-items: center;
+                gap: 7px;
+                width: 100%;
+                min-height: 38px;
+                padding: 6px 8px;
+                border: 0;
+                color: inherit;
+                background: transparent;
+                text-align: left;
+                cursor: pointer;
+            }
+
+            .chat-activity__header:hover {
+                background: var(--vscode-toolbar-hoverBackground);
+            }
+
+            .chat-activity__header:focus-visible {
+                outline: 1px solid var(--vscode-focusBorder);
+                outline-offset: -1px;
+            }
+
+            .chat-activity__header-icon {
+                color: var(--vscode-progressBar-background);
+            }
+
+            .chat-activity--completed .chat-activity__header-icon {
+                color: var(--vscode-testing-iconPassed, #73c991);
+            }
+
+            .chat-activity--failed .chat-activity__header-icon {
+                color: var(--vscode-errorForeground);
+            }
+
+            .chat-activity__heading,
+            .chat-activity__step-copy {
+                display: flex;
+                flex-direction: column;
+                min-width: 0;
+            }
+
+            .chat-activity__title,
+            .chat-activity__step-label {
+                overflow: hidden;
+                color: var(--vscode-foreground);
+                font-size: 12px;
+                font-weight: 500;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .chat-activity__summary,
+            .chat-activity__step-detail {
+                margin-top: 1px;
+                overflow: hidden;
+                font-size: 10px;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .chat-activity__chevron {
+                font-size: 10px;
+                transition: transform 120ms ease;
+            }
+
+            .chat-activity--collapsed .chat-activity__chevron {
+                transform: rotate(180deg);
+            }
+
+            .chat-activity__steps {
+                padding: 2px 8px 8px 12px;
+                border-top: 0;
+            }
+
+            .chat-activity__steps[hidden] {
+                display: none;
+            }
+
+            .chat-activity__step {
+                position: relative;
+                display: grid;
+                grid-template-columns: 16px minmax(0, 1fr);
+                align-items: start;
+                gap: 7px;
+                min-height: 27px;
+                padding-top: 7px;
+            }
+
+            .chat-activity__step:not(:last-child)::after {
+                position: absolute;
+                top: 22px;
+                bottom: -5px;
+                left: 7px;
+                width: 1px;
+                background: var(--vscode-widget-border, var(--vscode-input-border));
+                content: "";
+            }
+
+            .chat-activity__step-icon {
+                margin-top: 1px;
+                color: var(--vscode-descriptionForeground);
+                font-size: 12px;
+            }
+
+            .chat-activity__step--running .chat-activity__step-icon {
+                color: var(--vscode-progressBar-background);
+            }
+
+            .chat-activity__step--completed .chat-activity__step-icon {
+                color: var(--vscode-testing-iconPassed, #73c991);
+            }
+
+            .chat-activity__step--failed .chat-activity__step-icon {
+                color: var(--vscode-errorForeground);
+            }
+
+            .chat-activity__step--waiting .chat-activity__step-icon {
+                color: var(--vscode-notificationsWarningIcon-foreground, #cca700);
+            }
+
+            .chat-activity-receipt {
+                width: 100%;
+                margin-top: 7px;
+                color: var(--vscode-descriptionForeground);
+            }
+
+            .chat-activity-receipt__trigger {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                padding: 2px 0;
+                border: 0;
+                color: inherit;
+                background: transparent;
+                font: inherit;
+                font-size: 10px;
+                cursor: pointer;
+            }
+
+            .chat-activity-receipt__trigger:hover {
+                color: var(--vscode-foreground);
+            }
+
+            .chat-activity-receipt__trigger .codicon {
+                color: var(--vscode-testing-iconPassed, #73c991);
+                font-size: 11px;
+            }
+
+            .chat-activity-receipt__details {
+                max-width: 560px;
+                margin-top: 4px;
+                padding: 3px 8px 8px;
+                border: 0;
+                border-radius: 7px;
+                background: var(--vscode-editorWidget-background);
+            }
+
+            .chat-activity-receipt__details[hidden] {
+                display: none;
+            }
+
+            .chat-activity-receipt__details .chat-activity__steps {
+                padding: 0;
+            }
+
+            .chat-approval {
+                margin: 9px 0 2px;
+                padding: 9px;
+                border: 1px solid var(--vscode-notificationsWarningIcon-foreground, #cca700);
+                border-radius: 6px;
+                background: var(--vscode-editor-background);
+            }
+
+            .chat-approval__heading {
+                display: flex;
+                align-items: flex-start;
+                gap: 7px;
+            }
+
+            .chat-approval__icon {
+                margin-top: 1px;
+                color: var(--vscode-notificationsWarningIcon-foreground, #cca700);
+            }
+
+            .chat-approval__copy {
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+                min-width: 0;
+                font-size: 11px;
+            }
+
+            .chat-approval__copy strong {
+                color: var(--vscode-foreground);
+                font-size: 12px;
+            }
+
+            .chat-approval__diff {
+                max-height: 240px;
+                margin: 9px 0;
+                padding: 7px 0;
+                overflow: auto;
+                border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+                border-radius: 4px;
+                color: var(--vscode-editor-foreground);
+                background: var(--vscode-textCodeBlock-background, var(--vscode-editor-background));
+                font-family: var(--vscode-editor-font-family);
+                font-size: 10px;
+                line-height: 1.45;
+            }
+
+            .chat-approval__diff-line {
+                display: block;
+                min-width: max-content;
+                padding: 0 7px;
+                white-space: pre;
+            }
+
+            .chat-approval__diff-line--added {
+                color: var(--vscode-gitDecoration-addedResourceForeground, #73c991);
+                background: var(--vscode-diffEditor-insertedLineBackground);
+            }
+
+            .chat-approval__diff-line--removed {
+                color: var(--vscode-gitDecoration-deletedResourceForeground, #f14c4c);
+                background: var(--vscode-diffEditor-removedLineBackground);
+            }
+
+            .chat-approval__actions {
+                display: flex;
+                justify-content: flex-end;
+                gap: 6px;
+            }
+
+            .chat-approval__button {
+                min-height: 25px;
+                padding: 3px 9px;
+                border: 1px solid transparent;
+                border-radius: 4px;
+                font: inherit;
+                font-size: 11px;
+                cursor: pointer;
+            }
+
+            .chat-approval__button--primary {
+                color: var(--vscode-button-foreground);
+                background: var(--vscode-button-background);
+            }
+
+            .chat-approval__button--primary:hover:not(:disabled) {
+                background: var(--vscode-button-hoverBackground);
+            }
+
+            .chat-approval__button--secondary {
+                border-color: var(--vscode-button-secondaryBackground);
+                color: var(--vscode-button-secondaryForeground);
+                background: var(--vscode-button-secondaryBackground);
+            }
+
+            .chat-approval__button:disabled {
+                cursor: default;
+                opacity: 0.65;
+            }
+
+            .chat-approval--approved {
+                border-color: var(--vscode-testing-iconPassed, #73c991);
+            }
+
+            .chat-approval--denied {
+                opacity: 0.72;
+            }
+
             .chat-status {
                 margin: 0 10px 8px;
                 color: var(--vscode-descriptionForeground);
@@ -317,6 +646,99 @@ export function renderChatStyles(): string {
                 border: 1px solid var(--vscode-input-border);
                 border-radius: 8px;
                 background: var(--vscode-input-background);
+                transition: border-color 120ms ease, box-shadow 120ms ease;
+            }
+
+            .chat-input--dragging {
+                border-color: var(--vscode-focusBorder);
+                box-shadow: 0 0 0 1px var(--vscode-focusBorder);
+            }
+
+            .chat-input__attachments,
+            .chat-message__attachments {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 5px;
+                min-width: 0;
+            }
+
+            .chat-input__attachments[hidden] {
+                display: none;
+            }
+
+            .chat-input__attachments {
+                margin-bottom: 8px;
+            }
+
+            .chat-message__attachments {
+                justify-content: flex-end;
+                max-width: 82%;
+                margin-top: 5px;
+            }
+
+            .repo-chip {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                max-width: 100%;
+                min-width: 0;
+                height: 22px;
+                padding: 0 6px;
+                border: 1px solid currentColor;
+                border-radius: 11px;
+                background: var(--vscode-editorWidget-background);
+                font-size: 11px;
+                line-height: 20px;
+                box-sizing: border-box;
+            }
+
+            .repo-chip__name {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .repo-chip__remove {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 16px;
+                height: 16px;
+                margin-right: -3px;
+                padding: 0;
+                border: 0;
+                border-radius: 50%;
+                color: inherit;
+                background: transparent;
+                cursor: pointer;
+            }
+
+            .repo-chip__remove:hover {
+                background: var(--vscode-toolbar-hoverBackground);
+            }
+
+            .repo-chip--source {
+                color: var(--vscode-charts-blue, #3794ff);
+            }
+
+            .repo-chip--test {
+                color: var(--vscode-testing-iconPassed, #73c991);
+            }
+
+            .repo-chip--docs {
+                color: var(--vscode-charts-purple, #b180d7);
+            }
+
+            .repo-chip--config {
+                color: var(--vscode-charts-orange, #d18616);
+            }
+
+            .repo-chip--folder {
+                color: var(--vscode-charts-yellow, #cca700);
+            }
+
+            .repo-chip--other {
+                color: var(--vscode-descriptionForeground);
             }
 
             .chat-input__textarea {
@@ -341,6 +763,13 @@ export function renderChatStyles(): string {
                 margin-top: 6px;
             }
 
+            .chat-input__actions {
+                display: flex;
+                align-items: center;
+                gap: 2px;
+                min-width: 0;
+            }
+
             .chat-input__action,
             .chat-input__send{
                 width: 24px;
@@ -361,6 +790,182 @@ export function renderChatStyles(): string {
 
             .chat-input__action:hover {
                 background: var(--vscode-toolbar-hoverBackground);
+            }
+
+            .chat-input__mode-toggle {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                height: 24px;
+                margin-left: 2px;
+                padding: 0 6px;
+                border: 1px solid transparent;
+                border-radius: 5px;
+                color: var(--vscode-descriptionForeground);
+                background: transparent;
+                font: inherit;
+                font-size: 11px;
+                cursor: pointer;
+            }
+
+            .chat-input__mode-toggle:hover {
+                color: var(--vscode-foreground);
+                background: var(--vscode-toolbar-hoverBackground);
+            }
+
+            .chat-input__mode-toggle:focus-visible {
+                border-color: var(--vscode-focusBorder);
+                outline: none;
+            }
+
+            .chat-input__mode-toggle[data-mode="agent"] {
+                color: var(--vscode-button-foreground);
+                background: var(--vscode-button-background);
+            }
+
+            .chat-input__model-picker {
+                position: relative;
+                min-width: 0;
+                margin-left: 2px;
+            }
+
+            .chat-input__model-trigger {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                max-width: min(156px, 34vw);
+                height: 24px;
+                padding: 0 6px;
+                overflow: hidden;
+                border: 1px solid transparent;
+                border-radius: 5px;
+                color: var(--vscode-descriptionForeground);
+                background: transparent;
+                font: inherit;
+                font-size: 11px;
+                cursor: pointer;
+            }
+
+            .chat-input__model-trigger:hover,
+            .chat-input__model-picker--open .chat-input__model-trigger {
+                color: var(--vscode-foreground);
+                background: var(--vscode-toolbar-hoverBackground);
+            }
+
+            .chat-input__model-trigger:focus-visible {
+                border-color: var(--vscode-focusBorder);
+                outline: none;
+            }
+
+            .chat-input__model-current {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .chat-input__model-trigger .codicon-chevron-up {
+                margin-left: auto;
+                font-size: 10px;
+                transition: transform 120ms ease;
+            }
+
+            .chat-input__model-picker--open .codicon-chevron-up {
+                transform: rotate(180deg);
+            }
+
+            .chat-model-menu {
+                position: absolute;
+                bottom: calc(100% + 7px);
+                left: 0;
+                z-index: 20;
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+                width: min(260px, calc(100vw - 40px));
+                max-height: min(330px, 55vh);
+                padding: 5px;
+                overflow-y: auto;
+                border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+                border-radius: 8px;
+                color: var(--vscode-dropdown-foreground);
+                background: var(--vscode-dropdown-background);
+                box-shadow: 0 8px 24px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.34));
+                box-sizing: border-box;
+            }
+
+            .chat-model-menu[hidden] {
+                display: none;
+            }
+
+            .chat-model-menu__option {
+                display: grid;
+                grid-template-columns: 18px minmax(0, 1fr) 16px;
+                align-items: center;
+                gap: 7px;
+                width: 100%;
+                min-height: 38px;
+                padding: 5px 7px;
+                border: 0;
+                border-radius: 5px;
+                color: var(--vscode-dropdown-foreground);
+                background: transparent;
+                text-align: left;
+                cursor: pointer;
+            }
+
+            .chat-model-menu__option:hover,
+            .chat-model-menu__option:focus-visible {
+                outline: none;
+                color: var(--vscode-list-activeSelectionForeground);
+                background: var(--vscode-list-hoverBackground);
+            }
+
+            .chat-model-menu__option[aria-selected="true"] {
+                color: var(--vscode-list-activeSelectionForeground);
+                background: var(--vscode-list-activeSelectionBackground);
+            }
+
+            .chat-model-menu__option:first-child {
+                margin-bottom: 3px;
+                box-shadow: 0 1px 0 var(--vscode-widget-border, var(--vscode-input-border));
+            }
+
+            .chat-model-menu__copy {
+                display: flex;
+                flex-direction: column;
+                min-width: 0;
+            }
+
+            .chat-model-menu__label,
+            .chat-model-menu__provider {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .chat-model-menu__label {
+                font-size: 12px;
+                font-weight: 500;
+            }
+
+            .chat-model-menu__provider {
+                margin-top: 1px;
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+            }
+
+            .chat-model-menu__option[aria-selected="true"] .chat-model-menu__provider {
+                color: inherit;
+                opacity: 0.75;
+            }
+
+            .chat-model-menu__check {
+                visibility: hidden;
+            }
+
+            .chat-model-menu__option[aria-selected="true"] .chat-model-menu__check {
+                visibility: visible;
             }
 
             .chat-input__send {
@@ -860,7 +1465,8 @@ export function renderChatStyles(): string {
                 line-height: 1.2;
             }
 
-            .settings-form-grid input {
+            .settings-form-grid input,
+            .settings-form-grid select {
                 width: 100%;
                 min-height: 28px;
                 padding: 4px 7px;
@@ -871,6 +1477,37 @@ export function renderChatStyles(): string {
                 font: inherit;
                 font-size: 12px;
                 box-sizing: border-box;
+            }
+
+            .settings-context-form {
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+                padding: 10px;
+                border: 1px solid var(--vscode-input-border);
+                border-radius: 6px;
+                background: var(--vscode-editorWidget-background);
+            }
+
+            .settings-context-form .settings-form-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .settings-window .settings-context-form .settings-form-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .settings-context-toggle {
+                display: flex;
+                align-items: center;
+                gap: 7px;
+                color: var(--vscode-foreground);
+                font-size: 12px;
+                font-weight: 600;
+            }
+
+            .settings-context-form .settings-actions {
+                grid-template-columns: minmax(0, 220px);
             }
 
             .settings-fieldset {
@@ -996,11 +1633,23 @@ export function renderChatStyles(): string {
                 }
             }
 
+            @keyframes nav-activity-progress {
+                from {
+                    left: -38%;
+                }
+
+                to {
+                    left: 100%;
+                }
+            }
+
             @media (prefers-reduced-motion: reduce) {
                 .boot-screen,
                 .boot-screen__content,
                 .boot-loader__dot,
-                .chat-message {
+                .chat-message,
+                .chat-activity,
+                .chat-activity__progress::after {
                     animation: none;
                     transition: none;
                 }

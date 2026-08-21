@@ -6,9 +6,20 @@ export function renderChatInputScript(): string {
             const bootScreen = document.getElementById('boot-screen');
             const messagesContainer = document.getElementById('chat-messages');
             const statusElement = document.getElementById('chat-status');
+            const activityDock = document.getElementById('chat-activity-dock');
             const textarea = document.getElementById('chat-message');
             const sendButton = document.getElementById('send-message-button');
             const chatInput = document.querySelector('.chat-input');
+            const attachmentList = document.getElementById('chat-attachment-list');
+            const attachButton = document.getElementById('attach-button');
+            const navBrainIndexButton = document.getElementById('navbrain-index-button');
+            const navBrainEmbeddingsButton = document.getElementById('navbrain-embeddings-button');
+            const chatModeToggle = document.getElementById('chat-mode-toggle');
+            const chatModeLabel = document.getElementById('chat-mode-label');
+            const chatModelPicker = document.getElementById('chat-model-picker');
+            const chatModelTrigger = document.getElementById('chat-model-trigger');
+            const chatModelLabel = document.getElementById('chat-model-label');
+            const chatModelMenu = document.getElementById('chat-model-menu');
             const settingsHub = document.getElementById('settings-hub');
             const settingsBackButton = document.getElementById('settings-back-button');
             const settingsStatus = document.getElementById('settings-status');
@@ -16,6 +27,16 @@ export function renderChatInputScript(): string {
             const settingsModelCount = document.getElementById('settings-model-count');
             const settingsModelList = document.getElementById('settings-model-list');
             const settingsProviderList = document.getElementById('settings-provider-list');
+            const settingsContextEnabled = document.getElementById('settings-context-enabled');
+            const contextSettingsForm = document.getElementById('context-settings-form');
+            const contextSettingsEnabled = document.getElementById('context-settings-enabled');
+            const contextSettingsModel = document.getElementById('context-settings-model');
+            const contextSettingsMaxOutput = document.getElementById('context-settings-max-output');
+            const contextSettingsTemperature = document.getElementById('context-settings-temperature');
+            const contextSettingsKeepAlive = document.getElementById('context-settings-keep-alive');
+            const contextSettingsRecentMessages = document.getElementById('context-settings-recent-messages');
+            const contextSettingsMaxInput = document.getElementById('context-settings-max-input');
+            const contextSettingsActiveModel = document.getElementById('context-settings-active-model');
             const settingsNavBrainEnabled = document.getElementById('settings-navbrain-enabled');
             const settingsNavBrainStatus = document.getElementById('settings-navbrain-status');
             const settingsNavItems = Array.from(document.querySelectorAll('[data-settings-section]'));
@@ -27,6 +48,18 @@ export function renderChatInputScript(): string {
             let currentStatusText = '';
             let currentStatusIsError = false;
             let activeSettingsSection = 'models';
+            let chatAttachments = [];
+            const persistedComposerState = vscode.getState() || {};
+            const chatModes = ['auto', 'chat', 'agent'];
+            let chatMode = chatModes.includes(persistedComposerState.chatMode)
+                ? persistedComposerState.chatMode
+                : 'auto';
+            let selectedModelsByMode = persistedComposerState.selectedModelsByMode || {};
+            let selectedChatModel = selectedModelsByMode[chatMode] ||
+                persistedComposerState.selectedChatModel || '';
+            let configuredChatModels = [];
+            const activityRuns = new Map();
+            const approvalCards = new Map();
 
             function resizeTextarea() {
                 textarea.style.height = 'auto';
@@ -320,6 +353,71 @@ export function renderChatInputScript(): string {
                 flushList();
             }
 
+            function getAttachmentIcon(kind) {
+                return {
+                    source: 'codicon-code',
+                    test: 'codicon-beaker',
+                    docs: 'codicon-book',
+                    config: 'codicon-settings-gear',
+                    folder: 'codicon-folder',
+                    other: 'codicon-file'
+                }[kind] || 'codicon-file';
+            }
+
+            function createAttachmentChip(attachment, removable) {
+                const chip = document.createElement('span');
+                chip.className = 'repo-chip repo-chip--' + attachment.kind;
+                chip.title = attachment.relativePath;
+
+                const icon = document.createElement('span');
+                icon.className = 'codicon ' + getAttachmentIcon(attachment.kind);
+
+                const name = document.createElement('span');
+                name.className = 'repo-chip__name';
+                name.textContent = attachment.name;
+                chip.append(icon, name);
+
+                if (removable) {
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.className = 'repo-chip__remove';
+                    remove.title = 'Remove ' + attachment.name;
+                    remove.setAttribute('aria-label', 'Remove ' + attachment.name);
+                    remove.dataset.attachmentUri = attachment.uri;
+
+                    const removeIcon = document.createElement('span');
+                    removeIcon.className = 'codicon codicon-close';
+                    remove.append(removeIcon);
+                    chip.append(remove);
+                }
+
+                return chip;
+            }
+
+            function renderAttachments() {
+                attachmentList.replaceChildren();
+
+                for (const attachment of chatAttachments) {
+                    attachmentList.append(createAttachmentChip(attachment, true));
+                }
+
+                attachmentList.hidden = chatAttachments.length === 0;
+            }
+
+            function mergeAttachments(items) {
+                const knownUris = new Set(chatAttachments.map((item) => item.uri));
+
+                for (const item of items) {
+                    if (!knownUris.has(item.uri) && chatAttachments.length < 12) {
+                        chatAttachments.push(item);
+                        knownUris.add(item.uri);
+                    }
+                }
+
+                renderAttachments();
+                textarea.focus();
+            }
+
             function appendMessage(message) {
                 const item = document.createElement('article');
                 item.className = 'chat-message chat-message--' + message.role;
@@ -329,6 +427,17 @@ export function renderChatInputScript(): string {
                 renderMarkdown(content, message.content);
 
                 item.append(content);
+
+                if (message.attachments?.length) {
+                    const attached = document.createElement('div');
+                    attached.className = 'chat-message__attachments';
+
+                    for (const attachment of message.attachments) {
+                        attached.append(createAttachmentChip(attachment, false));
+                    }
+
+                    item.append(attached);
+                }
                 messagesContainer.append(item);
 
                 hideBootScreen();
@@ -336,8 +445,361 @@ export function renderChatInputScript(): string {
                 scrollToBottom();
             }
 
+            function ensureActivityRun(runId, label) {
+                const existing = activityRuns.get(runId);
+
+                if (existing) {
+                    return existing;
+                }
+
+                const item = document.createElement('article');
+                item.className = 'chat-activity chat-activity--running chat-activity--collapsed';
+                item.dataset.activityRunId = runId;
+
+                const header = document.createElement('button');
+                header.type = 'button';
+                header.className = 'chat-activity__header';
+                header.setAttribute('aria-expanded', 'false');
+
+                const headerIcon = document.createElement('span');
+                headerIcon.className = 'codicon codicon-loading codicon-modifier-spin chat-activity__header-icon';
+
+                const heading = document.createElement('span');
+                heading.className = 'chat-activity__heading';
+
+                const title = document.createElement('span');
+                title.className = 'chat-activity__title';
+                title.textContent = label || 'Nav está trabalhando';
+
+                const summary = document.createElement('span');
+                summary.className = 'chat-activity__summary';
+                summary.textContent = 'Iniciando…';
+                heading.append(title, summary);
+
+                const chevron = document.createElement('span');
+                chevron.className = 'codicon codicon-chevron-up chat-activity__chevron';
+                header.append(headerIcon, heading, chevron);
+
+                const body = document.createElement('div');
+                body.className = 'chat-activity__steps';
+                body.hidden = true;
+                header.addEventListener('click', () => {
+                    const expanded = header.getAttribute('aria-expanded') === 'true';
+                    header.setAttribute('aria-expanded', String(!expanded));
+                    body.hidden = expanded;
+                    item.classList.toggle('chat-activity--collapsed', expanded);
+                });
+
+                const progress = document.createElement('span');
+                progress.className = 'chat-activity__progress';
+                progress.setAttribute('aria-hidden', 'true');
+
+                item.append(header, progress, body);
+                activityDock.replaceChildren(item);
+                activityDock.hidden = false;
+
+                const run = {
+                    item,
+                    header,
+                    headerIcon,
+                    title,
+                    summary,
+                    body,
+                    steps: new Map(),
+                    status: 'running',
+                    startedAt: performance.now()
+                };
+                activityRuns.set(runId, run);
+                hideBootScreen();
+                return run;
+            }
+
+            function getActivityStatusIcon(status) {
+                if (status === 'completed') {
+                    return 'codicon-check';
+                }
+
+                if (status === 'failed') {
+                    return 'codicon-error';
+                }
+
+                if (status === 'waiting') {
+                    return 'codicon-key';
+                }
+
+                return 'codicon-loading codicon-modifier-spin';
+            }
+
+            function updateActivity(activity) {
+                const run = ensureActivityRun(activity.runId);
+                let step = run.steps.get(activity.id);
+
+                if (!step) {
+                    const row = document.createElement('div');
+                    row.className = 'chat-activity__step';
+
+                    const icon = document.createElement('span');
+                    const copy = document.createElement('span');
+                    copy.className = 'chat-activity__step-copy';
+
+                    const label = document.createElement('span');
+                    label.className = 'chat-activity__step-label';
+
+                    const detail = document.createElement('span');
+                    detail.className = 'chat-activity__step-detail';
+                    copy.append(label, detail);
+                    row.append(icon, copy);
+                    run.body.append(row);
+
+                    step = { row, icon, label, detail };
+                    run.steps.set(activity.id, step);
+                }
+
+                step.row.className = 'chat-activity__step chat-activity__step--' + activity.status;
+                step.icon.className = 'codicon ' + getActivityStatusIcon(activity.status) + ' chat-activity__step-icon';
+                step.label.textContent = activity.label;
+                step.detail.textContent = activity.detail || '';
+                step.detail.hidden = !activity.detail;
+                run.summary.textContent = activity.status === 'running'
+                    ? activity.label.replace(/…$/, '')
+                    : run.steps.size + ' etapa(s)';
+
+                if (activity.status === 'waiting') {
+                    run.header.setAttribute('aria-expanded', 'true');
+                    run.body.hidden = false;
+                    run.item.classList.remove('chat-activity--collapsed');
+                }
+            }
+
+            function appendActivityReceipt(run, durationMs) {
+                const assistantMessages = messagesContainer.querySelectorAll(
+                    '.chat-message--assistant'
+                );
+                const assistantMessage = assistantMessages.item(
+                    assistantMessages.length - 1
+                );
+
+                if (!assistantMessage) {
+                    return;
+                }
+
+                const receipt = document.createElement('div');
+                receipt.className = 'chat-activity-receipt';
+
+                const trigger = document.createElement('button');
+                trigger.type = 'button';
+                trigger.className = 'chat-activity-receipt__trigger';
+                trigger.setAttribute('aria-expanded', 'false');
+
+                const icon = document.createElement('span');
+                icon.className = 'codicon codicon-check';
+
+                const label = document.createElement('span');
+                const durationLabel = durationMs < 1000
+                    ? Math.round(durationMs) + ' ms'
+                    : (durationMs / 1000).toFixed(1).replace('.0', '') + ' s';
+                label.textContent = run.steps.size + ' etapas · ' + durationLabel + ' · Ver detalhes';
+                trigger.append(icon, label);
+
+                const details = document.createElement('div');
+                details.className = 'chat-activity-receipt__details';
+                details.hidden = true;
+                const steps = run.body.cloneNode(true);
+                steps.hidden = false;
+                details.append(steps);
+
+                trigger.addEventListener('click', () => {
+                    const expanded = trigger.getAttribute('aria-expanded') === 'true';
+                    trigger.setAttribute('aria-expanded', String(!expanded));
+                    details.hidden = expanded;
+                    label.textContent = run.steps.size + ' etapas · ' + durationLabel +
+                        (expanded ? ' · Ver detalhes' : ' · Ocultar detalhes');
+                });
+
+                receipt.append(trigger, details);
+                assistantMessage.append(receipt);
+            }
+
+            function finishActivityRun(runId, status) {
+                const run = activityRuns.get(runId);
+
+                if (!run) {
+                    return;
+                }
+
+                run.status = status;
+                run.item.className = 'chat-activity chat-activity--' + status;
+                run.headerIcon.className = 'codicon chat-activity__header-icon ' + (
+                    status === 'completed'
+                        ? 'codicon-check'
+                        : status === 'canceled'
+                            ? 'codicon-debug-stop'
+                            : 'codicon-error'
+                );
+                run.title.textContent = status === 'completed'
+                    ? 'Trabalho concluído'
+                    : status === 'canceled'
+                        ? 'Trabalho interrompido'
+                        : 'A execução encontrou um erro';
+                run.summary.textContent = run.steps.size + ' etapa(s)';
+
+                for (const card of approvalCards.values()) {
+                    if (card.runId === runId && !card.resolved) {
+                        card.approve.disabled = true;
+                        card.deny.disabled = true;
+                    }
+                }
+
+                if (status === 'completed') {
+                    const durationMs = Math.max(0, performance.now() - run.startedAt);
+                    const durationLabel = durationMs < 1000
+                        ? Math.round(durationMs) + ' ms'
+                        : (durationMs / 1000).toFixed(1).replace('.0', '') + ' s';
+                    run.summary.textContent = run.steps.size + ' etapas · ' + durationLabel;
+                    appendActivityReceipt(run, durationMs);
+                    run.header.setAttribute('aria-expanded', 'false');
+                    run.body.hidden = true;
+                    run.item.classList.add('chat-activity--collapsed');
+
+                    window.setTimeout(() => {
+                        run.item.classList.add('chat-activity--leaving');
+                    }, 900);
+                    window.setTimeout(() => {
+                        if (activityDock.contains(run.item)) {
+                            activityDock.hidden = true;
+                            activityDock.replaceChildren();
+                        }
+                        activityRuns.delete(runId);
+                    }, 1250);
+                }
+
+                if (status === 'canceled') {
+                    window.setTimeout(() => {
+                        if (activityDock.contains(run.item)) {
+                            activityDock.hidden = true;
+                            activityDock.replaceChildren();
+                        }
+                        activityRuns.delete(runId);
+                    }, 1250);
+                }
+
+                scrollToBottom();
+            }
+
+            function appendDiffPreview(container, diff) {
+                const pre = document.createElement('pre');
+                pre.className = 'chat-approval__diff';
+
+                for (const line of diff.replace(/\\r\\n/g, '\\n').split('\\n')) {
+                    const row = document.createElement('span');
+                    row.className = 'chat-approval__diff-line';
+
+                    if (line.startsWith('+') && !line.startsWith('+++')) {
+                        row.classList.add('chat-approval__diff-line--added');
+                    }
+
+                    if (line.startsWith('-') && !line.startsWith('---')) {
+                        row.classList.add('chat-approval__diff-line--removed');
+                    }
+
+                    row.textContent = line || ' ';
+                    pre.append(row);
+                }
+
+                container.append(pre);
+            }
+
+            function showApprovalRequest(request) {
+                if (approvalCards.has(request.id)) {
+                    return;
+                }
+
+                const run = ensureActivityRun(request.runId);
+                const card = document.createElement('section');
+                card.className = 'chat-approval';
+
+                const heading = document.createElement('div');
+                heading.className = 'chat-approval__heading';
+
+                const icon = document.createElement('span');
+                icon.className = 'codicon codicon-shield chat-approval__icon';
+
+                const copy = document.createElement('span');
+                copy.className = 'chat-approval__copy';
+
+                const title = document.createElement('strong');
+                title.textContent = request.title;
+
+                const description = document.createElement('span');
+                description.textContent = request.description;
+                copy.append(title, description);
+                heading.append(icon, copy);
+                card.append(heading);
+
+                if (request.details) {
+                    appendDiffPreview(card, request.details);
+                }
+
+                const actions = document.createElement('div');
+                actions.className = 'chat-approval__actions';
+
+                const deny = document.createElement('button');
+                deny.type = 'button';
+                deny.className = 'chat-approval__button chat-approval__button--secondary';
+                deny.textContent = 'Negar';
+
+                const approve = document.createElement('button');
+                approve.type = 'button';
+                approve.className = 'chat-approval__button chat-approval__button--primary';
+                approve.textContent = request.risk === 'destructive'
+                    ? 'Autorizar ação destrutiva'
+                    : 'Autorizar edição';
+                actions.append(deny, approve);
+                card.append(actions);
+                run.body.append(card);
+                run.header.setAttribute('aria-expanded', 'true');
+                run.body.hidden = false;
+                run.item.classList.remove('chat-activity--collapsed');
+
+                const state = {
+                    runId: request.runId,
+                    card,
+                    approve,
+                    deny,
+                    resolved: false
+                };
+                approvalCards.set(request.id, state);
+
+                function decide(decision) {
+                    if (state.resolved) {
+                        return;
+                    }
+
+                    state.resolved = true;
+                    approve.disabled = true;
+                    deny.disabled = true;
+                    card.classList.add('chat-approval--' + decision);
+                    approve.textContent = decision === 'approved'
+                        ? 'Edição autorizada'
+                        : 'Não autorizado';
+                    vscode.postMessage({
+                        type: 'approvalDecision',
+                        id: request.id,
+                        decision
+                    });
+                }
+
+                deny.addEventListener('click', () => decide('denied'));
+                approve.addEventListener('click', () => decide('approved'));
+                scrollToBottom();
+            }
+
             function replaceMessages(messages) {
                 messagesContainer.replaceChildren();
+                activityDock.replaceChildren();
+                activityDock.hidden = true;
+                activityRuns.clear();
+                approvalCards.clear();
 
                 for (const message of messages) {
                     appendMessage(message);
@@ -350,11 +812,14 @@ export function renderChatInputScript(): string {
             function setBusy(isBusy, statusText) {
                 currentBusy = isBusy;
                 sendButton.disabled = isBusy;
+                const hasActiveActivity = Array.from(activityRuns.values()).some(
+                    (run) => run.status === 'running'
+                );
 
                 if (isBusy) {
                     clearStatusState();
                     currentStatusText = statusText || 'Nav is thinking...';
-                    statusElement.hidden = false;
+                    statusElement.hidden = hasActiveActivity;
                     statusElement.textContent = currentStatusText;
                 } else if (!statusElement.classList.contains('chat-status--error')) {
                     currentStatusText = '';
@@ -480,6 +945,7 @@ export function renderChatInputScript(): string {
                 }
 
                 renderProviderList(data.models);
+                renderContextSettings(data.context, data.models);
 
                 const navBrain = data.navBrain;
                 settingsNavBrainEnabled.textContent = navBrain.enabled ? 'On' : 'Off';
@@ -501,6 +967,58 @@ export function renderChatInputScript(): string {
                 ].filter(Boolean).join(' - ');
 
                 setSettingsStatus('', false);
+            }
+
+            function renderContextSettings(context, models) {
+                const contextModels = models.filter(
+                    (model) => model.capabilities.includes('context')
+                );
+                const automaticOption = document.createElement('option');
+                automaticOption.value = '';
+                automaticOption.textContent = 'Automatic — first context model';
+                contextSettingsModel.replaceChildren(automaticOption);
+
+                for (const model of contextModels) {
+                    const option = document.createElement('option');
+                    option.value = JSON.stringify({
+                        id: model.id,
+                        provider: model.provider
+                    });
+                    option.textContent = model.label + ' (' + model.provider + ')';
+                    contextSettingsModel.append(option);
+                }
+
+                const selectedValue = context.model
+                    ? JSON.stringify(context.model)
+                    : '';
+
+                if (
+                    selectedValue &&
+                    !Array.from(contextSettingsModel.options).some(
+                        (option) => option.value === selectedValue
+                    )
+                ) {
+                    const unavailableOption = document.createElement('option');
+                    unavailableOption.value = selectedValue;
+                    unavailableOption.textContent = context.model.id +
+                        ' (' + context.model.provider + ', unavailable)';
+                    contextSettingsModel.append(unavailableOption);
+                }
+
+                contextSettingsEnabled.checked = context.enabled;
+                contextSettingsModel.value = selectedValue;
+                contextSettingsMaxOutput.value = String(context.maxOutputTokens);
+                contextSettingsTemperature.value = String(context.temperature);
+                contextSettingsKeepAlive.value = context.keepAlive;
+                contextSettingsRecentMessages.value = String(context.recentMessageCount);
+                contextSettingsMaxInput.value = String(context.maxInputChars);
+                settingsContextEnabled.textContent = context.enabled ? 'On' : 'Off';
+                contextSettingsActiveModel.textContent = context.activeModel
+                    ? 'Active model: ' + context.activeModel.label +
+                        ' (' + context.activeModel.provider + ')'
+                    : contextModels.length
+                        ? 'No available model matches the current selection.'
+                        : 'Mark at least one configured model with the context capability.';
             }
 
             function renderProviderList(models) {
@@ -548,7 +1066,329 @@ export function renderChatInputScript(): string {
                 }
             }
 
+            function renderChatModels(models) {
+                configuredChatModels = models;
+                const availableModels = models.filter((model) => {
+                    const supportsResponse = model.capabilities.some(
+                        (capability) => ['chat', 'coder', 'agent', 'review'].includes(capability)
+                    );
+                    const supportsAgent = model.capabilities.some(
+                        (capability) => ['agent', 'tool-use'].includes(capability)
+                    );
+
+                    return (model.status || 'available') === 'available' &&
+                        supportsResponse &&
+                        (chatMode !== 'agent' || supportsAgent);
+                });
+                const validValues = new Set(['']);
+
+                for (const model of availableModels) {
+                    validValues.add(JSON.stringify({
+                        id: model.id,
+                        provider: model.provider
+                    }));
+                }
+
+                if (!validValues.has(selectedChatModel)) {
+                    selectedChatModel = '';
+                    selectedModelsByMode[chatMode] = '';
+                }
+
+                chatModelMenu.replaceChildren();
+
+                function appendModelOption(value, label, provider, isAutomatic) {
+                    const option = document.createElement('button');
+                    option.type = 'button';
+                    option.className = 'chat-model-menu__option';
+                    option.dataset.modelValue = value;
+                    option.setAttribute('role', 'option');
+                    option.setAttribute(
+                        'aria-selected',
+                        String(value === selectedChatModel)
+                    );
+
+                    const leadingIcon = document.createElement('span');
+                    leadingIcon.className = 'codicon ' + (
+                        isAutomatic ? 'codicon-wand' : 'codicon-server-process'
+                    );
+
+                    const copy = document.createElement('span');
+                    copy.className = 'chat-model-menu__copy';
+
+                    const title = document.createElement('span');
+                    title.className = 'chat-model-menu__label';
+                    title.textContent = label;
+                    copy.append(title);
+
+                    if (provider) {
+                        const meta = document.createElement('span');
+                        meta.className = 'chat-model-menu__provider';
+                        meta.textContent = provider;
+                        copy.append(meta);
+                    }
+
+                    const check = document.createElement('span');
+                    check.className = 'codicon codicon-check chat-model-menu__check';
+                    option.append(leadingIcon, copy, check);
+                    chatModelMenu.append(option);
+                }
+
+                appendModelOption('', 'Auto', 'Route by task capability', true);
+
+                for (const model of availableModels) {
+                    const value = JSON.stringify({
+                        id: model.id,
+                        provider: model.provider
+                    });
+                    appendModelOption(
+                        value,
+                        model.label,
+                        model.provider,
+                        false
+                    );
+                }
+
+                const selectedModel = availableModels.find(
+                    (model) => JSON.stringify({
+                        id: model.id,
+                        provider: model.provider
+                    }) === selectedChatModel
+                );
+                chatModelLabel.textContent = selectedModel?.label || 'Auto';
+            }
+
+            function renderChatMode() {
+                const modeIndex = chatModes.indexOf(chatMode);
+                const nextMode = chatModes[(modeIndex + 1) % chatModes.length];
+                const labels = {
+                    auto: 'Auto',
+                    chat: 'Chat',
+                    agent: 'Agent'
+                };
+                const icons = {
+                    auto: 'codicon-wand',
+                    chat: 'codicon-comment-discussion',
+                    agent: 'codicon-tools'
+                };
+                chatModeToggle.dataset.mode = chatMode;
+                chatModeToggle.setAttribute(
+                    'aria-label',
+                    'Current mode: ' + labels[chatMode] +
+                        '. Switch to ' + labels[nextMode] + ' mode'
+                );
+                chatModeToggle.title = 'Current mode: ' + labels[chatMode] +
+                    '. Click for ' + labels[nextMode] + ' mode';
+                chatModeToggle.querySelector('.codicon').className =
+                    'codicon ' + icons[chatMode];
+                chatModeLabel.textContent = labels[chatMode];
+            }
+
+            function setModelMenuOpen(isOpen) {
+                chatModelMenu.hidden = !isOpen;
+                chatModelTrigger.setAttribute('aria-expanded', String(isOpen));
+                chatModelPicker.classList.toggle(
+                    'chat-input__model-picker--open',
+                    isOpen
+                );
+            }
+
+            function addDraggedValue(values, value) {
+                if (typeof value !== 'string') {
+                    return;
+                }
+
+                const trimmed = value.trim();
+
+                if (
+                    trimmed.startsWith('file:') ||
+                    trimmed.startsWith('vscode-remote:') ||
+                    /^[a-zA-Z]:[\\\\/]/.test(trimmed)
+                ) {
+                    values.add(trimmed);
+                }
+            }
+
+            function collectJsonStrings(values, value) {
+                if (typeof value === 'string') {
+                    addDraggedValue(values, value);
+                    return;
+                }
+
+                if (Array.isArray(value)) {
+                    value.forEach((item) => collectJsonStrings(values, item));
+                    return;
+                }
+
+                if (value && typeof value === 'object') {
+                    Object.values(value).forEach(
+                        (item) => collectJsonStrings(values, item)
+                    );
+                }
+            }
+
+            function extractDraggedValues(dataTransfer) {
+                const values = new Set();
+                const types = Array.from(dataTransfer.types || []);
+
+                for (const type of types) {
+                    const payload = dataTransfer.getData(type);
+
+                    if (!payload) {
+                        continue;
+                    }
+
+                    if (type === 'text/uri-list' || type === 'text/plain') {
+                        payload.split(/\\r?\\n/).forEach(
+                            (line) => addDraggedValue(values, line)
+                        );
+                    }
+
+                    try {
+                        collectJsonStrings(values, JSON.parse(payload));
+                    } catch {
+                        addDraggedValue(values, payload);
+                    }
+                }
+
+                for (const file of Array.from(dataTransfer.files || [])) {
+                    addDraggedValue(values, file.path);
+                }
+
+                return Array.from(values);
+            }
+
             textarea.addEventListener('input', resizeTextarea);
+
+            chatModeToggle.addEventListener('click', () => {
+                selectedModelsByMode[chatMode] = selectedChatModel;
+                const modeIndex = chatModes.indexOf(chatMode);
+                chatMode = chatModes[(modeIndex + 1) % chatModes.length];
+                selectedChatModel = selectedModelsByMode[chatMode] || '';
+                renderChatMode();
+                renderChatModels(configuredChatModels);
+                vscode.setState({
+                    ...(vscode.getState() || {}),
+                    chatMode,
+                    selectedChatModel,
+                    selectedModelsByMode
+                });
+            });
+
+            chatModelTrigger.addEventListener('click', () => {
+                setModelMenuOpen(chatModelMenu.hidden);
+
+                if (!chatModelMenu.hidden) {
+                    chatModelMenu.querySelector('[aria-selected="true"]')?.focus();
+                }
+            });
+
+            chatModelMenu.addEventListener('click', (event) => {
+                const option = event.target instanceof Element
+                    ? event.target.closest('[data-model-value]')
+                    : undefined;
+
+                if (!option) {
+                    return;
+                }
+
+                selectedChatModel = option.dataset.modelValue || '';
+                selectedModelsByMode[chatMode] = selectedChatModel;
+                vscode.setState({
+                    ...(vscode.getState() || {}),
+                    selectedChatModel,
+                    selectedModelsByMode
+                });
+                chatModelLabel.textContent = option.querySelector(
+                    '.chat-model-menu__label'
+                )?.textContent || 'Auto';
+
+                for (const item of chatModelMenu.querySelectorAll('[role="option"]')) {
+                    item.setAttribute(
+                        'aria-selected',
+                        String(item === option)
+                    );
+                }
+
+                setModelMenuOpen(false);
+                textarea.focus();
+            });
+
+            document.addEventListener('click', (event) => {
+                if (!chatModelPicker.contains(event.target)) {
+                    setModelMenuOpen(false);
+                }
+            });
+
+            document.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape' && !chatModelMenu.hidden) {
+                    setModelMenuOpen(false);
+                    chatModelTrigger.focus();
+                }
+            });
+
+            attachButton.addEventListener('click', () => {
+                vscode.postMessage({ type: 'pickWorkspaceItems' });
+            });
+
+            navBrainIndexButton.addEventListener('click', () => {
+                statusElement.hidden = false;
+                statusElement.textContent = 'Reindexing NavBrain...';
+                vscode.postMessage({
+                    type: 'settingsAction',
+                    action: 'navBrainIndex'
+                });
+            });
+
+            navBrainEmbeddingsButton.addEventListener('click', () => {
+                statusElement.hidden = false;
+                statusElement.textContent = 'Building NavBrain embeddings...';
+                vscode.postMessage({
+                    type: 'settingsAction',
+                    action: 'navBrainBuildEmbeddings'
+                });
+            });
+
+            attachmentList.addEventListener('click', (event) => {
+                const button = event.target instanceof Element
+                    ? event.target.closest('[data-attachment-uri]')
+                    : undefined;
+
+                if (!button) {
+                    return;
+                }
+
+                chatAttachments = chatAttachments.filter(
+                    (item) => item.uri !== button.dataset.attachmentUri
+                );
+                renderAttachments();
+            });
+
+            for (const eventName of ['dragenter', 'dragover']) {
+                chatInput.addEventListener(eventName, (event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'copy';
+                    chatInput.classList.add('chat-input--dragging');
+                });
+            }
+
+            chatInput.addEventListener('dragleave', (event) => {
+                if (!chatInput.contains(event.relatedTarget)) {
+                    chatInput.classList.remove('chat-input--dragging');
+                }
+            });
+
+            chatInput.addEventListener('drop', (event) => {
+                event.preventDefault();
+                chatInput.classList.remove('chat-input--dragging');
+                const values = extractDraggedValues(event.dataTransfer);
+
+                if (values.length) {
+                    vscode.postMessage({
+                        type: 'resolveWorkspaceItems',
+                        values
+                    });
+                }
+            });
 
             settingsBackButton.addEventListener('click', () => {
                 vscode.postMessage({ type: 'showChat' });
@@ -590,20 +1430,57 @@ export function renderChatInputScript(): string {
                 });
             });
 
+            contextSettingsForm.addEventListener('submit', (event) => {
+                event.preventDefault();
+
+                const selectedModel = contextSettingsModel.value
+                    ? JSON.parse(contextSettingsModel.value)
+                    : undefined;
+
+                setSettingsStatus('Saving context settings...', false);
+                vscode.postMessage({
+                    type: 'saveContextSettings',
+                    settings: {
+                        enabled: contextSettingsEnabled.checked,
+                        model: selectedModel,
+                        maxOutputTokens: Number(contextSettingsMaxOutput.value),
+                        temperature: Number(contextSettingsTemperature.value),
+                        keepAlive: contextSettingsKeepAlive.value,
+                        recentMessageCount: Number(contextSettingsRecentMessages.value),
+                        maxInputChars: Number(contextSettingsMaxInput.value)
+                    }
+                });
+            });
+
             sendButton.addEventListener('click', () => {
                 const message = textarea.value.trim();
 
-                if (!message) {
+                if (!message && !chatAttachments.length) {
                     return;
+                }
+
+                let model;
+
+                if (selectedChatModel) {
+                    try {
+                        model = JSON.parse(selectedChatModel);
+                    } catch {
+                        model = undefined;
+                    }
                 }
 
                 vscode.postMessage({
                     type: 'sendMessage',
-                    text: message
+                    text: message,
+                    mode: chatMode,
+                    model,
+                    attachments: chatAttachments
                 });
 
                 hideBootScreen();
                 textarea.value = '';
+                chatAttachments = [];
+                renderAttachments();
                 resizeTextarea();
                 clearStatusState();
             });
@@ -630,6 +1507,22 @@ export function renderChatInputScript(): string {
                     appendMessage(message.message);
                 }
 
+                if (message.type === 'activityRunStarted') {
+                    ensureActivityRun(message.runId, message.label);
+                }
+
+                if (message.type === 'activityUpdate') {
+                    updateActivity(message.activity);
+                }
+
+                if (message.type === 'activityRunFinished') {
+                    finishActivityRun(message.runId, message.status);
+                }
+
+                if (message.type === 'approvalRequest') {
+                    showApprovalRequest(message.request);
+                }
+
                 if (message.type === 'setBusy') {
                     setBusy(message.isBusy, message.statusText);
                 }
@@ -652,10 +1545,39 @@ export function renderChatInputScript(): string {
 
                 if (message.type === 'settingsData') {
                     renderSettingsData(message.data);
+                    renderChatModels(message.data.models);
+                }
+
+                if (message.type === 'chatControlsData') {
+                    renderChatModels(message.models);
+                }
+
+                if (message.type === 'workspaceItemsResolved') {
+                    mergeAttachments(message.items);
+                }
+
+                if (message.type === 'workspaceItemsError') {
+                    showError(message.message);
+                }
+
+                if (message.type === 'navBrainActionComplete') {
+                    currentStatusText = '';
+                    statusElement.hidden = true;
+                    statusElement.textContent = '';
+                }
+
+                if (message.type === 'contextSettingsSaved') {
+                    setSettingsStatus('Context settings saved.', false);
+                }
+
+                if (message.type === 'settingsError') {
+                    setSettingsStatus(message.message, true);
                 }
             });
 
             updateEmptyState();
+            renderAttachments();
+            renderChatMode();
             showBootScreen();
             vscode.postMessage({ type: 'ready' });
         </script>

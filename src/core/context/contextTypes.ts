@@ -24,6 +24,7 @@ export interface ContextCondenserInput {
   messages: AIMessage[];
   repositoryReferences?: string;
   previousContext?: TranslatedContext;
+  previousContextMessageCount?: number;
   signal?: AbortSignal;
 }
 
@@ -33,8 +34,33 @@ export interface PreparedContext {
   condenserProfile: ModelProfile;
 }
 
+export interface ContextPreparationResult {
+  preparedContext?: PreparedContext;
+  recentMessages: AIMessage[];
+  strategy: "condensed" | "literal";
+  cacheHit?: boolean;
+  reason:
+    | "disabled"
+    | "model-unavailable"
+    | "history-overflow"
+    | "previous-context"
+    | "repository-evidence"
+    | "literal-history-sufficient"
+    | "background-rollup"
+    | "fallback-error";
+}
+
 export interface ContextCondenserOptions {
   enabled: boolean;
+  model?: ContextCondenserModelSelection;
   recentMessageCount: number;
   maxInputChars: number;
+  maxOutputTokens: number;
+  temperature: number;
+  keepAlive: string;
+}
+
+export interface ContextCondenserModelSelection {
+  id: string;
+  provider: string;
 }

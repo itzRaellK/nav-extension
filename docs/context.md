@@ -61,6 +61,7 @@ mensagem renderizada
 - Settings Hub visual dentro da sidebar para modelos, providers, NavBrain e ações avançadas.
 - NavBrain local para localizar e manter referências navegáveis do workspace; a implementação inicial usa indexação, embeddings e busca para encontrar essas referências.
 - `ContextCondenser` com saída estruturada, histórico usuário/IA, contexto anterior, referências do NavBrain, mensagens recentes literais e fallback seguro.
+- Seção `Context` no Settings Hub para escolher modelo e ajustar limites e geração do condensador.
 - Renderização básica de Markdown nas mensagens.
 - Tela inicial visual da Nav.
 
@@ -191,6 +192,7 @@ Presets sugeridos:
 - `nvidia/nemotron-3-super-120b-a12b`: opção já validada para chat, review, planejamento e raciocínio longo.
 - `minimaxai/minimax-m3`: opção para coding, reasoning, tool-calling e agente com contexto grande.
 - `moonshotai/kimi-k2.6`: opção para long-horizon coding, agentic tool use e raciocínio geral.
+- `gemma4:e2b`: preset local compacto e exclusivo para o papel `context`.
 - `qwen2.5-coder:7b`: preset local para Ollama, desde que instalado com `ollama pull qwen2.5-coder:7b`.
 
 Modelos indisponíveis conhecidos:
@@ -210,6 +212,16 @@ coder  → primeiro modelo configurado com capability "coder"
 agent  → primeiro modelo configurado com capability "agent"
 review → primeiro modelo configurado com capability "review"
 ```
+
+No composer, `Auto` usa esse roteamento. Uma seleção explícita fixa o modelo principal daquele envio, mantendo a intenção detectada para orientar o prompt. Perfis exclusivos do condensador (`context`) ficam fora da lista de modelos de resposta.
+
+O composer também possui um seletor independente de workflow. `Auto` é o padrão: mensagens conversacionais, de código ou revisão seguem pelo chat, enquanto intenções de ferramenta/workspace/repositório ativam o agente. `Chat` e `Agent` forçam o pipeline escolhido. A seleção de modelo é preservada separadamente para cada modo, evitando que a troca de workflow descarte a preferência do usuário.
+
+Essa decisão acontece antes da condensação. O histórico user/assistant, anexos e referências do NavBrain continuam formando o pacote de contexto; entrar em modo Agent muda a capacidade de executar tools, não o papel do condensador nem o propósito do NavBrain.
+
+Para não cobrar uma segunda inferência sem benefício, o condensador agora é ignorado enquanto todo o histórico cabe literalmente em `recentMessageCount`, não existe `TranslatedContext` anterior e não há referências do repo. A política é independente de modelo/provider. Histórico excedente, contexto anterior ou evidência do repo reativam a condensação.
+
+Quando a conversa se aproxima do limite, um rollup é agendado durante a ociosidade. Ele é cancelado se outra mensagem começar, registra quantas mensagens o contexto traduzido cobre e usa fingerprint/cache para não repetir entradas idênticas. Assim, mensagens novas podem seguir literais junto do contexto anterior sem obrigar uma inferência do condensador antes de cada resposta.
 
 ## Marco concluído
 
@@ -287,7 +299,13 @@ Arquivos locais do índice:
 - `navbrain-vectors.json`: manifesto dos vetores.
 - `navbrain-vectors.bin`: vetores em `Float32Array`.
 
-Concluído: quando `nextdev.navBrain.enabled` está ativo e existem índice/vetores, o chat recupera referências semanticamente relacionadas e injeta seus trechos em um bloco `NavBrain context` no system prompt. Essa injeção direta é a integração inicial e provisória; futuramente as referências devem entrar no `Context Orchestrator` antes de chegar ao modelo principal.
+Concluído: quando `nextdev.navBrain.enabled` está ativo, o chat consulta o NavBrain somente para mensagens classificadas deterministicamente como relacionadas ao repo. Com o condensador disponível, os chunks são evidência para gerar o `TranslatedContext`; no fallback sem condensador, o bloco textual ainda pode ser injetado diretamente no system prompt do modelo principal.
+
+**Ciclo de vida atual:** ao abrir um workspace elegível, o lifecycle cria automaticamente o snapshot ausente. Depois dele, um watcher acompanha create/change/delete/rename dos arquivos suportados e atualiza somente os chunks afetados após debounce de 750 ms. Mudanças reais invalidam e removem os vetores derivados imediatamente. O provider usa busca lexical durante essa janela; com embeddings automáticos ativos, um rebuild completo é agendado depois de 30 segundos ociosos e o provider retorna ao modo semântico. Comandos e botões manuais continuam disponíveis.
+
+O composer aceita arquivos e pastas do repo pelo botão de adicionar ou por drag-and-drop do Explorer. Eles aparecem como chips coloridos de source/test/docs/config/folder/other. No envio, cada URI é revalidada contra o workspace: arquivos textuais entram com limite de caracteres, pastas entram como listagem limitada e binários são apenas identificados. Os anexos são evidência explícita para o condensador e não substituem o histórico user/assistant.
+
+O store mantém índice e vetores em cache compartilhado por workspace, com TTL ocioso padrão de 10 minutos e limpeza no encerramento da extensão. Reindexação, rebuild e updates incrementais atualizam ou invalidam o cache de forma explícita.
 
 **Milestone: NavBrain Local Embeddings**
 
@@ -301,23 +319,62 @@ Objetivo concluído: criar uma primeira ponte entre as referências encontradas 
 
 Objetivo concluído: adicionar a capability `context`, selecionar explicitamente o primeiro modelo disponível com esse papel, condensar histórico usuário/IA + contexto anterior + referências do NavBrain em um contrato estruturado e entregar o resultado ao modelo principal junto das mensagens recentes literais. O fluxo mantém fallback para a conversa sem condensador.
 
+**Milestone: Context Condenser Settings**
+
+Objetivo concluído: adicionar uma seção própria no Settings Hub para ativar o condensador, selecionar exatamente um modelo com capability `context` ou manter seleção automática e configurar mensagens recentes, orçamento de entrada, limite de saída, temperatura e `keep_alive` do Ollama. As opções de geração são aplicadas apenas ao papel de condensador.
+
+Configurações:
+
+- `nextdev.context.enabled`: ativa/desativa a condensação.
+- `nextdev.context.model`: seleção opcional `{ provider, id }`; sem ela, usa o primeiro modelo `context` disponível.
+- `nextdev.context.recentMessageCount`: mensagens recentes preservadas literalmente. Padrão `6`.
+- `nextdev.context.maxInputChars`: orçamento aproximado de entrada. Padrão `30000`.
+- `nextdev.context.maxOutputTokens`: limite específico de saída. Padrão `2048`; o menor limite do perfil ainda prevalece.
+- `nextdev.context.temperature`: temperatura usada somente durante condensação. Padrão `0.2`.
+- `nextdev.context.keepAlive`: tempo que o Ollama mantém o condensador carregado. Padrão `10m`.
+
+Ao editar um perfil pelo Settings Hub, `requestOptions` existentes são preservadas quando o provider não muda. Isso evita perder opções avançadas que ainda não possuem campo próprio no editor geral de modelos.
+
+**Milestone: Context Pipeline Performance Diagnostic**
+
+Objetivo concluído: medir embedding e condensadores locais no fluxo real sem streaming, registrar cold/warm start e validar o contrato JSON. No ambiente com RTX 3050 6 GB, `gemma4:e2b` quente ficou em aproximadamente 1,6-1,8 s com 3/3 respostas estruturadas válidas, enquanto `qwen2.5-coder:7b` quente ficou em aproximadamente 23,8-29,1 s. A Gemma passa a ser o preset local recomendado para `context`, com capability exclusiva, limite de 512 tokens, `think: false` e `keep_alive: 10m`.
+
+Diagnóstico completo: [`diagnostic-context-pipeline.md`](diagnostic-context-pipeline.md).
+
+**Milestone: NavBrain Live Lifecycle**
+
+Objetivo concluído: retirar o retrieval dos turnos sem intenção de repo, adicionar watcher incremental com debounce para create/change/delete/rename, invalidar artefatos vetoriais quando chunks mudarem, oferecer fallback lexical enquanto os embeddings estão stale/ausentes e compartilhar índice/vetores em memória com TTL ocioso de 10 minutos.
+
 Settings de contexto:
 
 - `nextdev.navBrain.enabled`: ativa contexto automático no chat. Padrão: `true`.
 - `nextdev.navBrain.maxContextChunks`: máximo de chunks enviados. Padrão: `5`.
 - `nextdev.navBrain.maxCharsPerChunk`: tamanho máximo por chunk. Padrão: `1400`.
+- `nextdev.navBrain.cacheTtlMs`: TTL ocioso do cache. Padrão: `600000` ms.
+- `nextdev.navBrain.liveIndexing.enabled`: ativa updates incrementais. Padrão: `true`.
+- `nextdev.navBrain.liveIndexing.debounceMs`: debounce de eventos. Padrão: `750` ms.
+- `nextdev.navBrain.autoBootstrap.enabled`: bootstrap do snapshot sem ação do usuário. Padrão: `true`.
+- `nextdev.navBrain.autoEmbeddings.enabled`: agenda rebuild dos vetores invalidados. Padrão: `true`.
+- `nextdev.navBrain.autoEmbeddings.debounceMs`: espera o workspace estabilizar antes do rebuild completo. Padrão: `30000` ms.
+
+**Milestone: Automatic NavBrain Bootstrap and Composer Working Set**
+
+Objetivo concluído: remover a dependência do usuário para criar o primeiro índice, agendar a recuperação dos embeddings invalidados e manter controles manuais ao alcance no composer. O mesmo corte adiciona seleção explícita do modelo principal e um working set inicial formado por arquivos/pastas arrastados ou selecionados, representados por chips e enviados como evidência limitada ao condensador.
 
 ## Próximos marcos prováveis
+
+O plano detalhado e o status executável do modo agente ficam em [`agent-runtime-plan.md`](agent-runtime-plan.md).
 
 1. Consolidar a camada de conversa para reduzir lógica no `ChatViewProvider`.
 2. Extrair um `Context Orchestrator` para fora do `ChatViewProvider` e separar coleta, condensação e preparação do prompt.
 3. Transformar os resultados textuais do NavBrain em referências estruturadas, quantificadas e navegáveis.
 4. Adicionar ids/proveniência às mensagens e referências incluídas no `TranslatedContext`.
-5. Fazer o NavBrain manter referências do working set atual, não apenas resultados isolados de busca.
-6. Validar empiricamente fidelidade, latência e custo do condensador com diferentes modelos.
-7. Persistir conversa e contexto condensado para implementar histórico real.
-8. Melhorar loading visual e streaming de resposta.
-9. Evoluir para agente com tools.
+5. Atualizar embeddings incrementalmente em background sem exigir rebuild completo.
+6. Fazer o NavBrain manter referências do working set atual, não apenas resultados isolados de busca.
+7. Continuar validando fidelidade, latência e custo do condensador em outros hardwares e contextos maiores.
+8. Persistir conversa e contexto condensado para implementar histórico real.
+9. Melhorar loading visual e streaming de resposta.
+10. Evoluir para agente com tools.
 
 Visão futura:
 
@@ -339,6 +396,6 @@ Agent Runtime
 
 ## Prioridade atual
 
-O chat e o primeiro condensador já funcionam no mesmo fluxo. A prioridade agora é separar a orquestração de contexto do `ChatViewProvider`, estruturar as referências do NavBrain e validar a fidelidade do condensador antes de adicionar tools e autonomia ao agente.
+O chat, o condensador e o ciclo vivo lexical do NavBrain já funcionam no mesmo fluxo. O modo `Agent` prefere tools nativas: envia schemas formais ao provider, recebe `tool_calls`, devolve observações como mensagens `tool` e normaliza tudo para o contrato interno `tool`/`final`. NVIDIA, providers OpenAI-compatible e Ollama usam essa rota; endpoints que rejeitam tools caem para o protocolo JSON textual durante a rodada. Alguns templates locais, como o Qwen 2.5 medido, recebem tools formais mas imprimem `{ name, arguments }`; esse envelope também é normalizado. A escrita só ocorre depois de leitura real, validação SHA-256 e aprovação explícita do diff no chat. O Nemotron NVIDIA já concluiu uma rodada read-only real usando o Secret Storage da extensão. A prioridade agora passa para create/rename/delete, terminal e validação pós-edição.
 
-O modelo condensador é escolhido pela capability `context`; sem esse perfil, a Nav preserva o fluxo anterior. O próximo marco prático é testar modelos rápidos nesse papel e medir se objetivos, instruções, compromissos e referências sobrevivem corretamente entre turnos longos.
+O modelo condensador continua escolhido pela capability `context`; sem esse perfil, a Nav preserva o fluxo anterior. O activity feed já torna visíveis as etapas reais do pipeline atual e será reutilizado para leitura, edição, diff, testes e pedidos de autorização do agente.

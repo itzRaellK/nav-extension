@@ -139,6 +139,12 @@ providers/
 
 `openaiCompatibleProvider.ts` implementa `AIProvider` para qualquer API compatível com OpenAI Chat Completions. Ele usa `endpoint`, `apiKeySecretKey`, `id`, `maxTokens`, `timeoutMs` e `requestOptions` do `ModelProfile`.
 
+O contrato comum também normaliza tool calling. `AIChatRequest` pode transportar definições `tools`, `toolChoice`, controle de paralelismo e mensagens `assistant`/`tool` relacionadas por `toolCallId`; `AIChatResponse` pode devolver `toolCalls` com `id`, nome e entrada já validada como objeto. NVIDIA e providers OpenAI-compatible convertem esse contrato para Chat Completions. Ollama converte para `/api/chat`. A registry e o runtime continuam independentes do formato de cada API.
+
+`NativeAgentTurnDriver` é a primeira escolha no modo Agent quando o provider anuncia suporte. Ele envia schemas formais, preserva o ciclo `assistant tool_call -> tool result` e normaliza a resposta para `AgentDecision`. Apenas uma tool é executada por passo. Se o endpoint rejeitar tool calling explicitamente, o driver memoriza a incompatibilidade durante a rodada e usa `JsonAgentTurnDriver` como fallback. Templates locais que recebem `tools`, mas imprimem um envelope textual `{ name, arguments }`, passam por uma ponte de compatibilidade sem alterar o runtime.
+
+Desempenho também segue o mesmo princípio. Streaming, native tools, warmup, structured output, usage e cancelamento são capacidades normalizadas de `AIProvider`, não condicionais por nome de modelo ou marca. `providerSupports` centraliza a consulta e mantém compatibilidade temporária com integrações anteriores. O orquestrador usa a melhor capacidade disponível e mantém fallback; a UI nunca chama diretamente um runtime local ou uma API cloud.
+
 `providerFactory.ts` recebe um `ModelProfile` e cria o provider correto. Isso evita que a UI precise conhecer `NvidiaProvider`, `OllamaProvider` ou futuros providers concretos. Providers conhecidos como `nvidia` e `ollama` têm tratamento próprio; qualquer outro provider com `endpoint` é tratado como OpenAI-compatible.
 
 Exemplos futuros:
@@ -177,6 +183,7 @@ Presets sugeridos:
 - `nvidia/nemotron-3-super-120b-a12b`: modelo já validado.
 - `minimaxai/minimax-m3`: opção para coding, reasoning, tool-calling e agente com contexto grande.
 - `moonshotai/kimi-k2.6`: opção para long-horizon coding, agentic tool use e raciocínio geral.
+- `gemma4:e2b`: preset local compacto e exclusivo para condensação de contexto.
 - `qwen2.5-coder:7b`: preset local para Ollama, desde que instalado localmente.
 
 Presets registrados como indisponíveis:
@@ -233,6 +240,16 @@ review
 
 E escolhe o primeiro modelo configurado e disponível com a capability correspondente. Se nenhum modelo atender, ele tenta um modelo configurado com `chat`. Se ainda assim não houver modelo, a Nav avisa o usuário para adicionar ou ajustar modelos.
 
+O composer também permite escolher explicitamente um modelo de resposta. Nesse caso o router preserva a detecção de intenção para montar o system prompt, mas usa exatamente o perfil selecionado, desde que esteja disponível e tenha capability de resposta. `Auto` mantém o roteamento por capability. Modelos exclusivos de `context`, como o condensador, não aparecem nessa seleção.
+
+### Modo solicitado e workflow executado
+
+O modo do composer e o workflow executado são conceitos separados. `ComposerMode` representa a escolha do usuário (`Auto`, `Chat` ou `Agent`), enquanto `ConversationWorkflow` representa o pipeline efetivamente usado nesta mensagem.
+
+Em `Auto`, a intenção detectada pelo `ModelRouter` decide o workflow: conversa, código e revisão usam o fluxo de chat; pedidos que exigem ferramentas, leitura do workspace ou manipulação do repositório usam o `AgentRuntime`. A atividade de roteamento mostra a decisão como `chat (auto)` ou `agent (auto)`. `Chat` e `Agent` permanecem como overrides explícitos e previsíveis.
+
+Essa tradução fica isolada em `src/core/conversationWorkflow.ts`. Um workflow futuro pode ser incluído ali sem misturar a decisão de produto com o provider ou com a webview.
+
 ## `src/ui/`
 
 Contém tudo relacionado à interface visual da Nav dentro do VS Code.
@@ -257,6 +274,7 @@ ui/
 - Carrega modelos configurados em `nextdev.models`.
 - Usa `ModelRouter` para escolher o modelo.
 - Usa `providerFactory` para criar o provider concreto com o `ModelProfile` selecionado.
+- Resolve e revalida arquivos/pastas anexados contra o workspace antes de coletar evidência para o condensador.
 - Envia mensagens, erros e estado de loading de volta ao webview.
 - Alterna entre chat e Settings Hub dentro da mesma sidebar.
 - Envia dados de modelos e NavBrain para o Settings Hub.
@@ -275,6 +293,10 @@ A interface já renderiza:
 - Estado de loading.
 - Erros.
 - Markdown básico em respostas.
+- Seletor de workflow `Auto`/`Chat`/`Agent`, com decisão automática por intenção e overrides manuais.
+- Seletor `Auto`/modelo no composer.
+- Ações manuais compactas para reindexar e reconstruir embeddings.
+- Seleção por diálogo ou drag-and-drop de itens do repositório, renderizados como chips por tipo.
 
 A interface não deverá concentrar regras de negócio ou comunicação direta com modelos.
 
@@ -345,13 +367,41 @@ Configurações:
 
 O NavBrain não usa vector DB externo. A busca semântica carrega os vetores do workspace e calcula similaridade em memória. Busca lexical e embeddings são mecanismos de localização de referências; não substituem a camada de contexto nem determinam sozinhos o que o modelo principal deve receber.
 
-O chat já usa `NavBrainContextProvider` para recuperar referências relacionadas quando há índice e embeddings disponíveis. Atualmente seus trechos são injetados diretamente no system prompt como um bloco `NavBrain context`. Essa é uma ponte inicial e provisória, anterior à implementação do orquestrador e do tradutor de contexto.
+O chat já usa `NavBrainContextProvider` para recuperar referências relacionadas quando há índice e embeddings disponíveis. Quando o condensador funciona, esses trechos entram como evidência bruta para a tradução de contexto; o modelo principal recebe o `TranslatedContext`, não os chunks brutos. No fallback sem condensador, o bloco textual do NavBrain ainda pode ser entregue diretamente ao modelo principal.
 
 Settings de contexto:
 
 - `nextdev.navBrain.enabled`: ativa contexto automático no chat. Padrão `true`.
 - `nextdev.navBrain.maxContextChunks`: máximo de chunks enviados ao chat. Padrão `5`.
 - `nextdev.navBrain.maxCharsPerChunk`: máximo de caracteres por chunk. Padrão `1400`.
+- `nextdev.navBrain.cacheTtlMs`: TTL ocioso do cache de índice/vetores. Padrão `600000` ms.
+- `nextdev.navBrain.liveIndexing.enabled`: ativa atualização incremental de um índice existente. Padrão `true`.
+- `nextdev.navBrain.liveIndexing.debounceMs`: janela para agrupar eventos de arquivos. Padrão `750` ms.
+- `nextdev.navBrain.autoBootstrap.enabled`: cria o primeiro índice automaticamente ao abrir um workspace elegível. Padrão `true`.
+- `nextdev.navBrain.autoEmbeddings.enabled`: agenda rebuild vetorial depois do bootstrap ou de mudanças lexicais. Padrão `true`.
+- `nextdev.navBrain.autoEmbeddings.debounceMs`: janela ociosa antes do rebuild vetorial completo. Padrão `30000` ms.
+
+### Ciclo de vida atual do NavBrain
+
+Ao abrir um workspace elegível, `NavBrainLifecycle` aguarda brevemente a ativação e cria o primeiro snapshot automaticamente quando ele ainda não existe. O usuário não depende mais do campo Search nem de executar `Index Workspace` para iniciar o ciclo. Os botões do composer e os comandos continuam disponíveis para reindexação e diagnóstico manuais.
+
+Depois do bootstrap, o lifecycle registra um `FileSystemWatcher` e mantém o lexical atualizado:
+
+- create/change substitui somente os chunks do arquivo afetado;
+- delete remove seus chunks;
+- rename é tratado pela combinação delete/create emitida pelo watcher;
+- diretórios excluídos, arquivos binários/extensões não suportadas e arquivos acima do limite permanecem fora do índice;
+- eventos são agrupados por debounce, e batches que não alteram conteúdo não regravam o snapshot;
+- qualquer mudança lexical real remove manifesto e binário vetorial derivados, impedindo uso de embeddings stale;
+- quando embeddings automáticos estão ativos, um rebuild completo é agendado depois de 30 segundos sem nova alteração; pedidos ocorridos durante um build são reagendados.
+
+Enquanto os embeddings estão ausentes, o `NavBrainContextProvider` usa busca lexical atualizada. Depois de `NavBrain: Build Embeddings`, o provider detecta o novo vetor e retorna ao modo semântico. Falha do Ollama durante uma consulta semântica também cai para o modo lexical.
+
+`NavBrainStore` compartilha índice e `Float32Array` entre instâncias por chave de workspace. Cada acesso renova um TTL ocioso de 10 minutos; save/reindex atualiza o cache, invalida os vetores imediatamente e o encerramento do Extension Host limpa todos os timers e referências.
+
+O chat chama o NavBrain somente quando `shouldRetrieveNavBrainContext` detecta intenção relacionada ao repo. A decisão é determinística e usa termos explícitos de workspace/repositório, referências de arquivo/caminho e a combinação de intenção de coding/agente/review com verbos de intervenção. Nenhuma LLM adicional é chamada para decidir a recuperação.
+
+Anexar explicitamente um arquivo ou pasta também sinaliza intenção de repo. `workspaceAttachments.ts` valida que a URI continua dentro de um workspace aberto, classifica o chip como source/test/docs/config/folder/other e coleta conteúdo textual limitado ou uma listagem limitada da pasta. Essa evidência explícita é combinada com as referências recuperadas pelo NavBrain e entregue ao condensador; binários não são despejados no prompt.
 
 ## Pipeline de contexto
 
@@ -418,6 +468,7 @@ Estado de implementação:
 - `ContextCondenser` implementado em `src/core/context/`.
 - `TranslatedContext` estruturado com objetivo, instruções, compromissos, restrições, fatos, decisões, referências, alterações, perguntas e próximo passo.
 - O primeiro modelo configurado e disponível com capability `context` é selecionado explicitamente para condensação.
+- `gemma4:e2b` é o preset local recomendado para esse papel, com limite de 512 tokens, `think: false` e `keep_alive: 10m`.
 - O condensador recebe mensagens do usuário e da IA, o contexto condensado anterior e as referências textuais atuais do NavBrain.
 - O modelo principal recebe o `TranslatedContext` e apenas a quantidade configurada de mensagens recentes literais.
 - Parsing e validação básica de JSON implementados.
@@ -429,9 +480,17 @@ Estado de implementação:
 Configurações:
 
 - `nextdev.context.enabled`: ativa o condensador. Padrão `true`.
+- `nextdev.context.model`: perfil exato `{ provider, id }` usado no papel; sem seleção, usa o primeiro modelo `context` disponível.
 - `nextdev.context.recentMessageCount`: mensagens recentes preservadas literalmente. Padrão `6`.
 - `nextdev.context.maxInputChars`: orçamento aproximado das entradas do condensador. Padrão `30000`.
+- `nextdev.context.maxOutputTokens`: limite de saída do papel. Padrão `2048`; respeita limites menores do perfil.
+- `nextdev.context.temperature`: temperatura exclusiva da condensação. Padrão `0.2`.
+- `nextdev.context.keepAlive`: `keep_alive` aplicado somente quando o condensador usa Ollama. Padrão `10m`.
 - Capability `context`: marca modelos aptos a exercer o papel de condensador; o primeiro disponível na ordem configurada é utilizado.
+
+O Settings Hub expõe essas opções em uma seção `Context`. O `ContextCondenser` cria um clone transitório do perfil selecionado para aplicar limite de saída, temperatura e opções do Ollama; o perfil original continua disponível para outros papéis sem essas sobrescritas. A edição geral de modelos preserva `requestOptions` existentes quando o provider permanece o mesmo.
+
+As medições locais que motivaram a recomendação da Gemma e a análise de latência do pipeline estão registradas em [`diagnostic-context-pipeline.md`](diagnostic-context-pipeline.md). No ambiente medido, a Gemma quente respondeu em aproximadamente 1,6-1,8 s e produziu 3/3 JSONs válidos; o Qwen 7B quente levou aproximadamente 23,8-29,1 s.
 - O NavBrain ainda não mantém um working set vivo das referências utilizadas por uma tarefa.
 
 ## Fluxo de conversa atual
@@ -541,9 +600,19 @@ Agent Runtime
 - Configuração `nextdev.models` implementada.
 - Roteamento inicial por intenção implementado.
 - Roteamento usa os modelos configurados pelo usuário, em ordem.
+- Primeiro corte do `AgentRuntime` implementado com registry, limites, cancelamento, proteção contra loops e tools read-only.
+- Activity feed do chat implementado para mostrar roteamento, retrieval, anexos, contexto e inferência como etapas reais.
+- Composer permite usar `Auto` ou forçar `Chat`/`Agent`; cada modo preserva sua seleção de modelo.
+- `NativeAgentTurnDriver` conecta NVIDIA, providers OpenAI-compatible e Ollama a tools formais, com histórico nativo de resultados e uma tool por passo.
+- `JsonAgentTurnDriver` permanece como fallback para endpoints sem tool calling, com uma tentativa de reparo de JSON inválido.
+- `workspace.applyPatch` permite substituições exatas em arquivos existentes somente depois de validar SHA-256 e receber autorização no diff exibido pelo chat.
 - Comandos `Nav: Add Model`, `Nav: Remove Model` e `Nav: Test Models` implementados.
 - `Nav: Test Models` remove automaticamente da configuração os modelos que falham.
 - Erros de setup do provider, como NVIDIA sem API key ou Ollama desligado, não removem modelos; eles aparecem como testes pulados.
+
+O roadmap, os contratos de segurança e o progresso do modo agente ficam no plano vivo [`agent-runtime-plan.md`](agent-runtime-plan.md).
+
+O caminho crítico, as metas de latência, a política de aquecimento, a matriz de qualidade e a proposta de feedback visual ficam em [`performance-quality-plan.md`](performance-quality-plan.md).
 - `Nav: Add Model` permite escolher modelos instalados no Ollama local.
 - `Nav: Add Model` permite cadastrar provider OpenAI-compatible com base URL, modelo e API key.
 - `Nav: Edit Model` permite corrigir endpoint, API key, model ID, nome, capacidades, timeout e max tokens.
@@ -612,6 +681,10 @@ Objetivo concluído: criar uma primeira ponte que recupera referências do NavBr
 **Milestone concluído: Context Condenser Foundation**
 
 Objetivo concluído: selecionar um modelo dedicado pela capability `context`, condensar histórico usuário/IA, contexto anterior e referências do NavBrain em `TranslatedContext`, preservar mensagens recentes literalmente e manter fallback para o fluxo anterior quando a condensação não estiver disponível.
+
+**Milestone concluído: Context Condenser Settings**
+
+Objetivo concluído: permitir ativação, seleção explícita ou automática de modelo, orçamento de entrada, mensagens literais, limite de saída, temperatura e `keep_alive` através do Settings Hub e das configurações `nextdev.context.*`.
 
 **Milestone concluído: Request Control**
 

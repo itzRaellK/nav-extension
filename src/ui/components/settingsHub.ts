@@ -53,6 +53,15 @@ export function renderSettingsHub(): string {
                   </button>
                   <button
                     class="settings-nav__item"
+                    data-settings-section="context"
+                    type="button"
+                  >
+                    <span class="codicon codicon-symbol-constant"></span>
+                    Context
+                    <strong id="settings-context-enabled">On</strong>
+                  </button>
+                  <button
+                    class="settings-nav__item"
                     data-settings-section="navbrain"
                     type="button"
                   >
@@ -166,6 +175,104 @@ export function renderSettingsHub(): string {
                         Semantic search
                       </button>
                     </div>
+                  </section>
+
+                  <section
+                    class="settings-panel"
+                    data-settings-panel="context"
+                  >
+                    <div class="settings-panel__header">
+                      <div>
+                        <h2>Context condenser</h2>
+                        <p>Prepare conversation history and repository references for the next model.</p>
+                      </div>
+                    </div>
+
+                    <form
+                      id="context-settings-form"
+                      class="settings-context-form"
+                    >
+                      <label class="settings-context-toggle">
+                        <input
+                          id="context-settings-enabled"
+                          type="checkbox"
+                        />
+                        Enable context condensation
+                      </label>
+
+                      <div class="settings-form-grid">
+                        <label>
+                          Context model
+                          <select id="context-settings-model">
+                            <option value="">Automatic — first context model</option>
+                          </select>
+                        </label>
+
+                        <label>
+                          Max output tokens
+                          <input
+                            id="context-settings-max-output"
+                            type="number"
+                            min="1"
+                            required
+                          />
+                        </label>
+
+                        <label>
+                          Temperature
+                          <input
+                            id="context-settings-temperature"
+                            type="number"
+                            min="0"
+                            max="2"
+                            step="0.1"
+                            required
+                          />
+                        </label>
+
+                        <label>
+                          Ollama keep alive
+                          <input
+                            id="context-settings-keep-alive"
+                            placeholder="10m"
+                            pattern="(?:-1|0|[0-9]+(?:ms|s|m|h))"
+                            required
+                          />
+                        </label>
+
+                        <label>
+                          Recent literal messages
+                          <input
+                            id="context-settings-recent-messages"
+                            type="number"
+                            min="1"
+                            required
+                          />
+                        </label>
+
+                        <label>
+                          Input character budget
+                          <input
+                            id="context-settings-max-input"
+                            type="number"
+                            min="4000"
+                            required
+                          />
+                        </label>
+                      </div>
+
+                      <p
+                        id="context-settings-active-model"
+                        class="settings-meta"
+                      ></p>
+
+                      <div class="settings-actions">
+                        <button type="submit">
+                          <span class="codicon codicon-save"></span>
+                          Save context settings
+                        </button>
+                      </div>
+                    </form>
                   </section>
 
                   <section

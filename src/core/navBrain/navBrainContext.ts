@@ -1,7 +1,9 @@
 import * as vscode from "vscode";
 import { NavBrainOllamaEmbeddingProvider } from "./navBrainEmbeddings";
 import { NavBrainSemanticSearch } from "./navBrainSemanticSearch";
+import { NavBrainSearch } from "./navBrainSearch";
 import { NavBrainStore } from "./navBrainStore";
+import { isNavBrainVectorIndexCurrent } from "./navBrainVectorState";
 import { expandNavBrainQueryForCodeSearch, getSnippet } from "./navBrainText";
 
 export interface NavBrainContextOptions {
@@ -13,7 +15,8 @@ export interface NavBrainContextOptions {
 }
 
 export class NavBrainContextProvider {
-  private readonly search = new NavBrainSemanticSearch();
+  private readonly semanticSearch = new NavBrainSemanticSearch();
+  private readonly lexicalSearch = new NavBrainSearch();
 
   constructor(private readonly store: NavBrainStore) {}
 
@@ -25,32 +28,54 @@ export class NavBrainContextProvider {
     }
 
     const index = await this.store.load();
-    const vectorIndex = await this.store.loadVectors();
 
-    if (!index || !vectorIndex) {
+    if (!index) {
       return undefined;
     }
 
-    const provider = new NavBrainOllamaEmbeddingProvider(
-      vectorIndex.manifest.embeddingModel || options.embeddingModel,
-      vectorIndex.manifest.endpoint || options.ollamaEndpoint,
-    );
     const expandedQuery = expandNavBrainQueryForCodeSearch(query);
-    const [queryVector] = await provider.embed([expandedQuery]);
-    const results = this.search.search(
+    const vectorIndex = await this.store.loadVectors();
+    let retrievalMode = "lexical";
+    let results = this.lexicalSearch.search(
       index,
-      vectorIndex,
-      queryVector,
-      options.maxChunks,
       expandedQuery,
+      options.maxChunks,
     );
+
+    if (vectorIndex && isNavBrainVectorIndexCurrent(index, vectorIndex)) {
+      try {
+        const provider = new NavBrainOllamaEmbeddingProvider(
+          vectorIndex.manifest.embeddingModel || options.embeddingModel,
+          vectorIndex.manifest.endpoint || options.ollamaEndpoint,
+        );
+        const [queryVector] = await provider.embed([expandedQuery]);
+        const semanticResults = this.semanticSearch.search(
+          index,
+          vectorIndex,
+          queryVector,
+          options.maxChunks,
+          expandedQuery,
+        );
+
+        if (semanticResults.length) {
+          results = semanticResults;
+          retrievalMode = "semantic";
+        }
+      } catch (error) {
+        console.warn(
+          `NavBrain semantic retrieval fallback: ${
+            error instanceof Error ? error.message : "Unknown error."
+          }`,
+        );
+      }
+    }
 
     if (!results.length) {
       return undefined;
     }
 
     return [
-      "NavBrain context from the current workspace:",
+      `NavBrain ${retrievalMode} references from the current workspace:`,
       "",
       ...results.map(
         (result, index) =>

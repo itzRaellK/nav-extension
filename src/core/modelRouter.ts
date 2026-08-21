@@ -10,11 +10,26 @@ export interface ModelRoute {
   profile: ModelProfile;
 }
 
+export interface ModelSelection {
+  id: string;
+  provider: string;
+}
+
+const RESPONSE_CAPABILITIES: ModelCapability[] = [
+  "chat",
+  "coder",
+  "agent",
+  "review",
+];
+
 const AGENT_PATTERNS = [
   /\bagent(e)?\b/i,
   /\btool(s)?\b/i,
+  /\bferramentas?\b/i,
+  /\bworkspace\b/i,
   /\bterminal\b/i,
   /\bexecut(ar|e|a)\b/i,
+  /\b(leia|ler|abra|abrir|inspecione|investigue|busque|procure)\b.*\b(arquivo|repo|reposit[oó]rio|package\.json)\b/i,
   /\bcrie?\s+arquivos?\b/i,
   /\baltere?\s+arquivos?\b/i,
   /\bimplemente?\b/i,
@@ -45,9 +60,16 @@ const CODER_PATTERNS = [
 ];
 
 export class ModelRouter {
-  route(prompt: string, candidates: ModelProfile[]): ModelRoute {
-    const intent = this.detectIntent(prompt);
-    const profile = this.pickProfile(intent, candidates);
+  route(
+    prompt: string,
+    candidates: ModelProfile[],
+    selection?: ModelSelection,
+    intentOverride?: ModelIntent,
+  ): ModelRoute {
+    const intent = intentOverride ?? this.detectIntent(prompt);
+    const profile = selection
+      ? this.pickSelectedProfile(selection, candidates, intent)
+      : this.pickProfile(intent, candidates);
 
     return {
       intent,
@@ -55,7 +77,34 @@ export class ModelRouter {
     };
   }
 
-  private detectIntent(prompt: string): ModelIntent {
+  private pickSelectedProfile(
+    selection: ModelSelection,
+    candidates: ModelProfile[],
+    intent: ModelIntent,
+  ): ModelProfile {
+    const selected = candidates.find(
+      (candidate) =>
+        candidate.id === selection.id &&
+        candidate.provider === selection.provider &&
+        (candidate.status ?? "available") === "available" &&
+        candidate.capabilities.some((capability) =>
+          RESPONSE_CAPABILITIES.includes(capability),
+        ) &&
+        (intent !== "agent" ||
+          candidate.capabilities.includes("agent") ||
+          candidate.capabilities.includes("tool-use")),
+    );
+
+    if (selected) {
+      return selected;
+    }
+
+    throw new Error(
+      `Selected model is unavailable for ${intent}: ${selection.provider}/${selection.id}.`,
+    );
+  }
+
+  detectIntent(prompt: string): ModelIntent {
     if (AGENT_PATTERNS.some((pattern) => pattern.test(prompt))) {
       return "agent";
     }

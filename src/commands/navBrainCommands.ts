@@ -14,6 +14,7 @@ import {
   NavBrainSearchResult,
   NavBrainVectorIndex,
 } from "../core/navBrain/navBrainTypes";
+import { areNavBrainIndexesEquivalent } from "../core/navBrain/navBrainIndexUpdates";
 
 const EMBEDDING_BATCH_SIZE = 8;
 
@@ -162,7 +163,7 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
       const store = new NavBrainStore(workspaceStorage.storageUri);
       const index = await store.load();
       const vectorIndex = await store.loadVectors();
-      const vectorState = await store.getVectorState();
+      const vectorState = await store.getVectorState(index);
 
       if (!index) {
         vscode.window.showInformationMessage("NavBrain has no index yet.");
@@ -176,8 +177,10 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
           index,
           "docs",
         )}, other: ${getChunkCount(index, "other")}. Embeddings: ${
-          vectorIndex
+          vectorIndex && vectorState === "readable"
             ? `${vectorIndex.manifest.chunkIds.length} chunk(s), ${vectorIndex.manifest.embeddingModel}`
+            : vectorState === "stale"
+              ? "stale; rebuild required"
             : vectorState === "unreadable"
               ? "files found but unreadable"
               : "not built"
@@ -297,6 +300,7 @@ async function buildEmbeddings(
     manifest: {
       schemaVersion: 1,
       indexedAt: new Date().toISOString(),
+      sourceIndexIndexedAt: index.indexedAt,
       embeddingProvider: "ollama",
       embeddingModel: embeddingConfig.model,
       endpoint: embeddingConfig.endpoint,
@@ -305,6 +309,16 @@ async function buildEmbeddings(
     },
     vectors: flatVectors,
   };
+
+  const currentIndex = await store.load();
+
+  if (!currentIndex || !areNavBrainIndexesEquivalent(index, currentIndex)) {
+    throw new Error(
+      "NavBrain index changed while embeddings were being built. Generated vectors were discarded; run Build Embeddings again.",
+    );
+  }
+
+  vectorIndex.manifest.sourceIndexIndexedAt = currentIndex.indexedAt;
 
   await store.saveVectors(vectorIndex);
   const savedVectorIndex = await store.loadVectors();

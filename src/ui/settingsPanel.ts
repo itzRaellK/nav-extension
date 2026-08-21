@@ -12,6 +12,12 @@ import { getNavBrainWorkspaceStorage } from "../core/navBrain/navBrainWorkspaceS
 import { renderSettingsHub } from "./components/settingsHub";
 import { renderSettingsPanelScript } from "./scripts/settingsPanelScript";
 import { renderChatStyles } from "./styles/chatStyles";
+import {
+  getContextCondenserOptions,
+  getContextCondenserProfile,
+  saveContextCondenserOptions,
+} from "../core/context/contextCondenser";
+import { ContextCondenserOptions } from "../core/context/contextTypes";
 
 type SettingsPanelMessage =
   | {
@@ -35,6 +41,10 @@ type SettingsPanelMessage =
         provider: string;
       };
       model: EditableModelPayload;
+    }
+  | {
+      type: "saveContextSettings";
+      settings: ContextCondenserOptions;
     };
 
 type SettingsAction =
@@ -118,6 +128,44 @@ export class SettingsPanel {
 
     if (message.type === "saveModel") {
       await this.saveModel(message.model, message.original);
+      return;
+    }
+
+    if (message.type === "saveContextSettings") {
+      await this.saveContextSettings(message.settings);
+    }
+  }
+
+  private async saveContextSettings(
+    options: ContextCondenserOptions,
+  ): Promise<void> {
+    try {
+      if (options.model) {
+        const selectedProfile = getContextCondenserProfile(
+          getConfiguredModelProfiles(),
+          options.model,
+        );
+
+        if (!selectedProfile) {
+          throw new Error(
+            "The selected context model is unavailable or does not have the context capability.",
+          );
+        }
+      }
+
+      await saveContextCondenserOptions(options);
+      await this.postSettingsData();
+      await this.panel?.webview.postMessage({
+        type: "contextSettingsSaved",
+      });
+    } catch (error) {
+      await this.panel?.webview.postMessage({
+        type: "settingsError",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to save context settings.",
+      });
     }
   }
 
@@ -216,6 +264,10 @@ export class SettingsPanel {
           ? 180_000
           : 60_000,
       maxTokens: payload.maxTokens,
+      requestOptions:
+        existingProfile?.provider === provider
+          ? existingProfile.requestOptions
+          : undefined,
     };
   }
 
@@ -266,9 +318,14 @@ export class SettingsPanel {
     const navBrainStore = new NavBrainStore(workspaceStorage.storageUri);
     const index = await navBrainStore.load();
     const vectorIndex = await navBrainStore.loadVectors();
-    const vectorState = await navBrainStore.getVectorState();
+    const vectorState = await navBrainStore.getVectorState(index);
     const navBrainOptions = getNavBrainContextOptions();
     const models = getConfiguredModelProfiles();
+    const contextOptions = getContextCondenserOptions();
+    const activeContextModel = getContextCondenserProfile(
+      models,
+      contextOptions.model,
+    );
 
     await this.panel?.webview.postMessage({
       type: "settingsData",
@@ -285,6 +342,16 @@ export class SettingsPanel {
           timeoutMs: model.timeoutMs,
           maxTokens: model.maxTokens,
         })),
+        context: {
+          ...contextOptions,
+          activeModel: activeContextModel
+            ? {
+                id: activeContextModel.id,
+                label: activeContextModel.label,
+                provider: activeContextModel.provider,
+              }
+            : undefined,
+        },
         navBrain: {
           enabled: navBrainOptions.enabled,
           embeddingModel: navBrainOptions.embeddingModel,

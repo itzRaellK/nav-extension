@@ -10,6 +10,16 @@ const CHUNK_OVERLAP_LINES = 12;
 
 const EXCLUDE_PATTERN =
   "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test}/**";
+const EXCLUDED_DIRECTORY_NAMES = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "out",
+  "build",
+  "coverage",
+  ".next",
+  ".vscode-test",
+]);
 
 const TEXT_EXTENSIONS = new Set([
   ".c",
@@ -55,7 +65,7 @@ export class NavBrainIndexer {
       "**/*",
       EXCLUDE_PATTERN,
       MAX_FILES,
-    )).filter((uri) => TEXT_EXTENSIONS.has(path.extname(uri.fsPath)));
+    )).filter((uri) => isNavBrainIndexablePath(uri.fsPath));
 
     const chunks: NavBrainChunk[] = [];
 
@@ -70,26 +80,10 @@ export class NavBrainIndexer {
       chunks.push(...fileChunks);
     }
 
-    return {
-      schemaVersion: 1,
-      workspaceName,
-      indexedAt: new Date().toISOString(),
-      chunkCount: chunks.length,
-      fileCount: uris.length,
-      sourceChunkCount: chunks.filter((chunk) =>
-        isSourcePath(chunk.relativePath),
-      ).length,
-      docsChunkCount: chunks.filter((chunk) => isDocsPath(chunk.relativePath))
-        .length,
-      otherChunkCount: chunks.filter(
-        (chunk) =>
-          !isSourcePath(chunk.relativePath) && !isDocsPath(chunk.relativePath),
-      ).length,
-      chunks,
-    };
+    return createNavBrainIndex(workspaceName, chunks);
   }
 
-  private async indexFile(uri: vscode.Uri): Promise<NavBrainChunk[]> {
+  async indexFile(uri: vscode.Uri): Promise<NavBrainChunk[]> {
     const stat = await vscode.workspace.fs.stat(uri);
 
     if (stat.size > MAX_FILE_BYTES) {
@@ -140,6 +134,41 @@ export class NavBrainIndexer {
 
     return chunks;
   }
+}
+
+export function isNavBrainIndexablePath(candidatePath: string): boolean {
+  const normalizedPath = candidatePath.replace(/\\/g, "/");
+  const segments = normalizedPath.toLowerCase().split("/");
+
+  return (
+    TEXT_EXTENSIONS.has(path.extname(normalizedPath).toLowerCase()) &&
+    !segments.some((segment) => EXCLUDED_DIRECTORY_NAMES.has(segment))
+  );
+}
+
+export function createNavBrainIndex(
+  workspaceName: string,
+  chunks: NavBrainChunk[],
+): NavBrainIndex {
+  const uniqueFiles = new Set(chunks.map((chunk) => chunk.uri));
+
+  return {
+    schemaVersion: 1,
+    workspaceName,
+    indexedAt: new Date().toISOString(),
+    chunkCount: chunks.length,
+    fileCount: uniqueFiles.size,
+    sourceChunkCount: chunks.filter((chunk) =>
+      isSourcePath(chunk.relativePath),
+    ).length,
+    docsChunkCount: chunks.filter((chunk) => isDocsPath(chunk.relativePath))
+      .length,
+    otherChunkCount: chunks.filter(
+      (chunk) =>
+        !isSourcePath(chunk.relativePath) && !isDocsPath(chunk.relativePath),
+    ).length,
+    chunks,
+  };
 }
 
 function isSourcePath(relativePath: string): boolean {

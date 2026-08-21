@@ -10,6 +10,8 @@ import { registerTestNvidiaCommand } from "./commands/testNvidiaCommand";
 import { registerChatHistoryCommand } from "./commands/chatHistoryCommand";
 import { registerModelCommands } from "./commands/modelCommands";
 import { registerNavBrainCommands } from "./commands/navBrainCommands";
+import { registerNavBrainLifecycle } from "./core/navBrain/navBrainLifecycle";
+import { NavBrainStore } from "./core/navBrain/navBrainStore";
 
 export function activate(context: vscode.ExtensionContext) {
   console.log("Nav is now active!");
@@ -43,6 +45,10 @@ export function activate(context: vscode.ExtensionContext) {
   registerTestNvidiaCommand(context, secretStorage);
   registerModelCommands(context, secretStorage);
   registerNavBrainCommands(context);
+  registerNavBrainLifecycle(context);
+  context.subscriptions.push({
+    dispose: () => NavBrainStore.clearMemoryCache(),
+  });
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(

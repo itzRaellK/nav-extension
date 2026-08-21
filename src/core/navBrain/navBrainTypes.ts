@@ -28,6 +28,7 @@ export interface NavBrainSearchResult {
 export interface NavBrainVectorManifest {
   schemaVersion: 1;
   indexedAt: string;
+  sourceIndexIndexedAt?: string;
   embeddingProvider: "ollama";
   embeddingModel: string;
   endpoint: string;

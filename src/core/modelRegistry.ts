@@ -107,6 +107,24 @@ export const SUGGESTED_MODEL_PROFILES: ModelProfile[] = [
     },
   },
   {
+    id: "gemma4:e2b",
+    label: "Gemma 4 E2B Context",
+    provider: "ollama",
+    capabilities: ["context"],
+    contextWindow: 131_072,
+    maxTokens: 512,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Compact local context-condenser preset. Requires gemma4:e2b to be installed in Ollama.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.2,
+      think: false,
+      keep_alive: "10m",
+    },
+  },
+  {
     id: "qwen2.5-coder:7b",
     label: "Qwen 2.5 Coder 7B",
     provider: "ollama",

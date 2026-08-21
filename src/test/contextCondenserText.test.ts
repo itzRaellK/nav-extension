@@ -1,10 +1,27 @@
 import * as assert from "assert";
+import * as vm from "vm";
 import { AIMessage } from "../providers/aiProvider";
 import {
   buildContextCondenserMessages,
   parseTranslatedContext,
   selectRecentMessages,
 } from "../core/context/contextCondenserText";
+import {
+  buildContextCondenserProfile,
+  getContextCondenserProfile,
+} from "../core/context/contextCondenser";
+import { ContextCondenserOptions } from "../core/context/contextTypes";
+import {
+  ModelProfile,
+  SUGGESTED_MODEL_PROFILES,
+} from "../core/modelRegistry";
+import { renderSettingsHub } from "../ui/components/settingsHub";
+import { renderChatInputScript } from "../ui/scripts/chatInputScript";
+import { renderSettingsPanelScript } from "../ui/scripts/settingsPanelScript";
+import { renderChatInput } from "../ui/components/chatInput";
+import { renderChatActivityDock } from "../ui/components/chatActivityDock";
+import { ModelRouter } from "../core/modelRouter";
+import { classifyWorkspaceItem } from "../core/workspaceAttachments";
 
 suite("Context condenser text", () => {
   test("preserves the configured number of recent messages", () => {
@@ -67,5 +84,194 @@ suite("Context condenser text", () => {
       () => parseTranslatedContext('{"schemaVersion":1}'),
       /omitted currentGoal/,
     );
+  });
+
+  test("uses the explicitly selected context model", () => {
+    const profiles: ModelProfile[] = [
+      {
+        id: "first",
+        label: "First",
+        provider: "ollama",
+        capabilities: ["context"],
+      },
+      {
+        id: "selected",
+        label: "Selected",
+        provider: "nvidia",
+        capabilities: ["context"],
+      },
+    ];
+
+    assert.strictEqual(
+      getContextCondenserProfile(profiles, {
+        id: "selected",
+        provider: "nvidia",
+      })?.id,
+      "selected",
+    );
+    assert.strictEqual(
+      getContextCondenserProfile(profiles, {
+        id: "missing",
+        provider: "ollama",
+      }),
+      undefined,
+    );
+  });
+
+  test("suggests Gemma E2B as a context-only local condenser", () => {
+    const gemma = SUGGESTED_MODEL_PROFILES.find(
+      (profile) => profile.id === "gemma4:e2b",
+    );
+
+    assert.ok(gemma);
+    assert.deepStrictEqual(gemma.capabilities, ["context"]);
+    assert.strictEqual(gemma.maxTokens, 512);
+    assert.deepStrictEqual(gemma.requestOptions, {
+      temperature: 0.2,
+      think: false,
+      keep_alive: "10m",
+    });
+  });
+
+  test("applies context-only Ollama generation options", () => {
+    const profile: ModelProfile = {
+      id: "qwen2.5-coder:7b",
+      label: "Qwen",
+      provider: "ollama",
+      capabilities: ["chat", "context"],
+      maxTokens: 4_096,
+      requestOptions: {
+        temperature: 0.8,
+      },
+    };
+    const options: ContextCondenserOptions = {
+      enabled: true,
+      recentMessageCount: 6,
+      maxInputChars: 30_000,
+      maxOutputTokens: 1_024,
+      temperature: 0.2,
+      keepAlive: "15m",
+    };
+
+    const condenserProfile = buildContextCondenserProfile(profile, options);
+
+    assert.strictEqual(condenserProfile.maxTokens, 1_024);
+    assert.deepStrictEqual(condenserProfile.requestOptions, {
+      temperature: 0.2,
+      think: false,
+      keep_alive: "15m",
+    });
+    assert.deepStrictEqual(profile.requestOptions, {
+      temperature: 0.8,
+    });
+  });
+
+  test("renders the dedicated context controls", () => {
+    const html = renderSettingsHub();
+
+    assert.match(html, /data-settings-panel="context"/);
+    assert.match(html, /id="context-settings-model"/);
+    assert.match(html, /id="context-settings-keep-alive"/);
+    assert.match(html, /id="context-settings-max-output"/);
+  });
+
+  test("renders repository attachment, NavBrain and chat model controls", () => {
+    const html = renderChatInput();
+
+    assert.match(html, /id="chat-attachment-list"/);
+    assert.match(html, /id="attach-button"/);
+    assert.match(html, /id="navbrain-index-button"/);
+    assert.match(html, /id="navbrain-embeddings-button"/);
+    assert.match(html, /id="chat-mode-toggle"/);
+    assert.match(html, /data-mode="auto"/);
+    assert.match(html, /id="chat-mode-label">Auto</);
+    assert.match(html, /id="chat-model-trigger"/);
+    assert.match(html, /id="chat-model-menu"/);
+  });
+
+  test("renders transient activity outside the message history", () => {
+    const html = renderChatActivityDock();
+
+    assert.match(html, /id="chat-activity-dock"/);
+    assert.match(html, /aria-live="polite"/);
+    assert.match(html, /hidden/);
+  });
+
+  test("routes to the exact explicitly selected response model", () => {
+    const models: ModelProfile[] = [
+      {
+        id: "auto",
+        label: "Automatic coder",
+        provider: "ollama",
+        capabilities: ["chat", "coder"],
+      },
+      {
+        id: "chosen",
+        label: "Chosen reviewer",
+        provider: "nvidia",
+        capabilities: ["chat", "review"],
+      },
+    ];
+
+    const route = new ModelRouter().route("write TypeScript", models, {
+      id: "chosen",
+      provider: "nvidia",
+    });
+
+    assert.strictEqual(route.intent, "coder");
+    assert.strictEqual(route.profile.id, "chosen");
+  });
+
+  test("requires an agent-capable model when Agent mode forces the intent", () => {
+    const models: ModelProfile[] = [
+      {
+        id: "chat-only",
+        label: "Chat only",
+        provider: "ollama",
+        capabilities: ["chat"],
+      },
+      {
+        id: "agent",
+        label: "Agent",
+        provider: "nvidia",
+        capabilities: ["chat", "agent", "tool-use"],
+      },
+    ];
+    const router = new ModelRouter();
+
+    assert.strictEqual(
+      router.route("inspect", models, undefined, "agent").profile.id,
+      "agent",
+    );
+    assert.throws(
+      () => router.route(
+        "inspect",
+        models,
+        { id: "chat-only", provider: "ollama" },
+        "agent",
+      ),
+      /unavailable for agent/,
+    );
+  });
+
+  test("classifies repository chips by item type", () => {
+    assert.strictEqual(classifyWorkspaceItem("repo/src/router.ts", false), "source");
+    assert.strictEqual(classifyWorkspaceItem("repo/test/router.test.ts", false), "test");
+    assert.strictEqual(classifyWorkspaceItem("repo/docs/context.md", false), "docs");
+    assert.strictEqual(classifyWorkspaceItem("repo/package.json", false), "config");
+    assert.strictEqual(classifyWorkspaceItem("repo/src", true), "folder");
+  });
+
+  test("generates syntactically valid settings scripts", () => {
+    for (const script of [
+      renderSettingsPanelScript(),
+      renderChatInputScript(),
+    ]) {
+      const source = script
+        .replace(/^\s*<script>\s*/, "")
+        .replace(/\s*<\/script>\s*$/, "");
+
+      assert.doesNotThrow(() => new vm.Script(source));
+    }
   });
 });

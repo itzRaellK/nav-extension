@@ -1,6 +1,13 @@
 export function renderChatInput(): string {
   return `
         <div class="chat-input">
+            <div
+                id="chat-attachment-list"
+                class="chat-input__attachments"
+                aria-label="Attached repository items"
+                hidden
+            ></div>
+
             <textarea
                 id="chat-message"
                 class="chat-input__textarea"
@@ -15,9 +22,73 @@ export function renderChatInput(): string {
                         class="chat-input__action"
                         type="button"
                         title="Attach context"
+                        aria-label="Attach repository item"
                     >
                         <span class="codicon codicon-add"></span>
                     </button>
+
+                    <button
+                        id="navbrain-index-button"
+                        class="chat-input__action"
+                        type="button"
+                        title="Reindex NavBrain"
+                        aria-label="Reindex NavBrain"
+                    >
+                        <span class="codicon codicon-database"></span>
+                    </button>
+
+                    <button
+                        id="navbrain-embeddings-button"
+                        class="chat-input__action"
+                        type="button"
+                        title="Rebuild NavBrain embeddings"
+                        aria-label="Rebuild NavBrain embeddings"
+                    >
+                        <span class="codicon codicon-symbol-numeric"></span>
+                    </button>
+
+                    <button
+                        id="chat-mode-toggle"
+                        class="chat-input__mode-toggle"
+                        type="button"
+                        data-mode="auto"
+                        title="Current mode: Auto. Click for Chat mode"
+                        aria-label="Current mode: Auto. Switch to Chat mode"
+                    >
+                        <span class="codicon codicon-wand"></span>
+                        <span id="chat-mode-label">Auto</span>
+                    </button>
+
+                    <div
+                        id="chat-model-picker"
+                        class="chat-input__model-picker"
+                    >
+                        <button
+                            id="chat-model-trigger"
+                            class="chat-input__model-trigger"
+                            type="button"
+                            title="Model used for this chat"
+                            aria-label="Choose chat model"
+                            aria-haspopup="listbox"
+                            aria-expanded="false"
+                            aria-controls="chat-model-menu"
+                        >
+                            <span class="codicon codicon-server-process"></span>
+                            <span
+                                id="chat-model-label"
+                                class="chat-input__model-current"
+                            >Auto</span>
+                            <span class="codicon codicon-chevron-up"></span>
+                        </button>
+
+                        <div
+                            id="chat-model-menu"
+                            class="chat-model-menu"
+                            role="listbox"
+                            aria-label="Chat models"
+                            hidden
+                        ></div>
+                    </div>
                 </div>
 
                 <button

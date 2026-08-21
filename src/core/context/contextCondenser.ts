@@ -10,36 +10,88 @@ import {
   selectRecentMessages,
 } from "./contextCondenserText";
 import {
+  ContextPreparationResult,
   ContextCondenserInput,
+  ContextCondenserModelSelection,
   ContextCondenserOptions,
   PreparedContext,
 } from "./contextTypes";
+import { decideContextCondensation } from "./contextCondenserPolicy";
+import { createContextCondenserFingerprint } from "./contextCondenserCache";
 
 const DEFAULT_CONDENSER_MAX_TOKENS = 2_048;
+const DEFAULT_CONDENSER_TEMPERATURE = 0.2;
+const DEFAULT_OLLAMA_KEEP_ALIVE = "10m";
 
 export class ContextCondenser {
+  private readonly cache = new Map<string, PreparedContext>();
+
   constructor(private readonly secretStorage: SecretStorage) {}
 
-  async prepare(input: ContextCondenserInput): Promise<PreparedContext | undefined> {
+  async prepare(
+    input: ContextCondenserInput,
+    request: { force?: boolean } = {},
+  ): Promise<ContextPreparationResult> {
     const options = getContextCondenserOptions();
 
     if (!options.enabled) {
-      return undefined;
+      return {
+        recentMessages: input.messages,
+        strategy: "literal",
+        reason: "disabled",
+      };
     }
 
-    const profile = getContextCondenserProfile(getConfiguredModelProfiles());
+    const decision = request.force
+      ? {
+          shouldCondense: true,
+          reason: "background-rollup" as const,
+        }
+      : decideContextCondensation(input, options.recentMessageCount);
+
+    if (!decision.shouldCondense) {
+      return {
+        recentMessages: input.previousContext
+          ? selectRecentMessages(input.messages, options.recentMessageCount)
+          : input.messages,
+        strategy: "literal",
+        reason: decision.reason,
+      };
+    }
+
+    const profile = getContextCondenserProfile(
+      getConfiguredModelProfiles(),
+      options.model,
+    );
 
     if (!profile) {
-      return undefined;
+      return {
+        recentMessages: input.messages,
+        strategy: "literal",
+        reason: "model-unavailable",
+      };
     }
 
-    const condenserProfile: ModelProfile = {
-      ...profile,
-      maxTokens: Math.min(
-        profile.maxTokens ?? DEFAULT_CONDENSER_MAX_TOKENS,
-        DEFAULT_CONDENSER_MAX_TOKENS,
-      ),
-    };
+    const condenserProfile = buildContextCondenserProfile(profile, options);
+    const fingerprint = createContextCondenserFingerprint(
+      input,
+      condenserProfile,
+      options,
+    );
+    const cached = this.cache.get(fingerprint);
+
+    if (cached) {
+      this.cache.delete(fingerprint);
+      this.cache.set(fingerprint, cached);
+      return {
+        preparedContext: cached,
+        recentMessages: cached.recentMessages,
+        strategy: "condensed",
+        reason: decision.reason,
+        cacheHit: true,
+      };
+    }
+
     const provider = await createAIProvider(condenserProfile, this.secretStorage);
     const response = await provider.chat({
       messages: buildContextCondenserMessages(
@@ -51,7 +103,7 @@ export class ContextCondenser {
       signal: input.signal,
     });
 
-    return {
+    const preparedContext: PreparedContext = {
       translatedContext: parseTranslatedContext(response.content),
       recentMessages: selectRecentMessages(
         input.messages,
@@ -59,12 +111,41 @@ export class ContextCondenser {
       ),
       condenserProfile: profile,
     };
+    this.cache.set(fingerprint, preparedContext);
+
+    while (this.cache.size > 8) {
+      const oldestKey = this.cache.keys().next().value as string | undefined;
+
+      if (!oldestKey) {
+        break;
+      }
+
+      this.cache.delete(oldestKey);
+    }
+
+    return {
+      strategy: "condensed",
+      reason: decision.reason,
+      preparedContext,
+      recentMessages: preparedContext.recentMessages,
+    };
   }
 }
 
 export function getContextCondenserProfile(
   profiles: ModelProfile[],
+  selection?: ContextCondenserModelSelection,
 ): ModelProfile | undefined {
+  if (selection) {
+    return profiles.find(
+      (profile) =>
+        profile.id === selection.id &&
+        profile.provider === selection.provider &&
+        (profile.status ?? "available") === "available" &&
+        profile.capabilities.includes("context"),
+    );
+  }
+
   return profiles.find(
     (profile) =>
       (profile.status ?? "available") === "available" &&
@@ -74,9 +155,13 @@ export function getContextCondenserProfile(
 
 export function getContextCondenserOptions(): ContextCondenserOptions {
   const config = vscode.workspace.getConfiguration("nextdev.context");
+  const model = normalizeModelSelection(
+    config.get<ContextCondenserModelSelection>("model"),
+  );
 
   return {
     enabled: config.get("enabled", true),
+    model,
     recentMessageCount: normalizePositiveInteger(
       config.get("recentMessageCount", 6),
       6,
@@ -85,6 +170,60 @@ export function getContextCondenserOptions(): ContextCondenserOptions {
       config.get("maxInputChars", 30_000),
       30_000,
     ),
+    maxOutputTokens: normalizePositiveInteger(
+      config.get("maxOutputTokens", DEFAULT_CONDENSER_MAX_TOKENS),
+      DEFAULT_CONDENSER_MAX_TOKENS,
+    ),
+    temperature: normalizeTemperature(
+      config.get("temperature", DEFAULT_CONDENSER_TEMPERATURE),
+    ),
+    keepAlive: normalizeKeepAlive(
+      config.get("keepAlive", DEFAULT_OLLAMA_KEEP_ALIVE),
+    ),
+  };
+}
+
+export async function saveContextCondenserOptions(
+  options: ContextCondenserOptions,
+): Promise<void> {
+  const config = vscode.workspace.getConfiguration("nextdev.context");
+  const target = vscode.ConfigurationTarget.Global;
+  const normalized = normalizeContextCondenserOptions(options);
+
+  await config.update("enabled", normalized.enabled, target);
+  await config.update("model", normalized.model, target);
+  await config.update(
+    "recentMessageCount",
+    normalized.recentMessageCount,
+    target,
+  );
+  await config.update("maxInputChars", normalized.maxInputChars, target);
+  await config.update("maxOutputTokens", normalized.maxOutputTokens, target);
+  await config.update("temperature", normalized.temperature, target);
+  await config.update("keepAlive", normalized.keepAlive, target);
+}
+
+export function buildContextCondenserProfile(
+  profile: ModelProfile,
+  options: ContextCondenserOptions,
+): ModelProfile {
+  const requestOptions: Record<string, unknown> = {
+    ...(profile.requestOptions ?? {}),
+    temperature: options.temperature,
+  };
+
+  if (profile.provider === "ollama") {
+    requestOptions.think = false;
+    requestOptions.keep_alive = options.keepAlive;
+  }
+
+  return {
+    ...profile,
+    maxTokens: Math.min(
+      profile.maxTokens ?? options.maxOutputTokens,
+      options.maxOutputTokens,
+    ),
+    requestOptions,
   };
 }
 
@@ -100,4 +239,50 @@ export function formatTranslatedContext(
 
 function normalizePositiveInteger(value: number, fallback: number): number {
   return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+function normalizeContextCondenserOptions(
+  options: ContextCondenserOptions,
+): ContextCondenserOptions {
+  return {
+    enabled: Boolean(options.enabled),
+    model: normalizeModelSelection(options.model),
+    recentMessageCount: normalizePositiveInteger(options.recentMessageCount, 6),
+    maxInputChars: Math.max(
+      4_000,
+      normalizePositiveInteger(options.maxInputChars, 30_000),
+    ),
+    maxOutputTokens: normalizePositiveInteger(
+      options.maxOutputTokens,
+      DEFAULT_CONDENSER_MAX_TOKENS,
+    ),
+    temperature: normalizeTemperature(options.temperature),
+    keepAlive: normalizeKeepAlive(options.keepAlive),
+  };
+}
+
+function normalizeModelSelection(
+  value: ContextCondenserModelSelection | undefined,
+): ContextCondenserModelSelection | undefined {
+  if (!value || typeof value.id !== "string" || typeof value.provider !== "string") {
+    return undefined;
+  }
+
+  const id = value.id.trim();
+  const provider = value.provider.trim();
+
+  return id && provider ? { id, provider } : undefined;
+}
+
+function normalizeTemperature(value: number): number {
+  return Number.isFinite(value) && value >= 0 && value <= 2
+    ? value
+    : DEFAULT_CONDENSER_TEMPERATURE;
+}
+
+function normalizeKeepAlive(value: string): string {
+  const normalized = typeof value === "string" ? value.trim() : "";
+  return /^(?:-1|0|\d+(?:ms|s|m|h))$/.test(normalized)
+    ? normalized
+    : DEFAULT_OLLAMA_KEEP_ALIVE;
 }

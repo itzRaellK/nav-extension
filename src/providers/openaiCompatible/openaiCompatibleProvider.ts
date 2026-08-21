@@ -1,11 +1,29 @@
 import OpenAI from "openai";
 
-import { AIProvider, AIChatRequest, AIChatResponse } from "../aiProvider";
+import {
+  AIProvider,
+  AIChatRequest,
+  AIChatResponse,
+  NativeToolCallingUnsupportedError,
+} from "../aiProvider";
 import { ModelProfile } from "../../core/modelRegistry";
+import {
+  buildOpenAIChatParams,
+  parseOpenAIChatResponse,
+} from "./openaiChatProtocol";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
 export class OpenAICompatibleProvider implements AIProvider {
+  readonly capabilities = {
+    nativeTools: true,
+    streaming: false,
+    structuredOutput: false,
+    usageMetrics: false,
+    warmup: false,
+    cancellation: true,
+  } as const;
+  readonly supportsNativeTools = true;
   private readonly client: OpenAI;
 
   constructor(
@@ -33,37 +51,44 @@ export class OpenAICompatibleProvider implements AIProvider {
 
     try {
       completion = await this.client.chat.completions.create(
-        {
-          model: this.modelProfile.id,
-          messages: request.messages,
-          max_tokens: this.modelProfile.maxTokens,
-          stream: false,
-          ...(this.modelProfile.requestOptions ?? {}),
-        } as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+        buildOpenAIChatParams(
+          this.modelProfile.id,
+          this.modelProfile.maxTokens,
+          this.modelProfile.requestOptions ?? {},
+          request,
+        ),
         {
           signal: request.signal,
           timeout: timeoutMs,
         },
       );
     } catch (error) {
+      if (request.tools?.length && isUnsupportedToolRequest(error)) {
+        throw new NativeToolCallingUnsupportedError(
+          `${this.modelProfile.label} does not support native tool calling through this endpoint.`,
+        );
+      }
+
       throw this.normalizeProviderError(error, timeoutMs);
     }
 
-    const content = completion.choices[0]?.message?.content;
+    const response = parseOpenAIChatResponse(completion);
 
-    if (!content && request.allowEmptyResponse) {
+    if (
+      !response.content &&
+      !response.toolCalls?.length &&
+      request.allowEmptyResponse
+    ) {
       return {
         content: "OK",
       };
     }
 
-    if (!content) {
+    if (!response.content && !response.toolCalls?.length) {
       throw new Error(`${this.modelProfile.label} returned an empty response.`);
     }
 
-    return {
-      content,
-    };
+    return response;
   }
 
   private normalizeProviderError(error: unknown, timeoutMs: number): Error {
@@ -85,4 +110,13 @@ export class OpenAICompatibleProvider implements AIProvider {
 
     return new Error(`${this.modelProfile.label} request failed.`);
   }
+}
+
+function isUnsupportedToolRequest(error: unknown): boolean {
+  const status = (error as { status?: unknown } | undefined)?.status;
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    (status === 400 || status === 404 || status === 422) &&
+    /tool|function|parallel_tool_calls|tool_choice/i.test(message)
+  );
 }

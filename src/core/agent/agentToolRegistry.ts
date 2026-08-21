@@ -1,0 +1,112 @@
+import {
+  AgentTool,
+  AgentToolContext,
+  AgentToolDescriptor,
+  AgentToolResult,
+} from "./agentTypes";
+
+const MAX_TOOL_OBSERVATION_CHARS = 30_000;
+
+export class AgentToolRegistry {
+  private readonly tools = new Map<string, AgentTool>();
+
+  constructor(tools: AgentTool[] = []) {
+    tools.forEach((tool) => this.register(tool));
+  }
+
+  register(tool: AgentTool): void {
+    if (!/^[a-z][a-zA-Z0-9_.-]*$/.test(tool.name)) {
+      throw new Error(`Invalid agent tool name: ${tool.name}.`);
+    }
+
+    if (this.tools.has(tool.name)) {
+      throw new Error(`Agent tool is already registered: ${tool.name}.`);
+    }
+
+    this.tools.set(tool.name, tool);
+  }
+
+  get(name: string): AgentTool | undefined {
+    return this.tools.get(name);
+  }
+
+  list(): AgentToolDescriptor[] {
+    return [...this.tools.values()].map(
+      ({ name, description, inputSchema, risk }) => ({
+        name,
+        description,
+        inputSchema,
+        risk,
+      }),
+    );
+  }
+
+  async execute(
+    name: string,
+    input: unknown,
+    context: AgentToolContext,
+  ): Promise<AgentToolResult> {
+    const tool = this.tools.get(name);
+
+    if (!tool) {
+      return {
+        content: `Unknown tool: ${name}. Available tools: ${[
+          ...this.tools.keys(),
+        ].join(", ")}.`,
+        isError: true,
+      };
+    }
+
+    if (context.signal?.aborted) {
+      throw new AgentRunCanceledError();
+    }
+
+    try {
+      const result = await tool.execute(input, context);
+
+      if (context.signal?.aborted) {
+        throw new AgentRunCanceledError();
+      }
+
+      return limitObservation(result);
+    } catch (error) {
+      if (
+        error instanceof AgentRunCanceledError ||
+        context.signal?.aborted
+      ) {
+        throw new AgentRunCanceledError();
+      }
+
+      return limitObservation({
+        content:
+          error instanceof Error ? error.message : "Agent tool failed.",
+        isError: true,
+      });
+    }
+  }
+}
+
+function limitObservation(result: AgentToolResult): AgentToolResult {
+  if (result.content.length <= MAX_TOOL_OBSERVATION_CHARS) {
+    return result;
+  }
+
+  return {
+    ...result,
+    content: `${result.content.slice(
+      0,
+      MAX_TOOL_OBSERVATION_CHARS,
+    )}\n[Tool observation truncated.]`,
+    metadata: {
+      ...(result.metadata ?? {}),
+      truncated: true,
+    },
+  };
+}
+
+export class AgentRunCanceledError extends Error {
+  constructor() {
+    super("Agent run canceled.");
+    this.name = "AgentRunCanceledError";
+  }
+}

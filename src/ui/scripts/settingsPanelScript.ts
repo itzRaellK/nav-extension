@@ -10,6 +10,16 @@ export function renderSettingsPanelScript(): string {
             const settingsModelCount = document.getElementById('settings-model-count');
             const settingsModelList = document.getElementById('settings-model-list');
             const settingsProviderList = document.getElementById('settings-provider-list');
+            const settingsContextEnabled = document.getElementById('settings-context-enabled');
+            const contextSettingsForm = document.getElementById('context-settings-form');
+            const contextSettingsEnabled = document.getElementById('context-settings-enabled');
+            const contextSettingsModel = document.getElementById('context-settings-model');
+            const contextSettingsMaxOutput = document.getElementById('context-settings-max-output');
+            const contextSettingsTemperature = document.getElementById('context-settings-temperature');
+            const contextSettingsKeepAlive = document.getElementById('context-settings-keep-alive');
+            const contextSettingsRecentMessages = document.getElementById('context-settings-recent-messages');
+            const contextSettingsMaxInput = document.getElementById('context-settings-max-input');
+            const contextSettingsActiveModel = document.getElementById('context-settings-active-model');
             const settingsNavBrainEnabled = document.getElementById('settings-navbrain-enabled');
             const settingsNavBrainStatus = document.getElementById('settings-navbrain-status');
             const settingsNavItems = Array.from(document.querySelectorAll('[data-settings-section]'));
@@ -137,6 +147,7 @@ export function renderSettingsPanelScript(): string {
                 }
 
                 renderProviderList(data.models);
+                renderContextSettings(data.context, data.models);
 
                 const navBrain = data.navBrain;
                 settingsNavBrainEnabled.textContent = navBrain.enabled ? 'On' : 'Off';
@@ -158,6 +169,58 @@ export function renderSettingsPanelScript(): string {
                 ].filter(Boolean).join(' - ');
 
                 setSettingsStatus('', false);
+            }
+
+            function renderContextSettings(context, models) {
+                const contextModels = models.filter(
+                    (model) => model.capabilities.includes('context')
+                );
+                const automaticOption = document.createElement('option');
+                automaticOption.value = '';
+                automaticOption.textContent = 'Automatic — first context model';
+                contextSettingsModel.replaceChildren(automaticOption);
+
+                for (const model of contextModels) {
+                    const option = document.createElement('option');
+                    option.value = JSON.stringify({
+                        id: model.id,
+                        provider: model.provider
+                    });
+                    option.textContent = model.label + ' (' + model.provider + ')';
+                    contextSettingsModel.append(option);
+                }
+
+                const selectedValue = context.model
+                    ? JSON.stringify(context.model)
+                    : '';
+
+                if (
+                    selectedValue &&
+                    !Array.from(contextSettingsModel.options).some(
+                        (option) => option.value === selectedValue
+                    )
+                ) {
+                    const unavailableOption = document.createElement('option');
+                    unavailableOption.value = selectedValue;
+                    unavailableOption.textContent = context.model.id +
+                        ' (' + context.model.provider + ', unavailable)';
+                    contextSettingsModel.append(unavailableOption);
+                }
+
+                contextSettingsEnabled.checked = context.enabled;
+                contextSettingsModel.value = selectedValue;
+                contextSettingsMaxOutput.value = String(context.maxOutputTokens);
+                contextSettingsTemperature.value = String(context.temperature);
+                contextSettingsKeepAlive.value = context.keepAlive;
+                contextSettingsRecentMessages.value = String(context.recentMessageCount);
+                contextSettingsMaxInput.value = String(context.maxInputChars);
+                settingsContextEnabled.textContent = context.enabled ? 'On' : 'Off';
+                contextSettingsActiveModel.textContent = context.activeModel
+                    ? 'Active model: ' + context.activeModel.label +
+                        ' (' + context.activeModel.provider + ')'
+                    : contextModels.length
+                        ? 'No available model matches the current selection.'
+                        : 'Mark at least one configured model with the context capability.';
             }
 
             function openModelEditor(model) {
@@ -346,6 +409,28 @@ export function renderSettingsPanelScript(): string {
                 });
             });
 
+            contextSettingsForm.addEventListener('submit', (event) => {
+                event.preventDefault();
+
+                const selectedModel = contextSettingsModel.value
+                    ? JSON.parse(contextSettingsModel.value)
+                    : undefined;
+
+                setSettingsStatus('Saving context settings...', false);
+                vscode.postMessage({
+                    type: 'saveContextSettings',
+                    settings: {
+                        enabled: contextSettingsEnabled.checked,
+                        model: selectedModel,
+                        maxOutputTokens: Number(contextSettingsMaxOutput.value),
+                        temperature: Number(contextSettingsTemperature.value),
+                        keepAlive: contextSettingsKeepAlive.value,
+                        recentMessageCount: Number(contextSettingsRecentMessages.value),
+                        maxInputChars: Number(contextSettingsMaxInput.value)
+                    }
+                });
+            });
+
             window.addEventListener('message', (event) => {
                 const message = event.data;
 
@@ -356,6 +441,10 @@ export function renderSettingsPanelScript(): string {
                 if (message.type === 'modelSaved') {
                     closeModelEditor();
                     setSettingsStatus('', false);
+                }
+
+                if (message.type === 'contextSettingsSaved') {
+                    setSettingsStatus('Context settings saved.', false);
                 }
 
                 if (message.type === 'settingsError') {
