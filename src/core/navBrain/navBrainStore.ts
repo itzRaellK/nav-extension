@@ -182,6 +182,23 @@ export class NavBrainStore {
     ]);
   }
 
+  async clear(): Promise<void> {
+    NavBrainStore.clearMemoryCache(this.storageUri);
+
+    try {
+      await vscode.workspace.fs.delete(this.storageUri, {
+        recursive: true,
+        useTrash: false,
+      });
+    } catch (error) {
+      if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") {
+        return;
+      }
+
+      throw error;
+    }
+  }
+
   async getVectorState(
     index?: NavBrainIndex,
   ): Promise<"missing" | "readable" | "stale" | "unreadable"> {
@@ -286,7 +303,7 @@ function getNavBrainCacheTtlMs(): number {
   return Math.max(
     1_000,
     vscode.workspace
-      .getConfiguration("nextdev.navBrain")
+      .getConfiguration("nav.navBrain")
       .get("cacheTtlMs", NAV_BRAIN_CACHE_TTL_MS),
   );
 }

@@ -1,15 +1,33 @@
-import * as assert from 'assert';
+import * as assert from "assert";
+import * as vscode from "vscode";
 
-// You can import and use all API from the 'vscode' module
-// as well as import your extension to test it
-import * as vscode from 'vscode';
-// import * as myExtension from '../../extension';
+suite("Extension activation", () => {
+  test("contributes the production Nav command surface", async () => {
+    const extension = vscode.extensions.all.find(
+      (candidate) => candidate.packageJSON.name === "nav",
+    );
 
-suite('Extension Test Suite', () => {
-	vscode.window.showInformationMessage('Start all tests.');
+    assert.ok(extension, "Nav extension should be available in the test host");
+    await extension.activate();
 
-	test('Sample test', () => {
-		assert.strictEqual(-1, [1, 2, 3].indexOf(5));
-		assert.strictEqual(-1, [1, 2, 3].indexOf(0));
-	});
+    const commands = await vscode.commands.getCommands(true);
+
+    for (const command of [
+      "nav.openChat",
+      "nav.newChat",
+      "nav.stopResponse",
+      "nav.undoLastAgentRun",
+      "nav.openSettings",
+      "nav.addModel",
+      "nav.testModels",
+      "nav.setProviderApiKey",
+      "nav.navBrainStatus",
+      "nav.navBrainClearStorage",
+      "nav.projectMemoryInspect",
+    ]) {
+      assert.ok(commands.includes(command), `${command} should be registered`);
+    }
+
+    assert.ok(!commands.includes("nav.helloWorld"));
+  });
 });

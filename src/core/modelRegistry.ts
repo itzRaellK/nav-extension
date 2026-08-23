@@ -6,7 +6,8 @@ export type ModelCapability =
   | "review"
   | "reasoning"
   | "tool-use"
-  | "vision";
+  | "vision"
+  | "embedding";
 
 export type ModelStatus = "available" | "deprecated" | "unavailable";
 export type ModelProvider = "nvidia" | "ollama" | (string & {});
@@ -123,6 +124,17 @@ export const SUGGESTED_MODEL_PROFILES: ModelProfile[] = [
       think: false,
       keep_alive: "10m",
     },
+  },
+  {
+    id: "nomic-embed-text",
+    label: "Nomic Embed Text",
+    provider: "ollama",
+    capabilities: ["embedding"],
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Local Ollama embedding model for NavBrain semantic search. Requires nomic-embed-text to be installed in Ollama.",
+    endpoint: "http://localhost:11434",
   },
   {
     id: "qwen2.5-coder:7b",

@@ -1,6 +1,9 @@
 import * as assert from "assert";
 import {
+  isAIProviderError,
   AIProvider,
+  NativeToolCallingUnsupportedError,
+  normalizeOpenAICompatibleError,
   providerSupports,
 } from "../providers/aiProvider";
 
@@ -40,6 +43,45 @@ suite("Provider capabilities", () => {
     };
 
     assert.strictEqual(providerSupports(provider, "nativeTools"), false);
+  });
+
+  test("normalizes OpenAI-compatible rate limits", () => {
+    const error = Object.assign(
+      new Error('429 {"status":429,"title":"Too Many Requests"}'),
+      {
+        status: 429,
+        headers: {
+          "retry-after": "3",
+        },
+      },
+    );
+    const normalized = normalizeOpenAICompatibleError(error, {
+      provider: "nvidia",
+      model: "model-id",
+      label: "Model",
+      timeoutMs: 60_000,
+    });
+
+    assert.strictEqual(normalized.category, "rate_limit");
+    assert.strictEqual(normalized.statusCode, 429);
+    assert.strictEqual(normalized.retryAfterMs, 3_000);
+    assert.match(normalized.message, /rate limit/i);
+  });
+
+  test("keeps unsupported native tool errors categorizable", () => {
+    const error = new NativeToolCallingUnsupportedError(
+      "Tool calls are unsupported.",
+      {
+        provider: "cloud",
+        model: "model-id",
+        statusCode: 400,
+      },
+    );
+
+    assert.ok(isAIProviderError(error));
+    assert.strictEqual(error.category, "unsupported_tools");
+    assert.strictEqual(error.provider, "cloud");
+    assert.strictEqual(error.statusCode, 400);
   });
 });
 

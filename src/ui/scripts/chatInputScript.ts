@@ -16,6 +16,10 @@ export function renderChatInputScript(): string {
             const navBrainEmbeddingsButton = document.getElementById('navbrain-embeddings-button');
             const chatModeToggle = document.getElementById('chat-mode-toggle');
             const chatModeLabel = document.getElementById('chat-mode-label');
+            const chatRuntimeToggle = document.getElementById('chat-runtime-toggle');
+            const chatRuntimeLabel = document.getElementById('chat-runtime-label');
+            const chatAutonomyToggle = document.getElementById('chat-autonomy-toggle');
+            const chatAutonomyLabel = document.getElementById('chat-autonomy-label');
             const chatModelPicker = document.getElementById('chat-model-picker');
             const chatModelTrigger = document.getElementById('chat-model-trigger');
             const chatModelLabel = document.getElementById('chat-model-label');
@@ -28,6 +32,7 @@ export function renderChatInputScript(): string {
             const settingsModelList = document.getElementById('settings-model-list');
             const settingsProviderList = document.getElementById('settings-provider-list');
             const settingsContextEnabled = document.getElementById('settings-context-enabled');
+            const settingsAgentAutonomy = document.getElementById('settings-agent-autonomy');
             const contextSettingsForm = document.getElementById('context-settings-form');
             const contextSettingsEnabled = document.getElementById('context-settings-enabled');
             const contextSettingsModel = document.getElementById('context-settings-model');
@@ -37,6 +42,16 @@ export function renderChatInputScript(): string {
             const contextSettingsRecentMessages = document.getElementById('context-settings-recent-messages');
             const contextSettingsMaxInput = document.getElementById('context-settings-max-input');
             const contextSettingsActiveModel = document.getElementById('context-settings-active-model');
+            const agentSettingsForm = document.getElementById('agent-settings-form');
+            const agentSettingsDefaultAutonomy = document.getElementById('agent-settings-default-autonomy');
+            const agentSettingsRequireApproval = document.getElementById('agent-settings-require-approval');
+            const agentSettingsTerminalCommands = document.getElementById('agent-settings-terminal-commands');
+            const agentSettingsPackageScripts = document.getElementById('agent-settings-package-scripts');
+            const agentSettingsVerifyDiff = document.getElementById('agent-settings-verify-diff');
+            const agentSettingsVerifyDiagnostics = document.getElementById('agent-settings-verify-diagnostics');
+            const agentSettingsVerifyPreview = document.getElementById('agent-settings-verify-preview');
+            const agentSettingsVerifyTests = document.getElementById('agent-settings-verify-tests');
+            const agentSettingsTestScript = document.getElementById('agent-settings-test-script');
             const settingsNavBrainEnabled = document.getElementById('settings-navbrain-enabled');
             const settingsNavBrainStatus = document.getElementById('settings-navbrain-status');
             const settingsNavItems = Array.from(document.querySelectorAll('[data-settings-section]'));
@@ -51,9 +66,22 @@ export function renderChatInputScript(): string {
             let chatAttachments = [];
             const persistedComposerState = vscode.getState() || {};
             const chatModes = ['auto', 'chat', 'agent'];
+            const runtimePreferences = ['any', 'cloud', 'local'];
+            const autonomyPresets = ['ask', 'autoEdit', 'planOnly'];
             let chatMode = chatModes.includes(persistedComposerState.chatMode)
                 ? persistedComposerState.chatMode
                 : 'auto';
+            let runtimePreference = runtimePreferences.includes(
+                persistedComposerState.runtimePreference
+            )
+                ? persistedComposerState.runtimePreference
+                : 'any';
+            const hasPersistedAutonomyPreset = autonomyPresets.includes(
+                persistedComposerState.autonomyPreset
+            );
+            let autonomyPreset = hasPersistedAutonomyPreset
+                ? persistedComposerState.autonomyPreset
+                : 'ask';
             let selectedModelsByMode = persistedComposerState.selectedModelsByMode || {};
             let selectedChatModel = selectedModelsByMode[chatMode] ||
                 persistedComposerState.selectedChatModel || '';
@@ -506,12 +534,101 @@ export function renderChatInputScript(): string {
                     summary,
                     body,
                     steps: new Map(),
+                    plan: undefined,
+                    planCard: undefined,
+                    history: undefined,
+                    historyCard: undefined,
                     status: 'running',
                     startedAt: performance.now()
                 };
                 activityRuns.set(runId, run);
                 hideBootScreen();
                 return run;
+            }
+
+            function renderAgentPlan(plan) {
+                const container = document.createElement('section');
+                container.className = 'agent-plan';
+
+                const header = document.createElement('div');
+                header.className = 'agent-plan__header';
+
+                const icon = document.createElement('span');
+                icon.className = 'codicon codicon-list-ordered agent-plan__icon';
+
+                const copy = document.createElement('span');
+                copy.className = 'agent-plan__copy';
+
+                const heading = document.createElement('h3');
+                heading.textContent = 'Plano';
+
+                const summary = document.createElement('p');
+                summary.className = 'agent-plan__summary';
+                summary.textContent = plan.summary || 'Plano preparado.';
+                copy.append(heading, summary);
+                header.append(icon, copy);
+                container.append(header);
+
+                const steps = Array.isArray(plan.steps) ? plan.steps : [];
+
+                if (steps.length) {
+                    container.append(renderPlanList('Passos', steps, 'codicon-checklist'));
+                }
+
+                const verification = Array.isArray(plan.verification)
+                    ? plan.verification
+                    : [];
+                const risks = Array.isArray(plan.risks) ? plan.risks : [];
+
+                if (risks.length) {
+                    container.append(renderPlanList('Riscos', risks, 'codicon-warning'));
+                }
+
+                if (verification.length) {
+                    container.append(renderPlanList('Verificacao', verification, 'codicon-beaker'));
+                }
+
+                return container;
+            }
+
+            function renderPlanList(title, rows, iconName) {
+                const section = document.createElement('section');
+                section.className = 'agent-plan__section';
+
+                const heading = document.createElement('h4');
+                const icon = document.createElement('span');
+                icon.className = 'codicon ' + iconName;
+                heading.append(icon, document.createTextNode(title));
+                section.append(heading);
+
+                const list = document.createElement('ol');
+                list.className = 'agent-plan__list';
+
+                for (const row of rows) {
+                    const item = document.createElement('li');
+                    item.textContent = row;
+                    list.append(item);
+                }
+
+                section.append(list);
+                return section;
+            }
+
+            function setAgentPlan(runId, plan) {
+                const run = ensureActivityRun(runId);
+                run.plan = plan;
+
+                if (run.planCard) {
+                    run.planCard.replaceWith(renderAgentPlan(plan));
+                    run.planCard = run.body.querySelector('.agent-plan');
+                    return;
+                }
+
+                run.planCard = renderAgentPlan(plan);
+                run.body.append(run.planCard);
+                run.header.setAttribute('aria-expanded', 'true');
+                run.body.hidden = false;
+                run.item.classList.remove('chat-activity--collapsed');
             }
 
             function getActivityStatusIcon(status) {
@@ -571,6 +688,429 @@ export function renderChatInputScript(): string {
                 }
             }
 
+            function formatDurationMs(value) {
+                if (typeof value !== 'number' || !Number.isFinite(value)) {
+                    return 'n/a';
+                }
+
+                return value < 1000
+                    ? Math.round(value) + ' ms'
+                    : (value / 1000).toFixed(1).replace('.0', '') + ' s';
+            }
+
+            function getStatusLabel(status) {
+                return {
+                    completed: 'completed',
+                    failed: 'failed',
+                    canceled: 'canceled',
+                    max_steps: 'max steps'
+                }[status] || String(status || 'unknown');
+            }
+
+            function appendReceiptChip(parent, text, modifier, iconName) {
+                if (!text) {
+                    return;
+                }
+
+                const chip = document.createElement('span');
+                chip.className = 'chat-activity-receipt__chip' +
+                    (modifier ? ' chat-activity-receipt__chip--' + modifier : '');
+
+                if (iconName) {
+                    const icon = document.createElement('span');
+                    icon.className = 'codicon ' + iconName;
+                    chip.append(icon);
+                }
+
+                chip.append(document.createTextNode(text));
+                parent.append(chip);
+            }
+
+            function getChangedFileCount(history) {
+                return (history.files || []).filter(
+                    (file) => file.operation !== 'read'
+                ).length;
+            }
+
+            function getReceiptSummaryItems(run, durationMs) {
+                const history = run.history || {};
+                const changedFileCount = getChangedFileCount(history);
+                const commandCount = (history.commands || []).length;
+                const items = [
+                    {
+                        text: getStatusLabel(history.status || run.status),
+                        modifier: run.status === 'completed'
+                            ? 'success'
+                            : run.status === 'failed'
+                                ? 'danger'
+                                : 'neutral',
+                        icon: run.status === 'completed'
+                            ? 'codicon-check'
+                            : run.status === 'failed'
+                                ? 'codicon-error'
+                                : 'codicon-debug-stop'
+                    },
+                    {
+                        text: run.steps.size + ' steps',
+                        modifier: 'neutral',
+                        icon: 'codicon-list-unordered'
+                    },
+                    {
+                        text: formatDurationMs(durationMs),
+                        modifier: 'neutral',
+                        icon: 'codicon-clock'
+                    },
+                    changedFileCount
+                        ? {
+                            text: changedFileCount + ' file' +
+                                (changedFileCount === 1 ? '' : 's'),
+                            modifier: 'info',
+                            icon: 'codicon-files'
+                        }
+                        : undefined,
+                    commandCount
+                        ? {
+                            text: commandCount + ' command' +
+                                (commandCount === 1 ? '' : 's'),
+                            modifier: 'info',
+                            icon: 'codicon-terminal'
+                        }
+                        : undefined,
+                    history.verification
+                        ? {
+                            text: 'verification: ' + history.verification.status,
+                            modifier: history.verification.status === 'failed'
+                                ? 'danger'
+                                : 'success',
+                            icon: 'codicon-beaker'
+                        }
+                        : undefined,
+                    history.review
+                        ? {
+                            text: 'review: ' + history.review.status,
+                            modifier: history.review.status === 'findings'
+                                ? 'warning'
+                                : 'success',
+                            icon: 'codicon-search'
+                        }
+                        : undefined,
+                    history.failure?.providerCategory
+                        ? {
+                            text: 'provider: ' + history.failure.providerCategory,
+                            modifier: history.failure.providerCategory === 'rate_limit'
+                                ? 'warning'
+                                : 'danger',
+                            icon: 'codicon-cloud'
+                        }
+                        : undefined,
+                    history.undoAvailable
+                        ? {
+                            text: 'undo: ' + history.undoActionCount,
+                            modifier: 'warning',
+                            icon: 'codicon-discard'
+                        }
+                        : undefined
+                ];
+
+                return items.filter(Boolean);
+            }
+
+            function renderReceiptSummary(run, durationMs) {
+                const summary = document.createElement('div');
+                summary.className = 'chat-activity-receipt__summary';
+
+                for (const item of getReceiptSummaryItems(run, durationMs)) {
+                    appendReceiptChip(
+                        summary,
+                        item.text,
+                        item.modifier,
+                        item.icon
+                    );
+                }
+
+                return summary;
+            }
+
+            function appendHistorySection(parent, title, rows) {
+                const section = document.createElement('section');
+                section.className = 'agent-run-history__section';
+
+                const heading = document.createElement('h3');
+                heading.textContent = title;
+                section.append(heading);
+
+                if (!rows.length) {
+                    const empty = document.createElement('p');
+                    empty.className = 'agent-run-history__empty';
+                    empty.textContent = 'None recorded.';
+                    section.append(empty);
+                } else {
+                    const list = document.createElement('ul');
+
+                    for (const row of rows) {
+                        const item = document.createElement('li');
+                        item.textContent = row;
+                        list.append(item);
+                    }
+
+                    section.append(list);
+                }
+
+                parent.append(section);
+            }
+
+            function appendHistoryStatusCard(parent, title, status, summary, rows, modifier) {
+                const section = document.createElement('section');
+                section.className = 'agent-run-history__card' +
+                    (modifier ? ' agent-run-history__card--' + modifier : '');
+
+                const heading = document.createElement('div');
+                heading.className = 'agent-run-history__card-heading';
+
+                const titleElement = document.createElement('strong');
+                titleElement.textContent = title;
+
+                const statusElement = document.createElement('span');
+                statusElement.textContent = status;
+                heading.append(titleElement, statusElement);
+                section.append(heading);
+
+                if (summary) {
+                    const summaryElement = document.createElement('p');
+                    summaryElement.textContent = summary;
+                    section.append(summaryElement);
+                }
+
+                if (rows?.length) {
+                    const list = document.createElement('ul');
+
+                    for (const row of rows) {
+                        const item = document.createElement('li');
+                        item.textContent = row;
+                        list.append(item);
+                    }
+
+                    section.append(list);
+                }
+
+                parent.append(section);
+            }
+
+            function appendHistoryToolSection(parent, tools) {
+                const section = document.createElement('section');
+                section.className = 'agent-run-history__section';
+
+                const heading = document.createElement('h3');
+                heading.textContent = 'Tools' + (
+                    tools.length > 10 ? ' (last 10 of ' + tools.length + ')' : ''
+                );
+                section.append(heading);
+
+                if (!tools.length) {
+                    const empty = document.createElement('p');
+                    empty.className = 'agent-run-history__empty';
+                    empty.textContent = 'None recorded.';
+                    section.append(empty);
+                    parent.append(section);
+                    return;
+                }
+
+                for (const tool of tools.slice(-10)) {
+                    const details = document.createElement('details');
+                    details.className = 'agent-run-history__tool';
+
+                    const summary = document.createElement('summary');
+                    summary.textContent = '#' + tool.index + ' ' + tool.name + ' - ' + tool.status;
+                    details.append(summary);
+
+                    const input = document.createElement('pre');
+                    input.textContent = JSON.stringify(tool.input || {}, null, 2);
+                    details.append(input);
+
+                    const output = document.createElement('pre');
+                    output.textContent = tool.content || 'No observation.';
+                    details.append(output);
+                    section.append(details);
+                }
+
+                parent.append(section);
+            }
+
+            function renderAgentRunHistory(history) {
+                const container = document.createElement('div');
+                container.className = 'agent-run-history';
+
+                const summary = document.createElement('div');
+                summary.className = 'agent-run-history__summary';
+                const changedFileCount = getChangedFileCount(history);
+                summary.textContent = [
+                    'Run ' + getStatusLabel(history.status),
+                    history.metrics ? formatDurationMs(history.metrics.durationMs) : 'n/a',
+                    changedFileCount + ' changed file' +
+                        (changedFileCount === 1 ? '' : 's'),
+                    (history.commands || []).length + ' command' +
+                        ((history.commands || []).length === 1 ? '' : 's')
+                ].join(' - ');
+                container.append(summary);
+
+                if (history.verification) {
+                    appendHistoryStatusCard(
+                        container,
+                        'Verification',
+                        history.verification.status,
+                        history.verification.summary,
+                        (history.verification.steps || []).map(
+                            (step) => step.tool + ': ' + step.status
+                        ),
+                        history.verification.status === 'failed'
+                            ? 'danger'
+                            : 'success'
+                    );
+                }
+
+                if (history.review) {
+                    appendHistoryStatusCard(
+                        container,
+                        'Review',
+                        history.review.status,
+                        history.review.summary,
+                        (history.review.findings || []).map((finding) =>
+                            finding.severity + ': ' + finding.title +
+                                (finding.file ? ' (' + finding.file +
+                                    (finding.line ? ':' + finding.line : '') +
+                                    ')' : '') +
+                                ' - ' + finding.detail
+                        ),
+                        history.review.status === 'findings'
+                            ? 'warning'
+                            : 'success'
+                    );
+                }
+
+                if (history.failure) {
+                    appendHistoryStatusCard(
+                        container,
+                        'Failure',
+                        history.failure.providerCategory ||
+                            history.failure.source ||
+                            'failed',
+                        history.failure.message,
+                        [
+                            history.failure.provider
+                                ? 'provider: ' + history.failure.provider
+                                : '',
+                            history.failure.model
+                                ? 'model: ' + history.failure.model
+                                : '',
+                            history.failure.statusCode
+                                ? 'status: ' + history.failure.statusCode
+                                : '',
+                            history.failure.retryAfterMs
+                                ? 'retry after: ' +
+                                    Math.ceil(history.failure.retryAfterMs / 1000) +
+                                    's'
+                                : ''
+                        ].filter(Boolean),
+                        history.failure.providerCategory === 'rate_limit'
+                            ? 'warning'
+                            : 'danger'
+                    );
+                }
+
+                appendHistorySection(
+                    container,
+                    'Files',
+                    (history.files || []).map((file) =>
+                        file.operation + ': ' + file.path +
+                            (file.from ? ' from ' + file.from : '')
+                    )
+                );
+
+                appendHistorySection(
+                    container,
+                    'Commands',
+                    (history.commands || []).map((command) =>
+                        command.tool + ': ' +
+                            (command.script || command.command || 'default') +
+                            ' exit=' + String(command.exitCode)
+                    )
+                );
+
+                appendHistorySection(
+                    container,
+                    'Repository',
+                    [
+                        history.repository?.statusRead ? 'git.status read' : '',
+                        history.repository?.diffRead ? 'git.diff read' : '',
+                        history.diagnostics?.read
+                            ? 'diagnostics: ' + history.diagnostics.count
+                            : '',
+                        ...(history.navBrainQueries || []).map(
+                            (query) => 'navbrain: ' + query
+                        )
+                    ].filter(Boolean)
+                );
+
+                appendHistoryToolSection(container, history.tools || []);
+
+                if (history.metrics) {
+                    appendHistorySection(
+                        container,
+                        'Metrics',
+                        [
+                            'model decisions: ' + history.metrics.modelDecisions,
+                            'tool calls: ' + history.metrics.toolCalls,
+                            'failed tools: ' + history.metrics.failedToolCalls,
+                            'approvals: ' + history.metrics.approvalRequests,
+                            'reused reads: ' + history.metrics.reusedReadObservations,
+                            history.metrics.providerErrorCategory
+                                ? 'provider error: ' +
+                                    history.metrics.providerErrorCategory
+                                : '',
+                            history.metrics.providerRetryCount !== undefined
+                                ? 'provider retries: ' +
+                                    history.metrics.providerRetryCount
+                                : ''
+                        ]
+                            .filter(Boolean)
+                    );
+                }
+
+                return container;
+            }
+
+            function setAgentRunHistory(runId, history) {
+                const run = ensureActivityRun(runId);
+                run.history = history;
+                applyRunHistoryState(run);
+
+                if (run.status === 'failed' && !run.historyCard) {
+                    run.historyCard = renderAgentRunHistory(history);
+                    run.body.append(run.historyCard);
+                    run.header.setAttribute('aria-expanded', 'true');
+                    run.body.hidden = false;
+                    run.item.classList.remove('chat-activity--collapsed');
+                }
+            }
+
+            function applyRunHistoryState(run) {
+                const failure = run.history?.failure;
+                run.item.classList.toggle(
+                    'chat-activity--provider-failure',
+                    failure?.source === 'provider'
+                );
+                run.item.classList.toggle(
+                    'chat-activity--rate-limit',
+                    failure?.providerCategory === 'rate_limit'
+                );
+
+                if (failure?.providerCategory) {
+                    run.summary.textContent = 'Provider ' +
+                        failure.providerCategory +
+                        (failure.statusCode ? ' - ' + failure.statusCode : '');
+                }
+            }
+
             function appendActivityReceipt(run, durationMs) {
                 const assistantMessages = messagesContainer.querySelectorAll(
                     '.chat-message--assistant'
@@ -585,6 +1125,10 @@ export function renderChatInputScript(): string {
 
                 const receipt = document.createElement('div');
                 receipt.className = 'chat-activity-receipt';
+                receipt.classList.add('chat-activity-receipt--' + run.status);
+                if (run.history?.failure?.source === 'provider') {
+                    receipt.classList.add('chat-activity-receipt--provider-failure');
+                }
 
                 const trigger = document.createElement('button');
                 trigger.type = 'button';
@@ -595,11 +1139,30 @@ export function renderChatInputScript(): string {
                 icon.className = 'codicon codicon-check';
 
                 const label = document.createElement('span');
-                const durationLabel = durationMs < 1000
-                    ? Math.round(durationMs) + ' ms'
-                    : (durationMs / 1000).toFixed(1).replace('.0', '') + ' s';
+                const durationLabel = formatDurationMs(durationMs);
                 label.textContent = run.steps.size + ' etapas · ' + durationLabel + ' · Ver detalhes';
                 trigger.append(icon, label);
+                label.textContent = 'Detalhes';
+
+                receipt.append(renderReceiptSummary(run, durationMs));
+
+                if (run.history?.undoAvailable) {
+                    const undoButton = document.createElement('button');
+                    undoButton.type = 'button';
+                    undoButton.className = 'chat-activity-receipt__undo';
+                    undoButton.title = 'Undo last agent changes';
+                    undoButton.setAttribute('aria-label', 'Undo last agent changes');
+                    const undoIcon = document.createElement('span');
+                    undoIcon.className = 'codicon codicon-discard';
+                    undoButton.append(
+                        undoIcon,
+                        document.createTextNode('Undo changes')
+                    );
+                    undoButton.addEventListener('click', () => {
+                        vscode.postMessage({ type: 'undoLastAgentRun' });
+                    });
+                    receipt.append(undoButton);
+                }
 
                 const details = document.createElement('div');
                 details.className = 'chat-activity-receipt__details';
@@ -608,12 +1171,21 @@ export function renderChatInputScript(): string {
                 steps.hidden = false;
                 details.append(steps);
 
+                if (run.history) {
+                    details.append(renderAgentRunHistory(run.history));
+                }
+
                 trigger.addEventListener('click', () => {
                     const expanded = trigger.getAttribute('aria-expanded') === 'true';
                     trigger.setAttribute('aria-expanded', String(!expanded));
                     details.hidden = expanded;
                     label.textContent = run.steps.size + ' etapas · ' + durationLabel +
                         (expanded ? ' · Ver detalhes' : ' · Ocultar detalhes');
+                });
+
+                trigger.addEventListener('click', () => {
+                    const expanded = trigger.getAttribute('aria-expanded') === 'true';
+                    label.textContent = expanded ? 'Ocultar' : 'Detalhes';
                 });
 
                 receipt.append(trigger, details);
@@ -629,6 +1201,7 @@ export function renderChatInputScript(): string {
 
                 run.status = status;
                 run.item.className = 'chat-activity chat-activity--' + status;
+                applyRunHistoryState(run);
                 run.headerIcon.className = 'codicon chat-activity__header-icon ' + (
                     status === 'completed'
                         ? 'codicon-check'
@@ -652,9 +1225,7 @@ export function renderChatInputScript(): string {
 
                 if (status === 'completed') {
                     const durationMs = Math.max(0, performance.now() - run.startedAt);
-                    const durationLabel = durationMs < 1000
-                        ? Math.round(durationMs) + ' ms'
-                        : (durationMs / 1000).toFixed(1).replace('.0', '') + ' s';
+                    const durationLabel = formatDurationMs(durationMs);
                     run.summary.textContent = run.steps.size + ' etapas · ' + durationLabel;
                     appendActivityReceipt(run, durationMs);
                     run.header.setAttribute('aria-expanded', 'false');
@@ -686,11 +1257,74 @@ export function renderChatInputScript(): string {
                 scrollToBottom();
             }
 
+            function extractApprovalFiles(details) {
+                if (!details) {
+                    return [];
+                }
+
+                const files = new Set();
+                const patterns = [
+                    new RegExp('^diff --git a/(.+?) b/(.+)$', 'gm'),
+                    new RegExp('^\\\\+\\\\+\\\\+ b/(.+)$', 'gm'),
+                    new RegExp('^--- a/(.+)$', 'gm'),
+                    new RegExp('^(?:Create|Update|Delete|Rename|Move) file:\\\\s+(.+)$', 'gim'),
+                    new RegExp('^File:\\\\s+(.+)$', 'gim')
+                ];
+
+                for (const pattern of patterns) {
+                    for (const match of details.matchAll(pattern)) {
+                        const file = (match[2] || match[1] || '').trim();
+
+                        if (file && file !== '/dev/null') {
+                            files.add(file);
+                        }
+                    }
+                }
+
+                return Array.from(files);
+            }
+
+            function appendApprovalMeta(container, request) {
+                const files = extractApprovalFiles(request.details || '');
+                const meta = document.createElement('div');
+                meta.className = 'chat-approval__meta';
+
+                const riskChip = document.createElement('span');
+                riskChip.className = 'chat-approval__chip chat-approval__chip--' +
+                    (request.risk || 'write');
+                riskChip.textContent = 'risk: ' + (request.risk || 'write');
+                meta.append(riskChip);
+
+                const fileChip = document.createElement('span');
+                fileChip.className = 'chat-approval__chip';
+                fileChip.textContent = files.length + ' affected file' +
+                    (files.length === 1 ? '' : 's');
+                meta.append(fileChip);
+
+                for (const file of files.slice(0, 3)) {
+                    const chip = document.createElement('span');
+                    chip.className = 'chat-approval__chip chat-approval__chip--file';
+                    chip.textContent = file;
+                    meta.append(chip);
+                }
+
+                if (files.length > 3) {
+                    const more = document.createElement('span');
+                    more.className = 'chat-approval__chip';
+                    more.textContent = '+' + (files.length - 3) + ' more';
+                    meta.append(more);
+                }
+
+                container.append(meta);
+            }
+
             function appendDiffPreview(container, diff) {
                 const pre = document.createElement('pre');
                 pre.className = 'chat-approval__diff';
+                const lines = diff.replace(/\\r\\n/g, '\\n').split('\\n');
+                const previewLines = lines.slice(0, 120);
 
-                for (const line of diff.replace(/\\r\\n/g, '\\n').split('\\n')) {
+                for (const line of previewLines) {
                     const row = document.createElement('span');
                     row.className = 'chat-approval__diff-line';
 
@@ -707,6 +1341,13 @@ export function renderChatInputScript(): string {
                 }
 
                 container.append(pre);
+
+                if (lines.length > previewLines.length) {
+                    const truncated = document.createElement('div');
+                    truncated.className = 'chat-approval__diff-truncated';
+                    truncated.textContent = 'Diff preview truncated to 120 lines.';
+                    container.append(truncated);
+                }
             }
 
             function showApprovalRequest(request) {
@@ -735,6 +1376,7 @@ export function renderChatInputScript(): string {
                 copy.append(title, description);
                 heading.append(icon, copy);
                 card.append(heading);
+                appendApprovalMeta(card, request);
 
                 if (request.details) {
                     appendDiffPreview(card, request.details);
@@ -946,6 +1588,7 @@ export function renderChatInputScript(): string {
 
                 renderProviderList(data.models);
                 renderContextSettings(data.context, data.models);
+                renderAgentSettings(data.agent);
 
                 const navBrain = data.navBrain;
                 settingsNavBrainEnabled.textContent = navBrain.enabled ? 'On' : 'Off';
@@ -1021,6 +1664,48 @@ export function renderChatInputScript(): string {
                         : 'Mark at least one configured model with the context capability.';
             }
 
+            function renderAgentSettings(agent) {
+                if (!agent) {
+                    return;
+                }
+
+                if (!hasPersistedAutonomyPreset) {
+                    autonomyPreset = agent.defaultAutonomy || 'ask';
+                    renderAutonomyPreset();
+                }
+
+                agentSettingsDefaultAutonomy.value = agent.defaultAutonomy || 'ask';
+                agentSettingsRequireApproval.checked =
+                    Boolean(agent.commands?.requireApprovalForUnlistedCommands);
+                agentSettingsTerminalCommands.value =
+                    (agent.commands?.autoApproveTerminalCommands || []).join('\\n');
+                agentSettingsPackageScripts.value =
+                    (agent.commands?.autoApprovePackageScripts || []).join('\\n');
+                agentSettingsVerifyDiff.checked =
+                    Boolean(agent.verifier?.includeGitDiff);
+                agentSettingsVerifyDiagnostics.checked =
+                    Boolean(agent.verifier?.includeDiagnostics);
+                agentSettingsVerifyPreview.checked =
+                    Boolean(agent.verifier?.includePreview);
+                agentSettingsVerifyTests.checked =
+                    Boolean(agent.verifier?.includeTests);
+                agentSettingsTestScript.value = agent.verifier?.testScript || '';
+                settingsAgentAutonomy.textContent = {
+                    ask: 'Ask',
+                    autoEdit: 'Auto',
+                    planOnly: 'Plan'
+                }[agent.defaultAutonomy] || 'Ask';
+            }
+
+            function readMultilineList(value) {
+                return Array.from(new Set(
+                    value
+                        .split(/\\r?\\n/)
+                        .map((item) => item.trim())
+                        .filter(Boolean)
+                ));
+            }
+
             function renderProviderList(models) {
                 const providers = new Map();
 
@@ -1066,6 +1751,15 @@ export function renderChatInputScript(): string {
                 }
             }
 
+            function getModelRuntime(model) {
+                return model.provider === 'ollama' ? 'local' : 'cloud';
+            }
+
+            function modelMatchesRuntimePreference(model) {
+                return runtimePreference === 'any' ||
+                    getModelRuntime(model) === runtimePreference;
+            }
+
             function renderChatModels(models) {
                 configuredChatModels = models;
                 const availableModels = models.filter((model) => {
@@ -1078,6 +1772,7 @@ export function renderChatInputScript(): string {
 
                     return (model.status || 'available') === 'available' &&
                         supportsResponse &&
+                        modelMatchesRuntimePreference(model) &&
                         (chatMode !== 'agent' || supportsAgent);
                 });
                 const validValues = new Set(['']);
@@ -1133,7 +1828,14 @@ export function renderChatInputScript(): string {
                     chatModelMenu.append(option);
                 }
 
-                appendModelOption('', 'Auto', 'Route by task capability', true);
+                appendModelOption(
+                    '',
+                    'Auto',
+                    runtimePreference === 'any'
+                        ? 'Route by task capability'
+                        : 'Route by ' + runtimePreference + ' models',
+                    true
+                );
 
                 for (const model of availableModels) {
                     const value = JSON.stringify({
@@ -1181,6 +1883,73 @@ export function renderChatInputScript(): string {
                 chatModeToggle.querySelector('.codicon').className =
                     'codicon ' + icons[chatMode];
                 chatModeLabel.textContent = labels[chatMode];
+            }
+
+            function renderRuntimePreference() {
+                const runtimeIndex = runtimePreferences.indexOf(runtimePreference);
+                const nextRuntime = runtimePreferences[
+                    (runtimeIndex + 1) % runtimePreferences.length
+                ];
+                const labels = {
+                    any: 'Any',
+                    cloud: 'Cloud',
+                    local: 'Local'
+                };
+                const icons = {
+                    any: 'codicon-layers',
+                    cloud: 'codicon-cloud',
+                    local: 'codicon-device-desktop'
+                };
+
+                chatRuntimeToggle.dataset.runtime = runtimePreference;
+                chatRuntimeToggle.setAttribute(
+                    'aria-label',
+                    'Current runtime: ' + labels[runtimePreference] +
+                        '. Switch to ' + labels[nextRuntime]
+                );
+                chatRuntimeToggle.title = 'Current runtime: ' +
+                    labels[runtimePreference] + '. Click for ' +
+                    labels[nextRuntime];
+                chatRuntimeToggle.querySelector('.codicon').className =
+                    'codicon ' + icons[runtimePreference];
+                chatRuntimeLabel.textContent = labels[runtimePreference];
+            }
+
+            function renderAutonomyPreset() {
+                const autonomyIndex = autonomyPresets.indexOf(autonomyPreset);
+                const nextAutonomy = autonomyPresets[
+                    (autonomyIndex + 1) % autonomyPresets.length
+                ];
+                const labels = {
+                    ask: 'Ask',
+                    autoEdit: 'Auto Edit',
+                    planOnly: 'Plan Only'
+                };
+                const icons = {
+                    ask: 'codicon-shield',
+                    autoEdit: 'codicon-edit',
+                    planOnly: 'codicon-list-ordered'
+                };
+                const descriptions = {
+                    ask: 'Ask before file writes and unlisted commands.',
+                    autoEdit: 'Apply safe file edits automatically; still asks for commands and destructive work.',
+                    planOnly: 'Read-only planning with no file edits or command execution.'
+                };
+
+                chatAutonomyToggle.dataset.autonomy = autonomyPreset;
+                chatAutonomyToggle.setAttribute(
+                    'aria-label',
+                    'Current autonomy: ' + labels[autonomyPreset] + '. ' +
+                        descriptions[autonomyPreset] +
+                        '. Switch to ' + labels[nextAutonomy]
+                );
+                chatAutonomyToggle.title = 'Current autonomy: ' +
+                    labels[autonomyPreset] + '. ' +
+                    descriptions[autonomyPreset] + ' Click for ' +
+                    labels[nextAutonomy];
+                chatAutonomyToggle.querySelector('.codicon').className =
+                    'codicon ' + icons[autonomyPreset];
+                chatAutonomyLabel.textContent = labels[autonomyPreset];
             }
 
             function setModelMenuOpen(isOpen) {
@@ -1271,6 +2040,35 @@ export function renderChatInputScript(): string {
                     chatMode,
                     selectedChatModel,
                     selectedModelsByMode
+                });
+            });
+
+            chatRuntimeToggle.addEventListener('click', () => {
+                const runtimeIndex = runtimePreferences.indexOf(runtimePreference);
+                runtimePreference = runtimePreferences[
+                    (runtimeIndex + 1) % runtimePreferences.length
+                ];
+                selectedChatModel = '';
+                selectedModelsByMode[chatMode] = '';
+                renderRuntimePreference();
+                renderChatModels(configuredChatModels);
+                vscode.setState({
+                    ...(vscode.getState() || {}),
+                    runtimePreference,
+                    selectedChatModel,
+                    selectedModelsByMode
+                });
+            });
+
+            chatAutonomyToggle.addEventListener('click', () => {
+                const autonomyIndex = autonomyPresets.indexOf(autonomyPreset);
+                autonomyPreset = autonomyPresets[
+                    (autonomyIndex + 1) % autonomyPresets.length
+                ];
+                renderAutonomyPreset();
+                vscode.setState({
+                    ...(vscode.getState() || {}),
+                    autonomyPreset
                 });
             });
 
@@ -1452,6 +2250,55 @@ export function renderChatInputScript(): string {
                 });
             });
 
+            agentSettingsForm.addEventListener('submit', (event) => {
+                event.preventDefault();
+
+                if (
+                    !agentSettingsVerifyDiff.checked &&
+                    !agentSettingsVerifyDiagnostics.checked &&
+                    !agentSettingsVerifyPreview.checked &&
+                    !agentSettingsVerifyTests.checked
+                ) {
+                    setSettingsStatus('Enable at least one verifier check.', true);
+                    return;
+                }
+
+                const defaultAutonomy = agentSettingsDefaultAutonomy.value;
+                autonomyPreset = defaultAutonomy;
+                renderAutonomyPreset();
+                vscode.setState({
+                    ...(vscode.getState() || {}),
+                    autonomyPreset
+                });
+
+                setSettingsStatus('Saving agent settings...', false);
+                vscode.postMessage({
+                    type: 'saveAgentSettings',
+                    settings: {
+                        defaultAutonomy,
+                        commands: {
+                            autoApproveTerminalCommands: readMultilineList(
+                                agentSettingsTerminalCommands.value
+                            ),
+                            autoApprovePackageScripts: readMultilineList(
+                                agentSettingsPackageScripts.value
+                            ),
+                            requireApprovalForUnlistedCommands:
+                                agentSettingsRequireApproval.checked
+                        },
+                        verifier: {
+                            includeGitDiff: agentSettingsVerifyDiff.checked,
+                            includeDiagnostics:
+                                agentSettingsVerifyDiagnostics.checked,
+                            includePreview: agentSettingsVerifyPreview.checked,
+                            includeTests: agentSettingsVerifyTests.checked,
+                            testScript:
+                                agentSettingsTestScript.value.trim() || undefined
+                        }
+                    }
+                });
+            });
+
             sendButton.addEventListener('click', () => {
                 const message = textarea.value.trim();
 
@@ -1473,7 +2320,9 @@ export function renderChatInputScript(): string {
                     type: 'sendMessage',
                     text: message,
                     mode: chatMode,
+                    autonomy: autonomyPreset,
                     model,
+                    runtimePreference,
                     attachments: chatAttachments
                 });
 
@@ -1515,8 +2364,16 @@ export function renderChatInputScript(): string {
                     updateActivity(message.activity);
                 }
 
+                if (message.type === 'agentPlanReady') {
+                    setAgentPlan(message.runId, message.plan);
+                }
+
                 if (message.type === 'activityRunFinished') {
                     finishActivityRun(message.runId, message.status);
+                }
+
+                if (message.type === 'agentRunHistory') {
+                    setAgentRunHistory(message.runId, message.history);
                 }
 
                 if (message.type === 'approvalRequest') {
@@ -1550,6 +2407,10 @@ export function renderChatInputScript(): string {
 
                 if (message.type === 'chatControlsData') {
                     renderChatModels(message.models);
+                    if (!hasPersistedAutonomyPreset && message.agent?.defaultAutonomy) {
+                        autonomyPreset = message.agent.defaultAutonomy;
+                        renderAutonomyPreset();
+                    }
                 }
 
                 if (message.type === 'workspaceItemsResolved') {
@@ -1570,6 +2431,11 @@ export function renderChatInputScript(): string {
                     setSettingsStatus('Context settings saved.', false);
                 }
 
+                if (message.type === 'agentSettingsSaved') {
+                    renderAgentSettings(message.settings);
+                    setSettingsStatus('Agent settings saved.', false);
+                }
+
                 if (message.type === 'settingsError') {
                     setSettingsStatus(message.message, true);
                 }
@@ -1578,6 +2444,8 @@ export function renderChatInputScript(): string {
             updateEmptyState();
             renderAttachments();
             renderChatMode();
+            renderRuntimePreference();
+            renderAutonomyPreset();
             showBootScreen();
             vscode.postMessage({ type: 'ready' });
         </script>

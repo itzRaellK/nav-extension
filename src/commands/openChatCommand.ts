@@ -2,9 +2,9 @@ import * as vscode from "vscode";
 
 export function registerOpenChatCommand(context: vscode.ExtensionContext) {
   const disposable = vscode.commands.registerCommand(
-    "nextdev.openChat",
+    "nav.openChat",
     async () => {
-      await vscode.commands.executeCommand("nextdev.chatView.open");
+      await vscode.commands.executeCommand("nav.chatView.open");
     },
   );
 

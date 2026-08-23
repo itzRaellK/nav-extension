@@ -1,5 +1,9 @@
 import { SecretStorage } from "../core/secretStorage";
 import { ModelProfile } from "../core/modelRegistry";
+import {
+  getProviderApiKeySecretKey,
+  resolveProviderApiKey,
+} from "../core/providerApiKeys";
 import { AIProvider } from "./aiProvider";
 import { NvidiaProvider } from "./nvidia/nvidiaProvider";
 import { OllamaProvider } from "./ollama/ollamaProvider";
@@ -10,13 +14,19 @@ export async function createAIProvider(
   secretStorage: SecretStorage,
 ): Promise<AIProvider> {
   if (profile.provider === "nvidia") {
-    const apiKey = await secretStorage.get("nvidia.apiKey");
+    const resolvedApiKey = await resolveProviderApiKey(
+      secretStorage,
+      profile.provider,
+      profile.apiKeySecretKey,
+    );
 
-    if (!apiKey) {
-      throw new Error("NVIDIA API key not found. Run Set NVIDIA API Key.");
+    if (!resolvedApiKey) {
+      throw new Error(
+        `NVIDIA API key not found. Run Nav: Set Provider API Key or set secret ${getProviderApiKeySecretKey(profile.provider)}.`,
+      );
     }
 
-    return new NvidiaProvider(apiKey, profile);
+    return new NvidiaProvider(resolvedApiKey.apiKey, profile);
   }
 
   if (profile.provider === "ollama") {
@@ -24,17 +34,20 @@ export async function createAIProvider(
   }
 
   if (profile.endpoint) {
-    const secretKey =
-      profile.apiKeySecretKey ?? `provider.${profile.provider}.apiKey`;
-    const apiKey = await secretStorage.get(secretKey);
+    const secretKey = getProviderApiKeySecretKey(profile.provider);
+    const resolvedApiKey = await resolveProviderApiKey(
+      secretStorage,
+      profile.provider,
+      profile.apiKeySecretKey,
+    );
 
-    if (!apiKey) {
+    if (!resolvedApiKey) {
       throw new Error(
-        `${profile.provider} API key not found. Run Nav: Add Model again or set secret ${secretKey}.`,
+        `${profile.provider} API key not found. Run Nav: Set Provider API Key or set secret ${secretKey}.`,
       );
     }
 
-    return new OpenAICompatibleProvider(apiKey, profile);
+    return new OpenAICompatibleProvider(resolvedApiKey.apiKey, profile);
   }
 
   throw new Error(

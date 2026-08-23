@@ -1,5 +1,6 @@
 import * as assert from "assert";
 import { ModelProfile } from "../core/modelRegistry";
+import { isAIProviderError } from "../providers/aiProvider";
 import { OllamaProvider } from "../providers/ollama/ollamaProvider";
 
 suite("Ollama provider", () => {
@@ -100,7 +101,12 @@ suite("Ollama provider", () => {
         new OllamaProvider(profile).chat({
           messages: [{ role: "user", content: "probe" }],
         }),
-        /Timeout Probe timed out after 180s/,
+        (error: unknown) => {
+          assert.ok(isAIProviderError(error));
+          assert.strictEqual(error.category, "timeout");
+          assert.match(error.message, /Timeout Probe timed out after 180s/);
+          return true;
+        },
       );
     } finally {
       globalThis.fetch = originalFetch;

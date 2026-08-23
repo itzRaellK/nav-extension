@@ -1,8 +1,14 @@
 {
-  "name": "nextdev",
+  "name": "nav",
   "displayName": "Nav",
   "description": "AI-powered coding assistant for Visual Studio Code with support for local and cloud models.",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "publisher": "nav",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/itzRaellK/nav-extension.git"
+  },
   "engines": {
     "vscode": "^1.125.0"
   },
@@ -14,99 +20,126 @@
   "contributes": {
     "commands": [
       {
-        "command": "nextdev.helloWorld",
-        "title": "Hello World"
-      },
-      {
-        "command": "nextdev.openChat",
-        "title": "Open Nav",
+        "command": "nav.openChat",
+        "title": "Nav: Open Chat",
         "icon": {
           "light": "resources/ndv-dark.svg",
           "dark": "resources/ndv-light.svg"
         }
       },
       {
-        "command": "nextdev.newChat",
-        "title": "New Chat",
+        "command": "nav.newChat",
+        "title": "Nav: New Chat",
         "icon": "$(comment-discussion)"
       },
       {
-        "command": "nextdev.stopResponse",
+        "command": "nav.stopResponse",
         "title": "Nav: Stop Response",
         "icon": "$(debug-stop)"
       },
       {
-        "command": "nextdev.openSettings",
+        "command": "nav.undoLastAgentRun",
+        "title": "Nav: Undo Last Agent Run",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "nav.openSettings",
         "title": "Nav: Settings",
         "icon": "$(gear)"
       },
       {
-        "command": "nextdev.chatHistory",
-        "title": "Chat History",
+        "command": "nav.chatHistory",
+        "title": "Nav: Chat History",
         "icon": "$(history)"
       },
       {
-        "command": "nextdev.setNvidiaApiKey",
-        "title": "Set NVIDIA API Key"
+        "command": "nav.setProviderApiKey",
+        "title": "Nav: Set Provider API Key",
+        "icon": "$(key)"
       },
       {
-        "command": "nextdev.testNvidia",
-        "title": "Test NVIDIA Connection"
+        "command": "nav.testNvidia",
+        "title": "Nav: Test NVIDIA Connection"
       },
       {
-        "command": "nextdev.testOllama",
-        "title": "Test Ollama Connection"
+        "command": "nav.testOllama",
+        "title": "Nav: Test Ollama Connection"
       },
       {
-        "command": "nextdev.addModel",
+        "command": "nav.addModel",
         "title": "Nav: Add Model",
         "icon": "$(server-process)"
       },
       {
-        "command": "nextdev.removeModel",
+        "command": "nav.removeModel",
         "title": "Nav: Remove Model",
         "icon": "$(trash)"
       },
       {
-        "command": "nextdev.editModel",
+        "command": "nav.editModel",
         "title": "Nav: Edit Model",
         "icon": "$(edit)"
       },
       {
-        "command": "nextdev.testModels",
+        "command": "nav.testModels",
         "title": "Nav: Test Models",
         "icon": "$(pulse)"
       },
       {
-        "command": "nextdev.navBrainIndex",
-        "title": "NavBrain: Index Workspace",
+        "command": "nav.navBrainIndex",
+        "title": "Nav: Index Workspace With NavBrain",
         "icon": "$(database)"
       },
       {
-        "command": "nextdev.navBrainSearch",
-        "title": "NavBrain: Search",
+        "command": "nav.navBrainSearch",
+        "title": "Nav: Search NavBrain",
         "icon": "$(search)"
       },
       {
-        "command": "nextdev.navBrainBuildEmbeddings",
-        "title": "NavBrain: Build Embeddings",
+        "command": "nav.navBrainBuildEmbeddings",
+        "title": "Nav: Build NavBrain Embeddings",
         "icon": "$(symbol-numeric)"
       },
       {
-        "command": "nextdev.navBrainSemanticSearch",
-        "title": "NavBrain: Semantic Search",
+        "command": "nav.navBrainSemanticSearch",
+        "title": "Nav: Semantic Search NavBrain",
         "icon": "$(sparkle)"
       },
       {
-        "command": "nextdev.navBrainStatus",
-        "title": "NavBrain: Status",
+        "command": "nav.navBrainStatus",
+        "title": "Nav: NavBrain Status",
         "icon": "$(info)"
+      },
+      {
+        "command": "nav.navBrainClearStorage",
+        "title": "Nav: Clear NavBrain Storage",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "nav.projectMemoryAdd",
+        "title": "Nav: Add ProjectMemory Entry",
+        "icon": "$(bookmark)"
+      },
+      {
+        "command": "nav.projectMemoryShow",
+        "title": "Nav: Show ProjectMemory",
+        "icon": "$(book)"
+      },
+      {
+        "command": "nav.projectMemoryInspect",
+        "title": "Nav: Inspect ProjectMemory Entry",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "nav.projectMemoryClear",
+        "title": "Nav: Clear ProjectMemory",
+        "icon": "$(clear-all)"
       }
     ],
     "configuration": {
       "title": "Nav",
       "properties": {
-        "nextdev.models": {
+        "nav.models": {
           "type": "array",
           "default": [],
           "markdownDescription": "Models configured by the user for Nav. Models are tried in array order for matching capabilities.",
@@ -143,7 +176,8 @@
                     "review",
                     "reasoning",
                     "tool-use",
-                    "vision"
+                    "vision",
+                    "embedding"
                   ]
                 }
               },
@@ -183,75 +217,151 @@
               },
               "apiKeySecretKey": {
                 "type": "string",
-                "description": "Secret Storage key used for this provider API key. Used by OpenAI-compatible custom providers."
+                "description": "Optional Secret Storage override for this model. By default, cloud providers use provider.<provider>.apiKey."
               }
             }
           }
         },
-        "nextdev.navBrain.embeddingModel": {
-          "type": "string",
-          "default": "nomic-embed-text",
-          "markdownDescription": "Local Ollama embedding model used by NavBrain semantic search."
+        "nav.navBrain.embeddingProfile": {
+          "type": "object",
+          "markdownDescription": "Optional exact model assigned to NavBrain embeddings. When omitted, Nav uses the first available model with the `embedding` capability.",
+          "required": [
+            "id",
+            "provider"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            }
+          }
         },
-        "nextdev.navBrain.ollamaEndpoint": {
-          "type": "string",
-          "default": "http://localhost:11434",
-          "markdownDescription": "Ollama endpoint used by NavBrain embeddings."
+        "nav.agent.commands.autoApproveTerminalCommands": {
+          "type": "array",
+          "default": [
+            "npm test",
+            "npm run test",
+            "npm run lint",
+            "npm run check-types",
+            "npm run typecheck",
+            "npm run build",
+            "npm run compile"
+          ],
+          "markdownDescription": "Exact terminal commands that the agent may run without asking for approval. Commands are normalized by whitespace and case.",
+          "items": {
+            "type": "string"
+          }
         },
-        "nextdev.navBrain.enabled": {
+        "nav.agent.defaultAutonomy": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "autoEdit",
+            "planOnly"
+          ],
+          "default": "ask",
+          "markdownDescription": "Default autonomy preset used by the agent composer."
+        },
+        "nav.agent.commands.autoApprovePackageScripts": {
+          "type": "array",
+          "default": [
+            "test",
+            "lint",
+            "check-types",
+            "typecheck",
+            "build",
+            "compile"
+          ],
+          "markdownDescription": "package.json scripts that `tests.run` may execute without asking for approval.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nav.agent.commands.requireApprovalForUnlistedCommands": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "When enabled, terminal and validation commands outside the agent allowlist ask for approval. When disabled, unlisted commands are blocked."
+        },
+        "nav.agent.verifier.includeGitDiff": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Include `git.diff` in automatic agent verification after workspace edits."
+        },
+        "nav.agent.verifier.includeDiagnostics": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Include VS Code diagnostics in automatic agent verification after workspace edits."
+        },
+        "nav.agent.verifier.includePreview": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Include `browser.preview` for changed HTML files during automatic agent verification."
+        },
+        "nav.agent.verifier.includeTests": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Include `tests.run` in automatic agent verification after workspace edits."
+        },
+        "nav.agent.verifier.testScript": {
+          "type": "string",
+          "markdownDescription": "Optional package.json script used by `tests.run` during automatic agent verification. When empty, `tests.run` chooses the default validation script."
+        },
+        "nav.navBrain.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Enable NavBrain context retrieval for chat prompts when an index and embeddings are available."
         },
-        "nextdev.navBrain.maxContextChunks": {
+        "nav.navBrain.maxContextChunks": {
           "type": "number",
           "default": 5,
           "markdownDescription": "Maximum number of NavBrain reference chunks made available to the context pipeline."
         },
-        "nextdev.navBrain.maxCharsPerChunk": {
+        "nav.navBrain.maxCharsPerChunk": {
           "type": "number",
           "default": 1400,
           "markdownDescription": "Maximum characters per NavBrain reference chunk made available to the context pipeline."
         },
-        "nextdev.navBrain.cacheTtlMs": {
+        "nav.navBrain.cacheTtlMs": {
           "type": "number",
           "default": 600000,
           "minimum": 1000,
           "markdownDescription": "Idle lifetime in milliseconds for the in-memory NavBrain index and vector cache. Reindexing invalidates derived vectors immediately."
         },
-        "nextdev.navBrain.liveIndexing.enabled": {
+        "nav.navBrain.liveIndexing.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Incrementally update an existing NavBrain lexical index when supported workspace files are created, changed, deleted or renamed."
         },
-        "nextdev.navBrain.liveIndexing.debounceMs": {
+        "nav.navBrain.liveIndexing.debounceMs": {
           "type": "number",
           "default": 750,
           "minimum": 100,
           "markdownDescription": "Debounce window used to batch workspace file changes before updating the NavBrain index."
         },
-        "nextdev.navBrain.autoBootstrap.enabled": {
+        "nav.navBrain.autoBootstrap.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Automatically create the initial NavBrain index and schedule embeddings when an eligible workspace opens. Manual actions remain available."
         },
-        "nextdev.navBrain.autoEmbeddings.enabled": {
+        "nav.navBrain.autoEmbeddings.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Automatically rebuild NavBrain embeddings after bootstrap or after live lexical updates invalidate the previous vectors."
         },
-        "nextdev.navBrain.autoEmbeddings.debounceMs": {
+        "nav.navBrain.autoEmbeddings.debounceMs": {
           "type": "number",
           "default": 30000,
           "minimum": 1000,
           "markdownDescription": "Idle delay before automatically rebuilding embeddings after workspace changes."
         },
-        "nextdev.context.enabled": {
+        "nav.context.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Condense conversation history and NavBrain references with the selected context model, or the first available model with the `context` capability when selection is automatic."
         },
-        "nextdev.context.model": {
+        "nav.context.model": {
           "type": "object",
           "markdownDescription": "Optional exact model assigned to context condensation. When omitted, Nav uses the first available model with the `context` capability.",
           "required": [
@@ -267,32 +377,32 @@
             }
           }
         },
-        "nextdev.context.recentMessageCount": {
+        "nav.context.recentMessageCount": {
           "type": "number",
           "default": 6,
           "minimum": 1,
           "markdownDescription": "Number of recent user and assistant messages preserved literally after context condensation."
         },
-        "nextdev.context.maxInputChars": {
+        "nav.context.maxInputChars": {
           "type": "number",
           "default": 30000,
           "minimum": 4000,
           "markdownDescription": "Approximate character budget for raw conversation, previous translated context and NavBrain references sent to the context condenser."
         },
-        "nextdev.context.maxOutputTokens": {
+        "nav.context.maxOutputTokens": {
           "type": "number",
           "default": 2048,
           "minimum": 1,
           "markdownDescription": "Maximum output tokens for the context condenser. The model profile limit still applies when it is lower."
         },
-        "nextdev.context.temperature": {
+        "nav.context.temperature": {
           "type": "number",
           "default": 0.2,
           "minimum": 0,
           "maximum": 2,
           "markdownDescription": "Sampling temperature used only while the selected model acts as the context condenser."
         },
-        "nextdev.context.keepAlive": {
+        "nav.context.keepAlive": {
           "type": "string",
           "default": "10m",
           "pattern": "^(?:-1|0|[0-9]+(?:ms|s|m|h))$",
@@ -303,16 +413,16 @@
     "viewsContainers": {
       "secondarySidebar": [
         {
-          "id": "nextdev",
+          "id": "nav",
           "title": "Nav",
           "icon": "resources/ndv-light.svg"
         }
       ]
     },
     "views": {
-      "nextdev": [
+      "nav": [
         {
-          "id": "nextdev.chatView",
+          "id": "nav.chatView",
           "name": "Nav",
           "type": "webview"
         }
@@ -321,25 +431,30 @@
     "menus": {
       "editor/title": [
         {
-          "command": "nextdev.openChat",
+          "command": "nav.openChat",
           "group": "navigation"
         }
       ],
       "view/title": [
         {
-          "command": "nextdev.newChat",
-          "when": "view == nextdev.chatView",
+          "command": "nav.newChat",
+          "when": "view == nav.chatView",
           "group": "navigation@1"
         },
         {
-          "command": "nextdev.stopResponse",
-          "when": "view == nextdev.chatView",
+          "command": "nav.stopResponse",
+          "when": "view == nav.chatView",
           "group": "navigation@2"
         },
         {
-          "command": "nextdev.openSettings",
-          "when": "view == nextdev.chatView",
+          "command": "nav.undoLastAgentRun",
+          "when": "view == nav.chatView",
           "group": "navigation@3"
+        },
+        {
+          "command": "nav.openSettings",
+          "when": "view == nav.chatView",
+          "group": "navigation@4"
         }
       ]
     }
@@ -351,13 +466,16 @@
     "watch:esbuild": "node esbuild.js --watch",
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
     "package": "npm run check-types && npm run lint && node esbuild.js --production",
+    "preflight": "npm run check-types && npm run lint && npm test",
+    "package:vsix": "vsce package",
     "compile-tests": "tsc -p . --outDir out",
     "watch-tests": "tsc -p . -w --outDir out",
     "pretest": "npm run compile-tests && npm run compile && npm run lint",
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vscode-test",
-    "test:agent:e2e": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs"
+    "test:agent:e2e": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs",
+    "test:agent:e2e:cloud": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -365,6 +483,7 @@
     "@types/vscode": "^1.125.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.0.0",
+    "@vscode/vsce": "^3.9.2",
     "esbuild": "^0.28.1",
     "eslint": "^10.5.0",
     "npm-run-all": "^4.1.5",

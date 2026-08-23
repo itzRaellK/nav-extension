@@ -1,0 +1,152 @@
+# Nav Architecture
+
+Status: active
+Updated: 2026-08-23
+
+## Purpose
+
+Describe the current architecture of Nav at a high level. This file is the map of the system, not a changelog and not a backlog.
+
+## Scope
+
+This document owns the stable boundaries between UI, orchestration, providers, context, NavBrain and the agent runtime.
+
+Detailed agent behavior belongs in [`agent-runtime.md`](agent-runtime.md). Context continuity belongs in [`context-pipeline.md`](context-pipeline.md). Benchmarks and investigations belong in [`../diagnostics/`](../diagnostics/).
+
+## Current State
+
+Nav is a VS Code extension that can chat with configured AI models and run an agent workflow against the current workspace.
+
+The product direction is provider-agnostic: local Ollama models, NVIDIA models and OpenAI-compatible endpoints are resources behind the same internal contracts. The model is not the application. Nav owns orchestration, context, tools, permissions, validation and memory.
+
+Current major capabilities:
+
+- Chat inside the VS Code Secondary Sidebar.
+- Model profiles configured by the user in `nav.models`.
+- Providers for NVIDIA, Ollama and generic OpenAI-compatible endpoints.
+- Intent orchestration before model routing.
+- Composer modes: `Auto`, `Chat` and `Agent`.
+- Runtime preference: `Any`, `Cloud` and `Local`.
+- NavBrain workspace references with lexical search, embedding-capable model profiles, automatic bootstrap and live indexing.
+- Context condenser using a dedicated model with capability `context`.
+- Agent runtime with workspace tools, terminal, tests, diagnostics, Git, undo, working set, metrics and ProjectMemory.
+- Settings Hub for models, providers, context, NavBrain and advanced controls.
+
+## System Shape
+
+```text
+VS Code Extension Host
+  -> ChatViewProvider / Webview UI
+  -> IntentOrchestrator
+  -> Conversation workflow resolver
+  -> Context pipeline
+       -> recent literal messages
+       -> ProjectMemory
+       -> workspace attachments
+       -> NavBrain references
+       -> ContextCondenser when useful
+  -> ModelRouter
+  -> ProviderFactory
+  -> AIProvider
+       -> NVIDIA
+       -> Ollama
+       -> OpenAI-compatible endpoint
+  -> AgentRuntime when workflow is agent
+       -> AgentTurnDriver
+       -> AgentToolRegistry
+       -> verifier
+       -> undo plan
+```
+
+## Main Directories
+
+```text
+src/
+  extension.ts
+  commands/
+  core/
+    agent/
+    context/
+    navBrain/
+    projectMemory/
+    intentOrchestrator.ts
+    modelRegistry.ts
+    modelRouter.ts
+    conversationWorkflow.ts
+  providers/
+    nvidia/
+    ollama/
+    openaiCompatible/
+    providerFactory.ts
+  ui/
+    chatViewProvider.ts
+    components/
+    scripts/
+    styles/
+```
+
+## Component Boundaries
+
+`extension.ts` registers commands, views and lifecycle hooks. It should stay small.
+
+`commands/` receives VS Code commands and delegates work to core services or UI providers.
+
+`ui/` owns the webview, rendering, composer controls, Settings Hub and user-facing activity feed. It should not contain provider-specific logic.
+
+`core/` owns product behavior: intent, routing, context, NavBrain, agent runtime, command policy, memory and verification.
+
+`providers/` owns transport details. Providers implement the common `AIProvider` contract and normalize chat, native tool calling, cancellation and usage capability when available.
+
+## Conversation Flow
+
+```text
+user message
+  -> webview postMessage
+  -> ChatViewProvider
+  -> IntentOrchestrator
+  -> workflow: chat or agent
+  -> context package
+  -> model selection
+  -> provider call or AgentRuntime loop
+  -> activity feed + final response
+```
+
+In `Auto`, intent decides the workflow. `Chat` and `Agent` are explicit overrides. The `ModelRouter` no longer owns intent detection; it selects a configured model after the intent is known.
+
+## Provider Contract
+
+`AIProvider` is the boundary between Nav and model runtimes. It normalizes:
+
+- chat requests and responses;
+- native tool calls when supported;
+- JSON fallback when native tools are unavailable;
+- cancellation;
+- timeout behavior;
+- optional usage metrics;
+- provider capabilities such as streaming, warmup and structured output.
+
+The UI and agent runtime should not branch on model names.
+
+## Documentation Map
+
+- [`agent-runtime.md`](agent-runtime.md): concrete agent loop, tools, safety and validation.
+- [`context-pipeline.md`](context-pipeline.md): context condensation, NavBrain references and continuity.
+- [`../product/vision.md`](../product/vision.md): product direction.
+- [`../product/decisions.md`](../product/decisions.md): durable decisions.
+- [`../product/roadmap-to-codex-like.md`](../product/roadmap-to-codex-like.md): closed checklist to finish the foundation.
+
+## Decisions
+
+- Nav is the orchestrator; models are replaceable execution resources.
+- Intent is resolved before routing.
+- Tools are registered and executed inside the Extension Host, never directly by the model.
+- NavBrain provides verifiable workspace references, not universal truth.
+- Context condensation is optional, role-based and skipped when it has no value.
+- Agent validation is a runtime concern, not a prompt convention.
+
+## Open Work
+
+The architecture is functional but still has two consolidation targets:
+
+- Extract more conversation/context orchestration out of `ChatViewProvider`.
+- Finish the closed agent foundation checklist in [`../product/roadmap-to-codex-like.md`](../product/roadmap-to-codex-like.md).

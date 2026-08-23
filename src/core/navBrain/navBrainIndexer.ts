@@ -9,9 +9,12 @@ const CHUNK_MAX_LINES = 90;
 const CHUNK_OVERLAP_LINES = 12;
 
 const EXCLUDE_PATTERN =
-  "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test}/**";
+  "**/{.git,.nav-agent-e2e,.tmp,.vscode,.vscode-test,node_modules,dist,out,build,coverage,.next}/**";
 const EXCLUDED_DIRECTORY_NAMES = new Set([
   ".git",
+  ".nav-agent-e2e",
+  ".tmp",
+  ".vscode",
   "node_modules",
   "dist",
   "out",

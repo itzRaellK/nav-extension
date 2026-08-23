@@ -3,7 +3,10 @@ export type ConversationPerformanceStage =
   | "retrieval"
   | "attachments"
   | "context"
+  | "planning"
   | "agent"
+  | "verification"
+  | "review"
   | "inference";
 
 export interface ConversationPerformanceSnapshot {

@@ -5,6 +5,7 @@ import {
   AgentActivity,
   AgentDecision,
   AgentTool,
+  AgentUndoAction,
   AgentTurnDriver,
   AgentTurnRequest,
 } from "../core/agent/agentTypes";
@@ -25,6 +26,7 @@ import {
   AIChatRequest,
   AIChatResponse,
   AIProvider,
+  createAIProviderError,
   NativeToolCallingUnsupportedError,
 } from "../providers/aiProvider";
 import {
@@ -32,6 +34,22 @@ import {
   createWorkspaceWriteTools,
   WorkspacePatchHost,
 } from "../core/agent/tools/workspaceWriteTools";
+import { AgentCommandPolicy } from "../core/agent/agentCommandPolicy";
+import { createNavBrainTools } from "../core/agent/tools/navBrainTools";
+import {
+  createTerminalTools,
+  TerminalRunRequest,
+} from "../core/agent/tools/terminalTools";
+import { createGitTools, GitHost } from "../core/agent/tools/gitTools";
+import {
+  createDiagnosticsTools,
+  DiagnosticItem,
+} from "../core/agent/tools/diagnosticsTools";
+import {
+  createTestTools,
+  TestRunRequest,
+} from "../core/agent/tools/testTools";
+import { executeAgentUndo } from "../core/agent/agentUndo";
 
 class QueuedProvider implements AIProvider {
   readonly requests: AIChatRequest[] = [];
@@ -91,6 +109,18 @@ class ScriptedDriver implements AgentTurnDriver {
   }
 }
 
+const REQUIRE_COMMAND_APPROVAL: AgentCommandPolicy = {
+  autoApproveTerminalCommands: [],
+  autoApprovePackageScripts: [],
+  requireApprovalForUnlistedCommands: true,
+};
+
+const BLOCK_UNLISTED_COMMANDS: AgentCommandPolicy = {
+  autoApproveTerminalCommands: [],
+  autoApprovePackageScripts: [],
+  requireApprovalForUnlistedCommands: false,
+};
+
 function createEchoTool(executions: unknown[]): AgentTool {
   return {
     name: "workspace.echo",
@@ -109,6 +139,26 @@ function createEchoTool(executions: unknown[]): AgentTool {
         content: `Observed ${JSON.stringify(input)}`,
       };
     },
+  };
+}
+
+function createMetadataTool(
+  name: string,
+  metadata: Record<string, unknown>,
+  undoActions?: AgentUndoAction[],
+): AgentTool {
+  return {
+    name,
+    description: `Metadata fixture for ${name}.`,
+    risk: name.startsWith("workspace.") ? "write" : "read",
+    inputSchema: {
+      type: "object",
+    },
+    execute: async () => ({
+      content: `${name} completed.`,
+      metadata,
+      undoActions,
+    }),
   };
 }
 
@@ -200,6 +250,348 @@ suite("Agent runtime", () => {
     );
   });
 
+  test("reuses unchanged read observations by sha", async () => {
+    let reads = 0;
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.readFile",
+        input: { path: "src/value.ts" },
+      },
+      {
+        type: "tool",
+        name: "workspace.readFile",
+        input: { path: "src/value.ts" },
+      },
+      {
+        type: "final",
+        content: "Done.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        {
+          name: "workspace.readFile",
+          description: "Read fixture file.",
+          risk: "read",
+          inputSchema: { type: "object" },
+          execute: async () => {
+            reads += 1;
+            return {
+              content: "src/value.ts\n1: export const value = 1;\n",
+              metadata: {
+                path: "src/value.ts",
+                sha256: hashText("export const value = 1;\n"),
+              },
+            };
+          },
+        },
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Read twice",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(reads, 2);
+    assert.strictEqual(result.steps[1].observation?.metadata?.cached, true);
+    assert.strictEqual(result.steps[1].observation?.metadata?.reusedStep, 0);
+    assert.match(
+      result.steps[1].observation?.content ?? "",
+      /unchanged since step 0/,
+    );
+  });
+
+  test("builds a working set from tool observations", async () => {
+    const provider = new QueuedProvider([
+      '{"type":"tool","name":"navbrain.search","input":{"query":"landing page"}}',
+      '{"type":"tool","name":"workspace.readFile","input":{"path":"index.html"}}',
+      '{"type":"tool","name":"workspace.applyPatch","input":{}}',
+      '{"type":"tool","name":"terminal.run","input":{"command":"npm","args":["test"]}}',
+      '{"type":"tool","name":"git.diff","input":{}}',
+      '{"type":"tool","name":"diagnostics.get","input":{}}',
+      '{"type":"final","content":"Done."}',
+    ]);
+    const runtime = new AgentRuntime(
+      new JsonAgentTurnDriver(provider),
+      new AgentToolRegistry([
+        createMetadataTool("navbrain.search", { query: "landing page" }),
+        createMetadataTool("workspace.readFile", {
+          path: "index.html",
+          sha256: "abc123",
+        }),
+        createMetadataTool(
+          "workspace.applyPatch",
+          { files: ["index.html"] },
+          [
+            {
+              type: "writeFile",
+              path: "index.html",
+              content: "<!doctype html>\n",
+              expectedSha256: "patched-sha",
+            },
+          ],
+        ),
+        createMetadataTool("terminal.run", {
+          command: "npm",
+          args: ["test"],
+          exitCode: 0,
+          timedOut: false,
+        }),
+        createMetadataTool("git.diff", { exitCode: 0 }),
+        createMetadataTool("diagnostics.get", { count: 2 }),
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Update landing page",
+      maxSteps: 10,
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.deepStrictEqual(result.workingSet.navBrainQueries, ["landing page"]);
+    assert.deepStrictEqual(result.workingSet.files, [
+      {
+        path: "index.html",
+        operation: "modified",
+        sha256: "abc123",
+      },
+    ]);
+    assert.deepStrictEqual(result.workingSet.commands, [
+      {
+        tool: "terminal.run",
+        command: "npm",
+        args: ["test"],
+        exitCode: 0,
+        timedOut: false,
+      },
+    ]);
+    assert.strictEqual(result.workingSet.git.diffRead, true);
+    assert.strictEqual(result.workingSet.diagnostics.read, true);
+    assert.strictEqual(result.workingSet.diagnostics.count, 2);
+    assert.deepStrictEqual(result.undoPlan, [
+      {
+        type: "writeFile",
+        path: "index.html",
+        content: "<!doctype html>\n",
+        expectedSha256: "patched-sha",
+      },
+    ]);
+  });
+
+  test("orders undo actions from newest change to oldest change", async () => {
+    const provider = new QueuedProvider([
+      '{"type":"tool","name":"workspace.createFile","input":{}}',
+      '{"type":"tool","name":"workspace.applyPatch","input":{}}',
+      '{"type":"final","content":"Done."}',
+    ]);
+    const runtime = new AgentRuntime(
+      new JsonAgentTurnDriver(provider),
+      new AgentToolRegistry([
+        createMetadataTool("workspace.createFile", { files: ["index.html"] }, [
+          {
+            type: "deleteFile",
+            path: "index.html",
+          },
+        ]),
+        createMetadataTool("workspace.applyPatch", { files: ["index.html"] }, [
+          {
+            type: "writeFile",
+            path: "index.html",
+            content: "before",
+            expectedSha256: "after-sha",
+          },
+        ]),
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Create and edit landing page",
+    });
+
+    assert.deepStrictEqual(result.undoPlan, [
+      {
+        type: "writeFile",
+        path: "index.html",
+        content: "before",
+        expectedSha256: "after-sha",
+      },
+      {
+        type: "deleteFile",
+        path: "index.html",
+      },
+    ]);
+  });
+
+  test("applies an approved agent undo plan through the workspace host", async () => {
+    const files = new Map<string, string>([
+      ["src/value.ts", "after\n"],
+      ["created.html", "<main></main>\n"],
+      ["public/new.html", "<section></section>\n"],
+    ]);
+    const operations: string[] = [];
+    let approvalDetails = "";
+    const host: WorkspacePatchHost = {
+      readFile: async (filePath) => {
+        const text = files.get(filePath);
+
+        if (text === undefined) {
+          throw new Error(`${filePath} does not exist.`);
+        }
+
+        return {
+          resource: `memory:${filePath}`,
+          displayPath: filePath,
+          text,
+        };
+      },
+      applyFiles: async (changes) => {
+        for (const change of changes) {
+          const path = change.displayPath;
+          const current = files.get(path);
+
+          assert.strictEqual(hashText(current ?? ""), change.expectedSha256);
+          files.set(path, change.text);
+          operations.push(`write ${path}`);
+        }
+      },
+      createFiles: async (created) => {
+        for (const file of created) {
+          assert.strictEqual(files.has(file.displayPath), false);
+          files.set(file.displayPath, file.text);
+          operations.push(`create ${file.displayPath}`);
+        }
+      },
+      deleteFiles: async (deleted) => {
+        for (const file of deleted) {
+          files.delete(file.displayPath);
+          operations.push(`delete ${file.displayPath}`);
+        }
+      },
+      renameFiles: async (renamed) => {
+        for (const file of renamed) {
+          const text = files.get(file.from);
+
+          assert.notStrictEqual(text, undefined);
+          files.delete(file.from);
+          files.set(file.to, text ?? "");
+          operations.push(`rename ${file.from} -> ${file.to}`);
+        }
+      },
+    };
+
+    const result = await executeAgentUndo({
+      host,
+      actions: [
+        {
+          type: "writeFile",
+          path: "src/value.ts",
+          content: "before\n",
+          expectedSha256: hashText("after\n"),
+        },
+        {
+          type: "deleteFile",
+          path: "created.html",
+        },
+        {
+          type: "renameFile",
+          from: "public/new.html",
+          to: "old.html",
+        },
+      ],
+      requestApproval: async (request) => {
+        approvalDetails = request.details ?? "";
+        return "approved";
+      },
+    });
+
+    assert.strictEqual(result.applied, 3);
+    assert.deepStrictEqual(operations, [
+      "write src/value.ts",
+      "delete created.html",
+      "rename public/new.html -> old.html",
+    ]);
+    assert.strictEqual(files.get("src/value.ts"), "before\n");
+    assert.strictEqual(files.has("created.html"), false);
+    assert.strictEqual(files.get("old.html"), "<section></section>\n");
+    assert.match(approvalDetails, /restore src\/value\.ts/);
+    assert.match(approvalDetails, /delete created\.html/);
+  });
+
+  test("does not apply a denied agent undo plan", async () => {
+    let called = false;
+    const host: WorkspacePatchHost = {
+      readFile: async () => ({
+        resource: "memory:file.txt",
+        displayPath: "file.txt",
+        text: "after",
+      }),
+      applyFiles: async () => {
+        called = true;
+      },
+    };
+
+    const result = await executeAgentUndo({
+      host,
+      actions: [
+        {
+          type: "writeFile",
+          path: "file.txt",
+          content: "before",
+          expectedSha256: hashText("after"),
+        },
+      ],
+      requestApproval: async () => "denied",
+    });
+
+    assert.strictEqual(called, false);
+    assert.strictEqual(result.applied, 0);
+  });
+
+  test("restores a deleted file from an agent undo plan", async () => {
+    const files = new Map<string, string>();
+    const host: WorkspacePatchHost = {
+      readFile: async (filePath) => {
+        const text = files.get(filePath);
+
+        if (text === undefined) {
+          throw new Error(`${filePath} does not exist.`);
+        }
+
+        return {
+          resource: `memory:${filePath}`,
+          displayPath: filePath,
+          text,
+        };
+      },
+      applyFiles: async () => {
+        throw new Error("apply should not be called");
+      },
+      createFiles: async (created) => {
+        for (const file of created) {
+          files.set(file.displayPath, file.text);
+        }
+      },
+    };
+
+    const result = await executeAgentUndo({
+      host,
+      actions: [
+        {
+          type: "writeFile",
+          path: "deleted.txt",
+          content: "restore me",
+        },
+      ],
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.applied, 1);
+    assert.strictEqual(files.get("deleted.txt"), "restore me");
+  });
+
   test("runs native tool calls and returns observations as tool messages", async () => {
     const executions: unknown[] = [];
     const provider = new NativeQueuedProvider([
@@ -230,7 +622,7 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.status, "completed");
     assert.deepStrictEqual(executions, [{ path: "src/router.ts" }]);
     assert.strictEqual(provider.requests[0].toolChoice, "auto");
-    assert.strictEqual(provider.requests[0].parallelToolCalls, undefined);
+    assert.strictEqual(provider.requests[0].parallelToolCalls, false);
     assert.deepStrictEqual(provider.requests[0].tools?.[0], {
       name: "workspace.echo",
       description: "Echo a test value.",
@@ -249,6 +641,57 @@ suite("Agent runtime", () => {
       "call-read-router",
     );
     assert.match(provider.requests[1].messages[3].content, /Observed/);
+  });
+
+  test("queues multiple native tool calls and executes them one per step", async () => {
+    const executions: unknown[] = [];
+    const provider = new NativeQueuedProvider([
+      {
+        content: "",
+        toolCalls: [
+          {
+            id: "call-first",
+            name: "workspace.echo",
+            input: { path: "src/first.ts" },
+          },
+          {
+            id: "call-second",
+            name: "workspace.echo",
+            input: { path: "src/second.ts" },
+          },
+        ],
+      },
+      {
+        content: "Both files were inspected.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      createAgentTurnDriver(provider),
+      new AgentToolRegistry([createEchoTool(executions)]),
+    );
+
+    const result = await runtime.run({
+      runId: "native-tool-batch-run",
+      goal: "Inspect two files",
+      maxSteps: 4,
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.deepStrictEqual(executions, [
+      { path: "src/first.ts" },
+      { path: "src/second.ts" },
+    ]);
+    assert.deepStrictEqual(
+      result.steps
+        .filter((step) => step.decision.type === "tool")
+        .map((step) => step.decision.type === "tool" && step.decision.callId),
+      ["call-first", "call-second"],
+    );
+    assert.strictEqual(provider.requests.length, 2);
+    assert.deepStrictEqual(
+      provider.requests[1].messages.map((message) => message.role),
+      ["system", "user", "assistant", "tool", "assistant", "tool"],
+    );
   });
 
   test("falls back to the JSON driver when native tools are unsupported", async () => {
@@ -333,6 +776,13 @@ suite("Agent runtime", () => {
 
     assert.strictEqual(result.status, "completed");
     assert.strictEqual(result.content, "Done.");
+    assert.strictEqual(result.metrics?.modelDecisions, 2);
+    assert.strictEqual(result.metrics?.toolCalls, 1);
+    assert.strictEqual(result.metrics?.failedToolCalls, 0);
+    assert.strictEqual(result.metrics?.approvalRequests, 0);
+    assert.strictEqual(result.metrics?.repeatedToolLoopStops, 0);
+    assert.strictEqual(result.metrics?.maxSteps, 12);
+    assert.ok((result.metrics?.durationMs ?? -1) >= 0);
     assert.deepStrictEqual(executions, [{ value: "router" }]);
     assert.strictEqual(result.steps.length, 2);
     assert.strictEqual(
@@ -424,6 +874,92 @@ suite("Agent runtime", () => {
     assert.strictEqual(driver.requests.length, 0);
   });
 
+  test("preserves provider failure metadata from model decisions", async () => {
+    const driver: AgentTurnDriver = {
+      decide: async () => {
+        throw createAIProviderError({
+          category: "rate_limit",
+          message: "Cloud model hit a provider rate limit. Retry after 1ms.",
+          provider: "nvidia",
+          model: "model-id",
+          statusCode: 429,
+          retryAfterMs: 1,
+        });
+      },
+    };
+    const runtime = new AgentRuntime(driver, new AgentToolRegistry());
+
+    const result = await runtime.run({ goal: "Create a file" });
+
+    assert.strictEqual(result.status, "failed");
+    assert.strictEqual(result.failure?.source, "provider");
+    assert.strictEqual(result.failure?.providerCategory, "rate_limit");
+    assert.strictEqual(result.failure?.statusCode, 429);
+    assert.strictEqual(result.failure?.retryAfterMs, 1);
+    assert.strictEqual(result.metrics?.providerErrorCategory, "rate_limit");
+    assert.strictEqual(result.metrics?.providerErrorStatusCode, 429);
+    assert.strictEqual(result.metrics?.providerRetryAfterMs, 1);
+    assert.strictEqual(result.metrics?.providerRetryCount, 1);
+  });
+
+  test("retries transient provider decision failures without rerunning tools", async () => {
+    const executions: unknown[] = [];
+    const activities: AgentActivity[] = [];
+    let decisionCalls = 0;
+    const driver: AgentTurnDriver = {
+      decide: async () => {
+        decisionCalls += 1;
+
+        if (decisionCalls === 1) {
+          return {
+            type: "tool",
+            name: "workspace.echo",
+            input: { value: "once" },
+          };
+        }
+
+        if (decisionCalls === 2) {
+          throw createAIProviderError({
+            category: "rate_limit",
+            message: "Cloud model hit a provider rate limit. Retry after 1ms.",
+            provider: "nvidia",
+            model: "model-id",
+            statusCode: 429,
+            retryAfterMs: 1,
+          });
+        }
+
+        return {
+          type: "final",
+          content: "Recovered after retry.",
+        };
+      },
+    };
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([createEchoTool(executions)]),
+    );
+
+    const result = await runtime.run({
+      goal: "Run a tool then recover",
+      onActivity: (activity) => {
+        activities.push(activity);
+      },
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.content, "Recovered after retry.");
+    assert.strictEqual(executions.length, 1);
+    assert.strictEqual(decisionCalls, 3);
+    assert.strictEqual(result.metrics?.providerRetryCount, 1);
+    assert.strictEqual(result.metrics?.modelDecisions, 3);
+    assert.ok(
+      activities.some((activity) =>
+        /retrying model decision 1\/1/i.test(activity.detail ?? "")
+      ),
+    );
+  });
+
   test("registers only unique, stable tool names", () => {
     const executions: unknown[] = [];
     const tool = createEchoTool(executions);
@@ -506,6 +1042,39 @@ suite("Agent runtime", () => {
     assert.ok(tools.every((tool) => tool.risk === "read"));
   });
 
+  test("exposes NavBrain search as a read-only agent tool", async () => {
+    const [tool] = createNavBrainTools({
+      getReferences: async (query) =>
+        `NavBrain lexical references from the current workspace:\n\nContext 1: src/app.ts:1-3\n${query}`,
+    });
+
+    assert.strictEqual(tool.name, "navbrain.search");
+    assert.strictEqual(tool.risk, "read");
+
+    const result = await tool.execute(
+      { query: "auth service" },
+      { runId: "navbrain" },
+    );
+
+    assert.strictEqual(result.isError, undefined);
+    assert.strictEqual(result.metadata?.found, true);
+    assert.match(result.content, /src\/app\.ts:1-3/);
+  });
+
+  test("reports when NavBrain has no matching references", async () => {
+    const [tool] = createNavBrainTools({
+      getReferences: async () => undefined,
+    });
+
+    const result = await tool.execute(
+      { query: "missing symbol" },
+      { runId: "navbrain" },
+    );
+
+    assert.strictEqual(result.metadata?.found, false);
+    assert.match(result.content, /No NavBrain references found/);
+  });
+
   test("pauses write tools for approval and reports the decision as activity", async () => {
     const activities: AgentActivity[] = [];
     const approvals: string[] = [];
@@ -564,6 +1133,113 @@ suite("Agent runtime", () => {
     );
   });
 
+  test("blocks risky tools in plan-only autonomy", async () => {
+    let called = false;
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.write-test",
+        input: {},
+      },
+      {
+        type: "final",
+        content: "Plan only.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        {
+          name: "workspace.write-test",
+          description: "Write fixture.",
+          risk: "write",
+          inputSchema: { type: "object" },
+          execute: async () => {
+            called = true;
+            return {
+              content: "Should not execute.",
+            };
+          },
+        },
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Plan only",
+      autonomy: "planOnly",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(called, false);
+    assert.strictEqual(
+      result.steps[0].observation?.metadata?.blockedByAutonomy,
+      "planOnly",
+    );
+    assert.match(result.steps[0].observation?.content ?? "", /Plan Only/);
+  });
+
+  test("auto-approves write tools in auto-edit autonomy", async () => {
+    const approvals: string[] = [];
+    const activities: AgentActivity[] = [];
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.write-test",
+        input: {},
+      },
+      {
+        type: "final",
+        content: "Edited.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        {
+          name: "workspace.write-test",
+          description: "Write fixture.",
+          risk: "write",
+          inputSchema: { type: "object" },
+          execute: async (_input, context) => {
+            const decision = await context.requestApproval?.({
+              title: "Edit file?",
+              description: "Write fixture",
+              risk: "write",
+            });
+
+            return {
+              content: decision === "approved" ? "Edited." : "Denied.",
+              isError: decision !== "approved",
+            };
+          },
+        },
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Auto edit",
+      autonomy: "autoEdit",
+      onActivity: (activity) => {
+        activities.push(activity);
+      },
+      requestApproval: async (request) => {
+        approvals.push(request.title);
+        return "denied";
+      },
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.deepStrictEqual(approvals, []);
+    assert.ok(
+      activities.some(
+        (activity) =>
+          activity.kind === "approval" &&
+          activity.status === "completed" &&
+          activity.detail === "Autorizado pelo preset Auto Edit",
+      ),
+    );
+  });
+
   test("applies only unambiguous exact text edits", () => {
     assert.strictEqual(
       applyExactTextEdits(
@@ -581,6 +1257,22 @@ suite("Agent runtime", () => {
       ),
       /ambiguous/,
     );
+    assert.throws(
+      () => applyExactTextEdits(
+        "const currentValue = 1;\n",
+        [{ oldText: "oldValue", newText: "newValue", replaceAll: false }],
+        "src/value.ts",
+      ),
+      /workspace\.readFile.*latest sha256/,
+    );
+    assert.throws(
+      () => applyExactTextEdits(
+        "same same",
+        [{ oldText: "same", newText: "new", replaceAll: false }],
+        "src/value.ts",
+      ),
+      /larger unique oldText/,
+    );
     assert.strictEqual(
       applyExactTextEdits(
         "same same",
@@ -591,13 +1283,57 @@ suite("Agent runtime", () => {
     );
   });
 
-  test("registers applyPatch as the only initial write tool", () => {
+  test("registers the initial workspace write tools", () => {
     const tools = createWorkspaceWriteTools();
 
     assert.deepStrictEqual(tools.map((tool) => tool.name), [
       "workspace.applyPatch",
+      "workspace.createFile",
+      "workspace.renameFile",
+      "workspace.deleteFile",
     ]);
-    assert.ok(tools.every((tool) => tool.risk === "write"));
+    assert.strictEqual(tools[0].risk, "write");
+    assert.strictEqual(tools[1].risk, "write");
+    assert.strictEqual(tools[2].risk, "write");
+    assert.strictEqual(tools[3].risk, "destructive");
+  });
+
+  test("asks the model to reread when patch sha is stale", async () => {
+    const host: WorkspacePatchHost = {
+      readFile: async () => ({
+        resource: "memory:src/value.ts",
+        displayPath: "src/value.ts",
+        text: "export const value = 2;\n",
+      }),
+      applyFiles: async () => {
+        throw new Error("should not apply stale patch");
+      },
+    };
+    const [tool] = createWorkspaceWriteTools(host);
+
+    await assert.rejects(
+      () => tool.execute(
+        {
+          changes: [
+            {
+              path: "src/value.ts",
+              expectedSha256: hashText("export const value = 1;\n"),
+              edits: [
+                {
+                  oldText: "value = 1",
+                  newText: "value = 3",
+                },
+              ],
+            },
+          ],
+        },
+        {
+          runId: "patch",
+          requestApproval: async () => "approved",
+        },
+      ),
+      /workspace\.readFile.*new sha256/,
+    );
   });
 
   test("previews and applies an approved exact patch through the host", async () => {
@@ -644,6 +1380,14 @@ suite("Agent runtime", () => {
     assert.strictEqual(text, "export const value = 2;\n");
     assert.strictEqual(result.isError, undefined);
     assert.match(result.content, /Edited 1 file/);
+    assert.deepStrictEqual(result.undoActions, [
+      {
+        type: "writeFile",
+        path: "src/value.ts",
+        content: "export const value = 1;\n",
+        expectedSha256: hashText("export const value = 2;\n"),
+      },
+    ]);
     assert.match(approvalDetails, /-export const value = 1/);
     assert.match(approvalDetails, /\+export const value = 2/);
   });
@@ -682,5 +1426,786 @@ suite("Agent runtime", () => {
     assert.strictEqual(applied, false);
     assert.strictEqual(result.isError, true);
     assert.strictEqual(result.metadata?.denied, true);
+  });
+
+  test("creates approved workspace files through the host", async () => {
+    const created = new Map<string, string>();
+    let approvalDetails = "";
+    const host: WorkspacePatchHost = {
+      readFile: async () => {
+        throw new Error("read should not be called");
+      },
+      applyFiles: async () => {
+        throw new Error("apply should not be called");
+      },
+      createFiles: async (files) => {
+        for (const file of files) {
+          created.set(file.displayPath, file.text);
+        }
+      },
+    };
+    const tool = createWorkspaceWriteTools(host).find(
+      (candidate) => candidate.name === "workspace.createFile",
+    );
+
+    assert.ok(tool);
+    const result = await tool.execute(
+      {
+        files: [
+          {
+            path: "index.html",
+            content: "<!doctype html>\n<title>LAN CS2</title>\n",
+          },
+          {
+            path: "styles.css",
+            content: "body { margin: 0; }\n",
+          },
+        ],
+      },
+      {
+        runId: "create",
+        requestApproval: async (request) => {
+          approvalDetails = request.details ?? "";
+          return "approved";
+        },
+      },
+    );
+
+    assert.strictEqual(result.isError, undefined);
+    assert.strictEqual(created.get("index.html"), "<!doctype html>\n<title>LAN CS2</title>\n");
+    assert.strictEqual(created.get("styles.css"), "body { margin: 0; }\n");
+    assert.match(result.content, /Created 2 file/);
+    assert.deepStrictEqual(result.undoActions, [
+      {
+        type: "deleteFile",
+        path: "index.html",
+      },
+      {
+        type: "deleteFile",
+        path: "styles.css",
+      },
+    ]);
+    assert.match(approvalDetails, /create index\.html/);
+  });
+
+  test("does not create denied workspace files", async () => {
+    let called = false;
+    const host: WorkspacePatchHost = {
+      readFile: async () => {
+        throw new Error("read should not be called");
+      },
+      applyFiles: async () => {
+        throw new Error("apply should not be called");
+      },
+      createFiles: async () => {
+        called = true;
+      },
+    };
+    const tool = createWorkspaceWriteTools(host).find(
+      (candidate) => candidate.name === "workspace.createFile",
+    );
+
+    assert.ok(tool);
+    const result = await tool.execute(
+      {
+        files: [{ path: "index.html", content: "<main></main>" }],
+      },
+      {
+        runId: "create",
+        requestApproval: async () => "denied",
+      },
+    );
+
+    assert.strictEqual(called, false);
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(result.metadata?.denied, true);
+  });
+
+  test("deletes approved workspace files through the host", async () => {
+    const deleted: string[] = [];
+    const expectedSha256 = hashText("delete me");
+    const host: WorkspacePatchHost = {
+      readFile: async () => ({
+        resource: "memory:old.html",
+        displayPath: "old.html",
+        text: "delete me",
+      }),
+      applyFiles: async () => {
+        throw new Error("apply should not be called");
+      },
+      deleteFiles: async (files) => {
+        deleted.push(...files.map((file) => file.displayPath));
+        assert.strictEqual(files[0].expectedSha256, expectedSha256);
+      },
+    };
+    const tool = createWorkspaceWriteTools(host).find(
+      (candidate) => candidate.name === "workspace.deleteFile",
+    );
+
+    assert.ok(tool);
+    const result = await tool.execute(
+      {
+        files: [{ path: "old.html", expectedSha256 }],
+      },
+      {
+        runId: "delete",
+        requestApproval: async () => "approved",
+      },
+    );
+
+    assert.strictEqual(result.isError, undefined);
+    assert.deepStrictEqual(deleted, ["old.html"]);
+    assert.deepStrictEqual(result.undoActions, [
+      {
+        type: "writeFile",
+        path: "old.html",
+        content: "delete me",
+      },
+    ]);
+    assert.match(result.content, /Deleted 1 file/);
+  });
+
+  test("renames approved workspace files through the host", async () => {
+    const renamed: Array<{ from: string; to: string }> = [];
+    const expectedSha256 = hashText("rename me");
+    const host: WorkspacePatchHost = {
+      readFile: async () => {
+        throw new Error("read should not be called");
+      },
+      applyFiles: async () => {
+        throw new Error("apply should not be called");
+      },
+      renameFiles: async (files) => {
+        renamed.push(...files.map(({ from, to }) => ({ from, to })));
+        assert.strictEqual(files[0].expectedSha256, expectedSha256);
+      },
+    };
+    const tool = createWorkspaceWriteTools(host).find(
+      (candidate) => candidate.name === "workspace.renameFile",
+    );
+
+    assert.ok(tool);
+    const result = await tool.execute(
+      {
+        files: [
+          {
+            from: "old.html",
+            to: "public/index.html",
+            expectedSha256,
+          },
+        ],
+      },
+      {
+        runId: "rename",
+        requestApproval: async () => "approved",
+      },
+    );
+
+    assert.strictEqual(result.isError, undefined);
+    assert.deepStrictEqual(renamed, [
+      { from: "old.html", to: "public/index.html" },
+    ]);
+    assert.deepStrictEqual(result.undoActions, [
+      {
+        type: "renameFile",
+        from: "public/index.html",
+        to: "old.html",
+      },
+    ]);
+    assert.match(result.content, /Renamed 1 file/);
+  });
+
+  test("does not rename denied workspace files", async () => {
+    let called = false;
+    const host: WorkspacePatchHost = {
+      readFile: async () => {
+        throw new Error("read should not be called");
+      },
+      applyFiles: async () => {
+        throw new Error("apply should not be called");
+      },
+      renameFiles: async () => {
+        called = true;
+      },
+    };
+    const tool = createWorkspaceWriteTools(host).find(
+      (candidate) => candidate.name === "workspace.renameFile",
+    );
+
+    assert.ok(tool);
+    const result = await tool.execute(
+      {
+        files: [{ from: "old.html", to: "new.html" }],
+      },
+      {
+        runId: "rename",
+        requestApproval: async () => "denied",
+      },
+    );
+
+    assert.strictEqual(called, false);
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(result.metadata?.denied, true);
+  });
+
+  test("runs approved terminal commands through the host", async () => {
+    let executed: TerminalRunRequest | undefined;
+    const [tool] = createTerminalTools(
+      {
+        run: async (request) => {
+          executed = request;
+          return {
+            exitCode: 0,
+            stdout: "ok\n",
+            stderr: "",
+            timedOut: false,
+          };
+        },
+      },
+      REQUIRE_COMMAND_APPROVAL,
+    );
+    let approvalDetails = "";
+
+    const result = await tool.execute(
+      {
+        command: "npm",
+        args: ["run", "check-types"],
+        cwd: "packages/app",
+        timeoutMs: 30_000,
+      },
+      {
+        runId: "terminal",
+        requestApproval: async (request) => {
+          approvalDetails = request.details ?? "";
+          return "approved";
+        },
+      },
+    );
+
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(executed?.command, "npm");
+    assert.deepStrictEqual(executed?.args, ["run", "check-types"]);
+    assert.strictEqual(executed?.cwd, "packages/app");
+    assert.match(result.content, /STDOUT:\nok/);
+    assert.match(approvalDetails, /npm run check-types/);
+  });
+
+  test("marks package install terminal commands for explicit approval", async () => {
+    let executed: TerminalRunRequest | undefined;
+    let approvalTitle = "";
+    let approvalDescription = "";
+    const [tool] = createTerminalTools(
+      {
+        run: async (request) => {
+          executed = request;
+          return {
+            exitCode: 0,
+            stdout: "installed\n",
+            stderr: "",
+            timedOut: false,
+          };
+        },
+      },
+      REQUIRE_COMMAND_APPROVAL,
+    );
+
+    const result = await tool.execute(
+      {
+        command: "npm",
+        args: ["install", "left-pad"],
+      },
+      {
+        runId: "terminal",
+        requestApproval: async (request) => {
+          approvalTitle = request.title;
+          approvalDescription = request.description;
+          return "approved";
+        },
+      },
+    );
+
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(executed?.command, "npm");
+    assert.deepStrictEqual(executed?.args, ["install", "left-pad"]);
+    assert.strictEqual(result.metadata?.packageInstall, true);
+    assert.match(approvalTitle, /Instalar pacotes/);
+    assert.match(approvalDescription, /dependencies/);
+  });
+
+  test("runs allowlisted terminal commands without approval", async () => {
+    let approvalRequested = false;
+    let executed: TerminalRunRequest | undefined;
+    const [tool] = createTerminalTools({
+      run: async (request) => {
+        executed = request;
+        return {
+          exitCode: 0,
+          stdout: "ok\n",
+          stderr: "",
+          timedOut: false,
+        };
+      },
+    });
+
+    const result = await tool.execute(
+      {
+        command: "npm",
+        args: ["run", "check-types"],
+      },
+      {
+        runId: "terminal",
+        requestApproval: async () => {
+          approvalRequested = true;
+          return "denied";
+        },
+      },
+    );
+
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(approvalRequested, false);
+    assert.strictEqual(executed?.command, "npm");
+    assert.strictEqual(result.metadata?.autoApproved, true);
+  });
+
+  test("blocks unlisted terminal commands when approval fallback is disabled", async () => {
+    let called = false;
+    const [tool] = createTerminalTools(
+      {
+        run: async () => {
+          called = true;
+          throw new Error("should not run");
+        },
+      },
+      BLOCK_UNLISTED_COMMANDS,
+    );
+
+    const result = await tool.execute(
+      {
+        command: "node",
+        args: ["scripts/migrate.js"],
+      },
+      {
+        runId: "terminal",
+        requestApproval: async () => "approved",
+      },
+    );
+
+    assert.strictEqual(called, false);
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(result.metadata?.blockedByPolicy, true);
+  });
+
+  test("does not run denied terminal commands", async () => {
+    let called = false;
+    const [tool] = createTerminalTools(
+      {
+        run: async () => {
+          called = true;
+          throw new Error("should not run");
+        },
+      },
+      REQUIRE_COMMAND_APPROVAL,
+    );
+
+    const result = await tool.execute(
+      {
+        command: "npm",
+        args: ["test"],
+      },
+      {
+        runId: "terminal",
+        requestApproval: async () => "denied",
+      },
+    );
+
+    assert.strictEqual(called, false);
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(result.metadata?.denied, true);
+  });
+
+  test("marks failed terminal commands as error observations", async () => {
+    const [tool] = createTerminalTools({
+      run: async () => ({
+        exitCode: 1,
+        stdout: "",
+        stderr: "boom\n",
+        timedOut: false,
+      }),
+    });
+
+    const result = await tool.execute(
+      {
+        command: "npm",
+        args: ["test"],
+      },
+      {
+        runId: "terminal",
+        requestApproval: async () => "approved",
+      },
+    );
+
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(result.metadata?.exitCode, 1);
+    assert.match(result.content, /STDERR:\nboom/);
+  });
+
+  test("rejects shell syntax in terminal command names", async () => {
+    const [tool] = createTerminalTools({
+      run: async () => {
+        throw new Error("should not run");
+      },
+    });
+
+    await assert.rejects(
+      () => tool.execute(
+        {
+          command: "npm && rm",
+        },
+        {
+          runId: "terminal",
+          requestApproval: async () => "approved",
+        },
+      ),
+      /not shell syntax/,
+    );
+  });
+
+  test("reads git status through the host", async () => {
+    const calls: string[][] = [];
+    const host: GitHost = {
+      run: async (args) => {
+        calls.push(args);
+        return {
+          exitCode: 0,
+          stdout: "## main\n M src/app.ts\n?? index.html\n",
+          stderr: "",
+        };
+      },
+    };
+    const [tool] = createGitTools(host);
+
+    const result = await tool.execute({}, { runId: "git" });
+
+    assert.strictEqual(result.isError, false);
+    assert.deepStrictEqual(calls, [["status", "--short", "--branch"]]);
+    assert.match(result.content, /M src\/app\.ts/);
+    assert.match(result.content, /\?\? index\.html/);
+  });
+
+  test("reads git diff and untracked file content", async () => {
+    const host: GitHost = {
+      run: async (args) => {
+        if (args[0] === "diff") {
+          return {
+            exitCode: 0,
+            stdout: "diff --git a/src/app.ts b/src/app.ts\n+changed\n",
+            stderr: "",
+          };
+        }
+
+        return {
+          exitCode: 0,
+          stdout: "?? index.html\n",
+          stderr: "",
+        };
+      },
+      readWorkspaceFile: async (filePath) => {
+        assert.strictEqual(filePath, "index.html");
+        return "<!doctype html>\n<title>LAN</title>\n";
+      },
+    };
+    const diffTool = createGitTools(host).find(
+      (tool) => tool.name === "git.diff",
+    );
+
+    assert.ok(diffTool);
+    const result = await diffTool.execute({}, { runId: "git" });
+
+    assert.strictEqual(result.isError, false);
+    assert.match(result.content, /diff --git a\/src\/app\.ts b\/src\/app\.ts/);
+    assert.match(result.content, /diff --git a\/index\.html b\/index\.html/);
+    assert.match(result.content, /\+<title>LAN<\/title>/);
+  });
+
+  test("marks git command failures as error observations", async () => {
+    const diffTool = createGitTools({
+      run: async () => ({
+        exitCode: 128,
+        stdout: "",
+        stderr: "fatal: not a git repository\n",
+      }),
+    }).find((tool) => tool.name === "git.diff");
+
+    assert.ok(diffTool);
+    const result = await diffTool.execute({}, { runId: "git" });
+
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(result.metadata?.exitCode, 128);
+    assert.match(result.content, /fatal: not a git repository/);
+  });
+
+  test("reads VS Code diagnostics through the host", async () => {
+    const diagnostics: DiagnosticItem[] = [
+      {
+        path: "src/app.ts",
+        line: 4,
+        character: 12,
+        severity: "error",
+        source: "ts",
+        code: "2322",
+        message: "Type 'string' is not assignable to type 'number'.",
+      },
+      {
+        path: "src/app.ts",
+        line: 8,
+        character: 1,
+        severity: "warning",
+        source: "eslint",
+        message: "Unused variable.",
+      },
+    ];
+    const [tool] = createDiagnosticsTools({
+      getDiagnostics: () => diagnostics,
+    });
+
+    const result = await tool.execute(
+      { severity: "error" },
+      { runId: "diagnostics" },
+    );
+
+    assert.strictEqual(result.isError, undefined);
+    assert.strictEqual(result.metadata?.count, 1);
+    assert.match(result.content, /src\/app\.ts:4:12/);
+    assert.match(result.content, /2322/);
+    assert.doesNotMatch(result.content, /Unused variable/);
+  });
+
+  test("passes path filters to diagnostics host", async () => {
+    let requestedPath: string | undefined;
+    const [tool] = createDiagnosticsTools({
+      getDiagnostics: (path) => {
+        requestedPath = path;
+        return [];
+      },
+    });
+
+    const result = await tool.execute(
+      { path: "src/app.ts" },
+      { runId: "diagnostics" },
+    );
+
+    assert.strictEqual(requestedPath, "src/app.ts");
+    assert.strictEqual(result.metadata?.count, 0);
+    assert.match(result.content, /No VS Code diagnostics found for src\/app\.ts/);
+  });
+
+  test("runs approved package validation scripts through the host", async () => {
+    let executed: TestRunRequest | undefined;
+    const [tool] = createTestTools(
+      {
+        getScripts: async () => ({
+          "check-types": "tsc --noEmit",
+          lint: "eslint src",
+        }),
+        runScript: async (request) => {
+          executed = request;
+          return {
+            exitCode: 0,
+            stdout: "types ok\n",
+            stderr: "",
+            timedOut: false,
+          };
+        },
+      },
+      REQUIRE_COMMAND_APPROVAL,
+    );
+    let approvalDetails = "";
+
+    const result = await tool.execute(
+      {
+        script: "check-types",
+        timeoutMs: 30_000,
+      },
+      {
+        runId: "tests",
+        requestApproval: async (request) => {
+          approvalDetails = request.details ?? "";
+          return "approved";
+        },
+      },
+    );
+
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(executed?.script, "check-types");
+    assert.match(result.content, /STDOUT:\ntypes ok/);
+    assert.match(approvalDetails, /npm run check-types/);
+  });
+
+  test("rejects unsafe package validation script names", async () => {
+    const [tool] = createTestTools({
+      getScripts: async () => ({
+        "test && bad": "node bad.js",
+      }),
+      runScript: async () => {
+        throw new Error("should not run");
+      },
+    });
+
+    await assert.rejects(
+      () => tool.execute(
+        {
+          script: "test && bad",
+        },
+        {
+          runId: "tests",
+          requestApproval: async () => "approved",
+        },
+      ),
+      /script must be a package\.json script name/,
+    );
+  });
+
+  test("runs allowlisted package validation scripts without approval", async () => {
+    let approvalRequested = false;
+    let executed: TestRunRequest | undefined;
+    const [tool] = createTestTools({
+      getScripts: async () => ({
+        "check-types": "tsc --noEmit",
+      }),
+      runScript: async (request) => {
+        executed = request;
+        return {
+          exitCode: 0,
+          stdout: "types ok\n",
+          stderr: "",
+          timedOut: false,
+        };
+      },
+    });
+
+    const result = await tool.execute(
+      {
+        script: "check-types",
+      },
+      {
+        runId: "tests",
+        requestApproval: async () => {
+          approvalRequested = true;
+          return "denied";
+        },
+      },
+    );
+
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(approvalRequested, false);
+    assert.strictEqual(executed?.script, "check-types");
+    assert.strictEqual(result.metadata?.autoApproved, true);
+  });
+
+  test("blocks unlisted package validation scripts when approval fallback is disabled", async () => {
+    let called = false;
+    const [tool] = createTestTools(
+      {
+        getScripts: async () => ({
+          migrate: "node scripts/migrate.js",
+        }),
+        runScript: async () => {
+          called = true;
+          throw new Error("should not run");
+        },
+      },
+      BLOCK_UNLISTED_COMMANDS,
+    );
+
+    const result = await tool.execute(
+      {
+        script: "migrate",
+      },
+      {
+        runId: "tests",
+        requestApproval: async () => "approved",
+      },
+    );
+
+    assert.strictEqual(called, false);
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(result.metadata?.blockedByPolicy, true);
+  });
+
+  test("picks test as the default validation script", async () => {
+    let executed: TestRunRequest | undefined;
+    const [tool] = createTestTools({
+      getScripts: async () => ({
+        test: "vscode-test",
+        lint: "eslint src",
+      }),
+      runScript: async (request) => {
+        executed = request;
+        return {
+          exitCode: 0,
+          stdout: "passed\n",
+          stderr: "",
+          timedOut: false,
+        };
+      },
+    });
+
+    const result = await tool.execute(
+      {},
+      {
+        runId: "tests",
+        requestApproval: async () => "approved",
+      },
+    );
+
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(executed?.script, "test");
+    assert.match(result.content, /Command: npm test/);
+  });
+
+  test("does not run denied validation scripts", async () => {
+    let called = false;
+    const [tool] = createTestTools(
+      {
+        getScripts: async () => ({ test: "vscode-test" }),
+        runScript: async () => {
+          called = true;
+          throw new Error("should not run");
+        },
+      },
+      REQUIRE_COMMAND_APPROVAL,
+    );
+
+    const result = await tool.execute(
+      { script: "test" },
+      {
+        runId: "tests",
+        requestApproval: async () => "denied",
+      },
+    );
+
+    assert.strictEqual(called, false);
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(result.metadata?.denied, true);
+  });
+
+  test("rejects missing package validation scripts", async () => {
+    const [tool] = createTestTools({
+      getScripts: async () => ({ lint: "eslint src" }),
+      runScript: async () => {
+        throw new Error("should not run");
+      },
+    });
+
+    await assert.rejects(
+      () => tool.execute(
+        { script: "test" },
+        {
+          runId: "tests",
+          requestApproval: async () => "approved",
+        },
+      ),
+      /does not define script "test"/,
+    );
   });
 });

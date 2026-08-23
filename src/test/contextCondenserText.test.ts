@@ -10,6 +10,11 @@ import {
   buildContextCondenserProfile,
   getContextCondenserProfile,
 } from "../core/context/contextCondenser";
+import {
+  buildContextCompositionDiagnostic,
+  buildRepositoryReferenceBlock,
+  formatContextCompositionDiagnostic,
+} from "../core/context/contextSources";
 import { ContextCondenserOptions } from "../core/context/contextTypes";
 import {
   ModelProfile,
@@ -20,6 +25,7 @@ import { renderChatInputScript } from "../ui/scripts/chatInputScript";
 import { renderSettingsPanelScript } from "../ui/scripts/settingsPanelScript";
 import { renderChatInput } from "../ui/components/chatInput";
 import { renderChatActivityDock } from "../ui/components/chatActivityDock";
+import { renderChatStyles } from "../ui/styles/chatStyles";
 import { ModelRouter } from "../core/modelRouter";
 import { classifyWorkspaceItem } from "../core/workspaceAttachments";
 
@@ -53,6 +59,54 @@ suite("Context condenser text", () => {
     assert.match(request[0].content, /do not answer the user/i);
     assert.match(request[1].content, /Update the router/);
     assert.match(request[1].content, /modelRouter\.ts/);
+  });
+
+  test("labels repository context sources and reports composition", () => {
+    const sources = [
+      {
+        id: "attachments" as const,
+        label: "Workspace Attachments",
+        content: "src/extension.ts",
+      },
+      {
+        id: "navBrain" as const,
+        label: "NavBrain References",
+        content: "",
+      },
+      {
+        id: "projectMemory" as const,
+        label: "ProjectMemory",
+        content: "Project memory:\nRecent Tasks:\n- Goal: Add verifier",
+      },
+    ];
+    const references = buildRepositoryReferenceBlock(sources);
+    const diagnostic = buildContextCompositionDiagnostic({
+      sources,
+      repositoryReferences: references,
+      modelContext: references,
+      preparation: {
+        strategy: "literal",
+        reason: "repository-evidence",
+        cacheHit: false,
+        recentMessages: [{ role: "user", content: "Continue" }],
+      },
+    });
+
+    assert.match(references ?? "", /\[Context Source: Workspace Attachments\]/);
+    assert.match(references ?? "", /\[Context Source: ProjectMemory\]/);
+    assert.doesNotMatch(references ?? "", /\[Context Source: NavBrain/);
+    assert.deepStrictEqual(
+      diagnostic.sources.map((source) => [source.id, source.included]),
+      [
+        ["attachments", true],
+        ["navBrain", false],
+        ["projectMemory", true],
+      ],
+    );
+    assert.match(
+      formatContextCompositionDiagnostic(diagnostic),
+      /sources=attachments:\d+,navBrain:skipped,projectMemory:\d+/,
+    );
   });
 
   test("parses structured JSON even when the model wraps it in a fence", () => {
@@ -175,6 +229,24 @@ suite("Context condenser text", () => {
     assert.match(html, /id="context-settings-max-output"/);
   });
 
+  test("renders the dedicated agent controls", () => {
+    const html = renderSettingsHub();
+
+    assert.match(html, /data-settings-panel="agent"/);
+    assert.match(html, /id="agent-settings-default-autonomy"/);
+    assert.match(html, /id="agent-settings-terminal-commands"/);
+    assert.match(html, /id="agent-settings-package-scripts"/);
+    assert.match(html, /id="agent-settings-verify-preview"/);
+    assert.match(html, /id="agent-settings-verify-tests"/);
+  });
+
+  test("renders generic provider key controls", () => {
+    const html = renderSettingsHub();
+
+    assert.match(html, /data-settings-action="setProviderApiKey"/);
+    assert.match(html, /Provider key/);
+  });
+
   test("renders repository attachment, NavBrain and chat model controls", () => {
     const html = renderChatInput();
 
@@ -197,6 +269,41 @@ suite("Context condenser text", () => {
     assert.match(html, /hidden/);
   });
 
+  test("renders agent plan activity support", () => {
+    const script = renderChatInputScript();
+
+    assert.match(script, /agentPlanReady/);
+    assert.match(script, /function renderAgentPlan/);
+    assert.match(script, /function renderPlanList/);
+    assert.match(script, /Passos/);
+    assert.match(script, /Riscos/);
+    assert.match(script, /Verificacao/);
+  });
+
+  test("renders agent UX receipt and approval affordances", () => {
+    const script = renderChatInputScript();
+    const styles = renderChatStyles();
+
+    assert.match(script, /function renderReceiptSummary/);
+    assert.match(script, /function appendHistoryStatusCard/);
+    assert.match(script, /function appendApprovalMeta/);
+    assert.match(script, /function extractApprovalFiles/);
+    assert.match(script, /undoLastAgentRun/);
+    assert.match(script, /chat-activity--provider-failure/);
+    assert.match(script, /chat-activity--rate-limit/);
+    assert.match(script, /Diff preview truncated to 120 lines/);
+    assert.match(script, /Read-only planning with no file edits or command execution/);
+
+    assert.match(styles, /chat-activity-receipt__chip/);
+    assert.match(styles, /chat-activity-receipt__undo/);
+    assert.match(styles, /agent-run-history__card/);
+    assert.match(styles, /chat-approval__meta/);
+    assert.match(styles, /chat-approval__diff-truncated/);
+    assert.match(styles, /@media \(max-width: 340px\)/);
+    assert.match(styles, /#chat-mode-label/);
+    assert.match(styles, /chat-input__model-current/);
+  });
+
   test("routes to the exact explicitly selected response model", () => {
     const models: ModelProfile[] = [
       {
@@ -213,7 +320,7 @@ suite("Context condenser text", () => {
       },
     ];
 
-    const route = new ModelRouter().route("write TypeScript", models, {
+    const route = new ModelRouter().route("coder", models, {
       id: "chosen",
       provider: "nvidia",
     });
@@ -240,15 +347,14 @@ suite("Context condenser text", () => {
     const router = new ModelRouter();
 
     assert.strictEqual(
-      router.route("inspect", models, undefined, "agent").profile.id,
+      router.route("agent", models).profile.id,
       "agent",
     );
     assert.throws(
       () => router.route(
-        "inspect",
+        "agent",
         models,
         { id: "chat-only", provider: "ollama" },
-        "agent",
       ),
       /unavailable for agent/,
     );

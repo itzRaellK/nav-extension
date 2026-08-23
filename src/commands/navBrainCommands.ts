@@ -1,5 +1,4 @@
 import * as vscode from "vscode";
-import { NavBrainOllamaEmbeddingProvider } from "../core/navBrain/navBrainEmbeddings";
 import { NavBrainIndexer } from "../core/navBrain/navBrainIndexer";
 import { NavBrainSearch } from "../core/navBrain/navBrainSearch";
 import { NavBrainSemanticSearch } from "../core/navBrain/navBrainSemanticSearch";
@@ -15,6 +14,14 @@ import {
   NavBrainVectorIndex,
 } from "../core/navBrain/navBrainTypes";
 import { areNavBrainIndexesEquivalent } from "../core/navBrain/navBrainIndexUpdates";
+import {
+  createNavBrainEmbeddingProvider,
+  formatNavBrainEmbeddingProfile,
+  getMissingEmbeddingProfileMessage,
+  getNavBrainEmbeddingProfile,
+  getNavBrainEmbeddingProfileForManifest,
+} from "../core/navBrain/navBrainEmbeddingProfiles";
+import { getConfiguredModelProfiles } from "../core/userModelSettings";
 
 const EMBEDDING_BATCH_SIZE = 8;
 
@@ -28,12 +35,12 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
   const semanticSearch = new NavBrainSemanticSearch();
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("nextdev.navBrainIndex", async () => {
+    vscode.commands.registerCommand("nav.navBrainIndex", async () => {
       const store = getStore();
 
       await indexWorkspace(store, indexer);
     }),
-    vscode.commands.registerCommand("nextdev.navBrainSearch", async () => {
+    vscode.commands.registerCommand("nav.navBrainSearch", async () => {
       const store = getStore();
       const index = await ensureIndex(store);
 
@@ -64,7 +71,7 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
       await showSearchResults(results, "Choose a NavBrain result");
     }),
     vscode.commands.registerCommand(
-      "nextdev.navBrainBuildEmbeddings",
+      "nav.navBrainBuildEmbeddings",
       async () => {
         try {
           const store = getStore();
@@ -95,7 +102,7 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
       },
     ),
     vscode.commands.registerCommand(
-      "nextdev.navBrainSemanticSearch",
+      "nav.navBrainSemanticSearch",
       async () => {
         const store = getStore();
         const index = await ensureIndex(store);
@@ -114,7 +121,7 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
 
           if (action === "Build Embeddings") {
             await vscode.commands.executeCommand(
-              "nextdev.navBrainBuildEmbeddings",
+              "nav.navBrainBuildEmbeddings",
             );
           }
 
@@ -131,11 +138,19 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
           return;
         }
 
-        const embeddingConfig = getEmbeddingConfig();
-        const provider = new NavBrainOllamaEmbeddingProvider(
-          vectorIndex.manifest.embeddingModel || embeddingConfig.model,
-          vectorIndex.manifest.endpoint || embeddingConfig.endpoint,
+        const embeddingProfile = getNavBrainEmbeddingProfileForManifest(
+          getConfiguredModelProfiles(),
+          vectorIndex.manifest,
         );
+
+        if (!embeddingProfile) {
+          vscode.window.showWarningMessage(
+            "NavBrain embeddings were built with a model that is no longer configured. Add that embedding model again or rebuild embeddings with the current embedding profile.",
+          );
+          return;
+        }
+
+        const provider = createNavBrainEmbeddingProvider(embeddingProfile);
         const expandedQuery = expandNavBrainQueryForCodeSearch(query);
         const [queryVector] = await provider.embed([expandedQuery]);
         const results = semanticSearch.search(
@@ -156,7 +171,7 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
         await showSearchResults(results, "Choose a semantic NavBrain result");
       },
     ),
-    vscode.commands.registerCommand("nextdev.navBrainStatus", async () => {
+    vscode.commands.registerCommand("nav.navBrainStatus", async () => {
       const workspaceStorage = getNavBrainWorkspaceStorage(
         context.globalStorageUri,
       );
@@ -164,6 +179,7 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
       const index = await store.load();
       const vectorIndex = await store.loadVectors();
       const vectorState = await store.getVectorState(index);
+      const embeddingProfile = getNavBrainEmbeddingProfile();
 
       if (!index) {
         vscode.window.showInformationMessage("NavBrain has no index yet.");
@@ -184,7 +200,28 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
             : vectorState === "unreadable"
               ? "files found but unreadable"
               : "not built"
-        }.`,
+        }. Embedding profile: ${formatNavBrainEmbeddingProfile(embeddingProfile)}.`,
+      );
+    }),
+    vscode.commands.registerCommand("nav.navBrainClearStorage", async () => {
+      const workspaceStorage = getNavBrainWorkspaceStorage(
+        context.globalStorageUri,
+      );
+      const confirmed = await vscode.window.showWarningMessage(
+        `Clear NavBrain index and embeddings for ${workspaceStorage.label}? This does not delete repository files.`,
+        {
+          modal: true,
+        },
+        "Clear NavBrain Storage",
+      );
+
+      if (confirmed !== "Clear NavBrain Storage") {
+        return;
+      }
+
+      await new NavBrainStore(workspaceStorage.storageUri).clear();
+      vscode.window.showInformationMessage(
+        `NavBrain storage cleared for ${workspaceStorage.label}.`,
       );
     }),
   );
@@ -232,7 +269,7 @@ async function ensureIndex(
   );
 
   if (action === "Index Workspace") {
-    await vscode.commands.executeCommand("nextdev.navBrainIndex");
+    await vscode.commands.executeCommand("nav.navBrainIndex");
   }
 
   return undefined;
@@ -242,11 +279,13 @@ async function buildEmbeddings(
   store: NavBrainStore,
   index: NavBrainIndex,
 ): Promise<void> {
-  const embeddingConfig = getEmbeddingConfig();
-  const provider = new NavBrainOllamaEmbeddingProvider(
-    embeddingConfig.model,
-    embeddingConfig.endpoint,
-  );
+  const embeddingProfile = getNavBrainEmbeddingProfile();
+
+  if (!embeddingProfile) {
+    throw new Error(getMissingEmbeddingProfileMessage());
+  }
+
+  const provider = createNavBrainEmbeddingProvider(embeddingProfile);
   const vectors: number[][] = [];
 
   await vscode.window.withProgress(
@@ -286,7 +325,7 @@ async function buildEmbeddings(
 
   if (vectors.some((vector) => vector.length !== dimension)) {
     throw new Error(
-      "NavBrain received inconsistent embedding dimensions from Ollama.",
+      "NavBrain received inconsistent embedding dimensions from the embedding provider.",
     );
   }
 
@@ -301,9 +340,9 @@ async function buildEmbeddings(
       schemaVersion: 1,
       indexedAt: new Date().toISOString(),
       sourceIndexIndexedAt: index.indexedAt,
-      embeddingProvider: "ollama",
-      embeddingModel: embeddingConfig.model,
-      endpoint: embeddingConfig.endpoint,
+      embeddingProvider: embeddingProfile.provider,
+      embeddingModel: embeddingProfile.id,
+      endpoint: embeddingProfile.endpoint,
       dimension,
       chunkIds: index.chunks.map((chunk) => chunk.id),
     },
@@ -330,17 +369,8 @@ async function buildEmbeddings(
   }
 
   vscode.window.showInformationMessage(
-    `NavBrain embedded ${vectors.length} chunk(s) with ${embeddingConfig.model}.`,
+    `NavBrain embedded ${vectors.length} chunk(s) with ${formatNavBrainEmbeddingProfile(embeddingProfile)}.`,
   );
-}
-
-function getEmbeddingConfig(): { model: string; endpoint: string } {
-  const config = vscode.workspace.getConfiguration("nextdev.navBrain");
-
-  return {
-    model: config.get("embeddingModel", "nomic-embed-text"),
-    endpoint: config.get("ollamaEndpoint", "http://localhost:11434"),
-  };
 }
 
 function getChunkCount(

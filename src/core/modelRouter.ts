@@ -4,6 +4,7 @@ import {
 } from "./modelRegistry";
 
 export type ModelIntent = "chat" | "coder" | "agent" | "review";
+export type ModelRuntimePreference = "any" | "cloud" | "local";
 
 export interface ModelRoute {
   intent: ModelIntent;
@@ -22,54 +23,16 @@ const RESPONSE_CAPABILITIES: ModelCapability[] = [
   "review",
 ];
 
-const AGENT_PATTERNS = [
-  /\bagent(e)?\b/i,
-  /\btool(s)?\b/i,
-  /\bferramentas?\b/i,
-  /\bworkspace\b/i,
-  /\bterminal\b/i,
-  /\bexecut(ar|e|a)\b/i,
-  /\b(leia|ler|abra|abrir|inspecione|investigue|busque|procure)\b.*\b(arquivo|repo|reposit[oó]rio|package\.json)\b/i,
-  /\bcrie?\s+arquivos?\b/i,
-  /\baltere?\s+arquivos?\b/i,
-  /\bimplemente?\b/i,
-  /\bfaça\b/i,
-];
-
-const REVIEW_PATTERNS = [
-  /\breview\b/i,
-  /\brevis(a|ar|ão)\b/i,
-  /\bauditoria\b/i,
-  /\bbug(s)?\b/i,
-  /\bris(c|k)o(s)?\b/i,
-  /\bregress(ão|ao|ion)\b/i,
-];
-
-const CODER_PATTERNS = [
-  /\bc[oó]digo\b/i,
-  /\bprograma(ç|c)[aã]o\b/i,
-  /\btypescript\b/i,
-  /\bjavascript\b/i,
-  /\breact\b/i,
-  /\bnode\b/i,
-  /\bclasse\b/i,
-  /\bfun[cç][aã]o\b/i,
-  /\bprovider\b/i,
-  /\brefator(ar|e|a)\b/i,
-  /\bcorrig(ir|e|a)\b/i,
-];
-
 export class ModelRouter {
   route(
-    prompt: string,
+    intent: ModelIntent,
     candidates: ModelProfile[],
     selection?: ModelSelection,
-    intentOverride?: ModelIntent,
+    runtimePreference: ModelRuntimePreference = "any",
   ): ModelRoute {
-    const intent = intentOverride ?? this.detectIntent(prompt);
     const profile = selection
       ? this.pickSelectedProfile(selection, candidates, intent)
-      : this.pickProfile(intent, candidates);
+      : this.pickProfile(intent, candidates, runtimePreference);
 
     return {
       intent,
@@ -104,27 +67,17 @@ export class ModelRouter {
     );
   }
 
-  detectIntent(prompt: string): ModelIntent {
-    if (AGENT_PATTERNS.some((pattern) => pattern.test(prompt))) {
-      return "agent";
-    }
-
-    if (REVIEW_PATTERNS.some((pattern) => pattern.test(prompt))) {
-      return "review";
-    }
-
-    if (CODER_PATTERNS.some((pattern) => pattern.test(prompt))) {
-      return "coder";
-    }
-
-    return "chat";
-  }
-
   private pickProfile(
     intent: ModelIntent,
     candidates: ModelProfile[],
+    runtimePreference: ModelRuntimePreference,
   ): ModelProfile {
-    const profile = candidates.find(
+    const preferredCandidates = filterByRuntimePreference(
+      candidates,
+      runtimePreference,
+    );
+    const searchCandidates = preferredCandidates;
+    const profile = searchCandidates.find(
       (candidate) =>
         (candidate.status ?? "available") === "available" &&
         candidate.capabilities.includes(intent as ModelCapability),
@@ -134,7 +87,7 @@ export class ModelRouter {
       return profile;
     }
 
-    const chatFallback = candidates.find(
+    const chatFallback = searchCandidates.find(
       (candidate) =>
         (candidate.status ?? "available") === "available" &&
         candidate.capabilities.includes("chat"),
@@ -145,7 +98,26 @@ export class ModelRouter {
     }
 
     throw new Error(
-      `No configured available model can handle intent: ${intent}. Run Nav: Add Model or update nextdev.models.`,
+      `No configured available ${runtimePreference} model can handle intent: ${intent}. Run Nav: Add Model or update nav.models.`,
     );
   }
+}
+
+export function getModelRuntimeKind(
+  profile: Pick<ModelProfile, "provider">,
+): Exclude<ModelRuntimePreference, "any"> {
+  return profile.provider === "ollama" ? "local" : "cloud";
+}
+
+function filterByRuntimePreference(
+  candidates: ModelProfile[],
+  runtimePreference: ModelRuntimePreference,
+): ModelProfile[] {
+  if (runtimePreference === "any") {
+    return candidates;
+  }
+
+  return candidates.filter(
+    (candidate) => getModelRuntimeKind(candidate) === runtimePreference,
+  );
 }

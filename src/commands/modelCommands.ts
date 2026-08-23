@@ -13,6 +13,11 @@ import {
   UserModelProfile,
 } from "../core/userModelSettings";
 import { createAIProvider } from "../providers/providerFactory";
+import {
+  getProviderApiKeySecretKey,
+  saveProviderApiKey,
+} from "../core/providerApiKeys";
+import { createNavBrainEmbeddingProvider } from "../core/navBrain/navBrainEmbeddingProfiles";
 
 const MODEL_CAPABILITIES: ModelCapability[] = [
   "chat",
@@ -23,6 +28,7 @@ const MODEL_CAPABILITIES: ModelCapability[] = [
   "reasoning",
   "tool-use",
   "vision",
+  "embedding",
 ];
 
 interface ModelCommandTarget {
@@ -35,18 +41,18 @@ export function registerModelCommands(
   secretStorage: SecretStorage,
 ) {
   context.subscriptions.push(
-    vscode.commands.registerCommand("nextdev.addModel", () =>
+    vscode.commands.registerCommand("nav.addModel", () =>
       addModel(secretStorage),
     ),
-    vscode.commands.registerCommand("nextdev.editModel", (target?: ModelCommandTarget) =>
+    vscode.commands.registerCommand("nav.editModel", (target?: ModelCommandTarget) =>
       editModel(secretStorage, target),
     ),
     vscode.commands.registerCommand(
-      "nextdev.removeModel",
+      "nav.removeModel",
       (target?: ModelCommandTarget) => removeModel(secretStorage, target),
     ),
-    vscode.commands.registerCommand("nextdev.testOllama", testOllamaConnection),
-    vscode.commands.registerCommand("nextdev.testModels", () =>
+    vscode.commands.registerCommand("nav.testOllama", testOllamaConnection),
+    vscode.commands.registerCommand("nav.testModels", () =>
       testConfiguredModels(secretStorage),
     ),
   );
@@ -56,7 +62,7 @@ async function addModel(secretStorage: SecretStorage): Promise<void> {
   const source = await vscode.window.showQuickPick(
     [
       {
-        label: "Suggested NVIDIA model",
+        label: "Suggested Nav model",
         description: "Pick one of Nav's known model presets",
       },
       {
@@ -81,7 +87,7 @@ async function addModel(secretStorage: SecretStorage): Promise<void> {
     return;
   }
 
-  if (source.label === "Suggested NVIDIA model") {
+  if (source.label === "Suggested Nav model") {
     await addSuggestedModel();
     return;
   }
@@ -189,7 +195,9 @@ async function addCustomModel(): Promise<void> {
   const selectedCapabilities = await vscode.window.showQuickPick(
     MODEL_CAPABILITIES.map((capability) => ({
       label: capability,
-      picked: ["chat", "coder"].includes(capability),
+      picked: provider.label === "ollama" && id.trim().includes("embed")
+        ? capability === "embedding"
+        : ["chat", "coder"].includes(capability),
     })),
     {
       canPickMany: true,
@@ -388,7 +396,7 @@ async function addOpenAICompatibleModel(
   }
 
   const provider = providerName.trim().toLowerCase();
-  const secretKey = `provider.${provider}.apiKey`;
+  const secretKey = getProviderApiKeySecretKey(provider);
   const profile: UserModelProfile = {
     id: id.trim(),
     label: label.trim() || id.trim(),
@@ -406,7 +414,7 @@ async function addOpenAICompatibleModel(
     profile.maxTokens = Number(maxTokensInput);
   }
 
-  await secretStorage.save(secretKey, apiKey.trim());
+  await saveProviderApiKey(secretStorage, provider, apiKey.trim(), secretKey);
   await addConfiguredModelProfile(profile);
 
   vscode.window.showInformationMessage(
@@ -450,7 +458,9 @@ async function addInstalledOllamaModel(): Promise<void> {
   const selectedCapabilities = await vscode.window.showQuickPick(
     MODEL_CAPABILITIES.map((capability) => ({
       label: capability,
-      picked: ["chat", "coder"].includes(capability),
+      picked: selected.label.includes("embed")
+        ? capability === "embedding"
+        : ["chat", "coder"].includes(capability),
     })),
     {
       canPickMany: true,
@@ -511,9 +521,9 @@ async function editModel(
       },
       {
         label: "API key",
-        description: selected.profile.apiKeySecretKey
-          ? `Update ${selected.profile.apiKeySecretKey}`
-          : "Only custom OpenAI-compatible providers use stored API keys",
+        description: selected.profile.provider !== "ollama"
+          ? `Update ${selected.profile.apiKeySecretKey ?? getProviderApiKeySecretKey(selected.profile.provider)}`
+          : "Local Ollama models do not use stored API keys",
       },
       {
         label: "Model ID",
@@ -577,12 +587,16 @@ async function editModel(
   }
 
   if (action.label === "API key") {
-    if (!updatedProfile.apiKeySecretKey) {
+    if (updatedProfile.provider === "ollama") {
       vscode.window.showWarningMessage(
-        `${updatedProfile.label} does not use a custom provider API key.`,
+        `${updatedProfile.label} does not use a provider API key.`,
       );
       return;
     }
+
+    const secretKey =
+      updatedProfile.apiKeySecretKey ??
+      getProviderApiKeySecretKey(updatedProfile.provider);
 
     const apiKey = await vscode.window.showInputBox({
       prompt: `${updatedProfile.provider} API key`,
@@ -594,7 +608,13 @@ async function editModel(
       return;
     }
 
-    await secretStorage.save(updatedProfile.apiKeySecretKey, apiKey.trim());
+    await saveProviderApiKey(
+      secretStorage,
+      updatedProfile.provider,
+      apiKey.trim(),
+      secretKey,
+    );
+    updatedProfile.apiKeySecretKey = secretKey;
   }
 
   if (action.label === "Model ID") {
@@ -803,7 +823,7 @@ async function testConfiguredModels(
   if (action === "Open Settings") {
     await vscode.commands.executeCommand(
       "workbench.action.openSettings",
-      "nextdev.models",
+      "nav.models",
     );
   }
 }
@@ -929,6 +949,12 @@ async function testSingleModel(
   secretStorage: SecretStorage,
   profile: ModelProfile,
 ): Promise<void> {
+  if (isEmbeddingOnlyProfile(profile)) {
+    const provider = createNavBrainEmbeddingProvider(profile);
+    await provider.embed(["Nav embedding model health check."]);
+    return;
+  }
+
   const provider = await createAIProvider(
     {
       ...profile,
@@ -958,6 +984,15 @@ async function testSingleModel(
     ],
     allowEmptyResponse: true,
   });
+}
+
+function isEmbeddingOnlyProfile(profile: ModelProfile): boolean {
+  return (
+    profile.capabilities.includes("embedding") &&
+    !profile.capabilities.some((capability) =>
+      ["chat", "context", "coder", "agent", "review"].includes(capability),
+    )
+  );
 }
 
 async function listInstalledOllamaModels(): Promise<string[]> {

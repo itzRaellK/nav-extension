@@ -4,10 +4,14 @@ import { AgentTool } from "../agentTypes";
 import {
   getDisplayPath,
   hashText,
+  validateWorkspaceRelativePath,
   resolveWorkspaceFile,
 } from "./workspaceReadTools";
 
 const MAX_CHANGED_FILES = 10;
+const MAX_CREATED_FILES = 10;
+const MAX_RENAMED_FILES = 10;
+const MAX_DELETED_FILES = 10;
 const MAX_EDITS = 40;
 const MAX_FILE_CHARS = 1_000_000;
 const MAX_DIFF_CHARS = 30_000;
@@ -33,6 +37,23 @@ interface PreparedFileChange {
   diff: string;
 }
 
+interface NewFile {
+  path: string;
+  content: string;
+  overwrite: boolean;
+}
+
+interface DeleteFile {
+  path: string;
+  expectedSha256?: string;
+}
+
+interface RenameFile {
+  from: string;
+  to: string;
+  expectedSha256?: string;
+}
+
 export interface WorkspacePatchHost {
   readFile(filePath: string): Promise<{
     resource: string;
@@ -48,12 +69,40 @@ export interface WorkspacePatchHost {
     }>,
     signal?: AbortSignal,
   ): Promise<void>;
+  createFiles?(
+    files: Array<{
+      displayPath: string;
+      text: string;
+      overwrite: boolean;
+    }>,
+    signal?: AbortSignal,
+  ): Promise<void>;
+  deleteFiles?(
+    files: Array<{
+      displayPath: string;
+      expectedSha256?: string;
+    }>,
+    signal?: AbortSignal,
+  ): Promise<void>;
+  renameFiles?(
+    files: Array<{
+      from: string;
+      to: string;
+      expectedSha256?: string;
+    }>,
+    signal?: AbortSignal,
+  ): Promise<void>;
 }
 
 export function createWorkspaceWriteTools(
   host: WorkspacePatchHost = createVsCodeWorkspacePatchHost(),
 ): AgentTool[] {
-  return [createApplyPatchTool(host)];
+  return [
+    createApplyPatchTool(host),
+    createCreateFileTool(host),
+    createRenameFileTool(host),
+    createDeleteFileTool(host),
+  ];
 }
 
 function createApplyPatchTool(host: WorkspacePatchHost): AgentTool {
@@ -154,6 +203,319 @@ function createApplyPatchTool(host: WorkspacePatchHost): AgentTool {
           deletions: totals.deletions,
           diff,
         },
+        undoActions: prepared.map((change) => ({
+          type: "writeFile",
+          path: change.path,
+          content: change.before,
+          expectedSha256: hashText(change.after),
+        })),
+      };
+    },
+  };
+}
+
+function createCreateFileTool(host: WorkspacePatchHost): AgentTool {
+  return {
+    name: "workspace.createFile",
+    description:
+      "Create one or more UTF-8 text files inside the workspace after explicit user approval. Use overwrite only when the user clearly asked to replace existing files.",
+    risk: "write",
+    inputSchema: {
+      type: "object",
+      required: ["files"],
+      properties: {
+        files: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_CREATED_FILES,
+          items: {
+            type: "object",
+            required: ["path", "content"],
+            properties: {
+              path: { type: "string", minLength: 1 },
+              content: { type: "string" },
+              overwrite: { type: "boolean", default: false },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    getActivity: (input) => {
+      const count = getArrayInputCount(input, "files");
+      return {
+        kind: "edit",
+        label: count
+          ? `Preparando criaÃ§Ã£o de ${count} arquivo(s)â€¦`
+          : "Preparando criaÃ§Ã£o de arquivoâ€¦",
+      };
+    },
+    execute: async (input, context) => {
+      if (!host.createFiles) {
+        throw new Error("workspace.createFile is unavailable in this host.");
+      }
+
+      const files = parseNewFiles(input);
+      const undoActions = await Promise.all(
+        files.map(async (file) => {
+          if (!file.overwrite) {
+            return {
+              type: "deleteFile" as const,
+              path: file.path,
+            };
+          }
+
+          try {
+            const snapshot = await host.readFile(file.path);
+            return {
+              type: "writeFile" as const,
+              path: snapshot.displayPath,
+              content: snapshot.text,
+              expectedSha256: hashText(file.content),
+            };
+          } catch {
+            return {
+              type: "deleteFile" as const,
+              path: file.path,
+            };
+          }
+        }),
+      );
+      const summary = files
+        .map((file) => `${file.overwrite ? "overwrite" : "create"} ${file.path} (${file.content.length} chars)`)
+        .join("\n");
+      const approval = await context.requestApproval?.({
+        title: `Criar ${files.length} arquivo(s)?`,
+        description: "Criar arquivos de texto no workspace",
+        risk: "write",
+        details: summary,
+      });
+
+      if (approval !== "approved") {
+        return {
+          content: "User denied the proposed file creation. Do not claim that files were created.",
+          isError: true,
+          metadata: {
+            denied: true,
+            files: files.map((file) => file.path),
+          },
+        };
+      }
+
+      await host.createFiles(
+        files.map((file) => ({
+          displayPath: file.path,
+          text: file.content,
+          overwrite: file.overwrite,
+        })),
+        context.signal,
+      );
+
+      return {
+        content: `Created ${files.length} file(s):\n${files.map((file) => file.path).join("\n")}`,
+        metadata: {
+          files: files.map((file) => file.path),
+        },
+        undoActions,
+      };
+    },
+  };
+}
+
+function createRenameFileTool(host: WorkspacePatchHost): AgentTool {
+  return {
+    name: "workspace.renameFile",
+    description:
+      "Rename or move one or more existing workspace files after explicit user approval. Does not overwrite existing target files. Pass expectedSha256 when the source file was read first.",
+    risk: "write",
+    inputSchema: {
+      type: "object",
+      required: ["files"],
+      properties: {
+        files: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_RENAMED_FILES,
+          items: {
+            type: "object",
+            required: ["from", "to"],
+            properties: {
+              from: { type: "string", minLength: 1 },
+              to: { type: "string", minLength: 1 },
+              expectedSha256: {
+                type: "string",
+                pattern: "^[a-fA-F0-9]{64}$",
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    getActivity: (input) => {
+      const count = getArrayInputCount(input, "files");
+      return {
+        kind: "edit",
+        label: count
+          ? `Preparando rename de ${count} arquivo(s)...`
+          : "Preparando rename de arquivo...",
+      };
+    },
+    execute: async (input, context) => {
+      if (!host.renameFiles) {
+        throw new Error("workspace.renameFile is unavailable in this host.");
+      }
+
+      const files = parseRenameFiles(input);
+      const approval = await context.requestApproval?.({
+        title: `Renomear ${files.length} arquivo(s)?`,
+        description: "Renomear ou mover arquivos no workspace",
+        risk: "write",
+        details: files
+          .map((file) => `${file.from} -> ${file.to}`)
+          .join("\n"),
+      });
+
+      if (approval !== "approved") {
+        return {
+          content:
+            "User denied the proposed file rename. Do not claim that files were renamed.",
+          isError: true,
+          metadata: {
+            denied: true,
+            files: files.map((file) => `${file.from} -> ${file.to}`),
+          },
+        };
+      }
+
+      await host.renameFiles(files, context.signal);
+
+      return {
+        content: `Renamed ${files.length} file(s):\n${files
+          .map((file) => `${file.from} -> ${file.to}`)
+          .join("\n")}`,
+        metadata: {
+          files: files.map((file) => ({
+            from: file.from,
+            to: file.to,
+          })),
+        },
+        undoActions: files.map((file) => ({
+          type: "renameFile",
+          from: file.to,
+          to: file.from,
+        })),
+      };
+    },
+  };
+}
+
+function createDeleteFileTool(host: WorkspacePatchHost): AgentTool {
+  return {
+    name: "workspace.deleteFile",
+    description:
+      "Delete one or more existing workspace text files after explicit destructive user approval. Pass expectedSha256 when the file was read first.",
+    risk: "destructive",
+    inputSchema: {
+      type: "object",
+      required: ["files"],
+      properties: {
+        files: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_DELETED_FILES,
+          items: {
+            type: "object",
+            required: ["path"],
+            properties: {
+              path: { type: "string", minLength: 1 },
+              expectedSha256: {
+                type: "string",
+                pattern: "^[a-fA-F0-9]{64}$",
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    getActivity: (input) => {
+      const count = getArrayInputCount(input, "files");
+      return {
+        kind: "edit",
+        label: count
+          ? `Preparando remoÃ§Ã£o de ${count} arquivo(s)â€¦`
+          : "Preparando remoÃ§Ã£o de arquivoâ€¦",
+      };
+    },
+    execute: async (input, context) => {
+      if (!host.deleteFiles) {
+        throw new Error("workspace.deleteFile is unavailable in this host.");
+      }
+
+      const files = parseDeleteFiles(input);
+      const snapshots = await Promise.all(
+        files.map(async (file) => {
+          const snapshot = await host.readFile(file.path);
+
+          if (file.expectedSha256) {
+            const actualHash = hashText(snapshot.text);
+
+            if (actualHash !== file.expectedSha256) {
+              throw new Error(
+                `${file.path} changed after it was read. Read it again before deleting.`,
+              );
+            }
+          }
+
+          return snapshot;
+        }),
+      );
+      const approval = await context.requestApproval?.({
+        title: `Excluir ${files.length} arquivo(s)?`,
+        description: "Remover arquivos do workspace",
+        risk: "destructive",
+        details: files
+          .map((file) =>
+            file.expectedSha256
+              ? `${file.path} (${file.expectedSha256})`
+              : file.path,
+          )
+          .join("\n"),
+      });
+
+      if (approval !== "approved") {
+        return {
+          content: "User denied the proposed file deletion. Do not claim that files were deleted.",
+          isError: true,
+          metadata: {
+            denied: true,
+            files: files.map((file) => file.path),
+          },
+        };
+      }
+
+      await host.deleteFiles(
+        files.map((file) => ({
+          displayPath: file.path,
+          expectedSha256: file.expectedSha256,
+        })),
+        context.signal,
+      );
+
+      return {
+        content: `Deleted ${files.length} file(s):\n${files.map((file) => file.path).join("\n")}`,
+        metadata: {
+          files: files.map((file) => file.path),
+        },
+        undoActions: snapshots.map((snapshot) => ({
+          type: "writeFile",
+          path: snapshot.displayPath,
+          content: snapshot.text,
+        })),
       };
     },
   };
@@ -169,7 +531,7 @@ async function prepareFileChange(
 
   if (actualHash !== change.expectedSha256) {
     throw new Error(
-      `${change.path} has changed since it was read. Expected ${change.expectedSha256}, received ${actualHash}.`,
+      `${change.path} has changed since it was read. Expected ${change.expectedSha256}, received ${actualHash}. Call workspace.readFile for ${change.path} again and rebuild the patch with the new sha256 metadata before retrying workspace.applyPatch.`,
     );
   }
 
@@ -220,13 +582,13 @@ export function applyExactTextEdits(
 
     if (!occurrences) {
       throw new Error(
-        `Exact text was not found in ${filePath}. Read the current file and rebuild the patch.`,
+        `Exact text was not found in ${filePath}. Call workspace.readFile for ${filePath} again, copy the current surrounding text exactly, and rebuild workspace.applyPatch with the latest sha256 metadata.`,
       );
     }
 
     if (!edit.replaceAll && occurrences !== 1) {
       throw new Error(
-        `Exact text is ambiguous in ${filePath}: found ${occurrences} occurrences. Provide a larger unique oldText or set replaceAll intentionally.`,
+        `Exact text is ambiguous in ${filePath}: found ${occurrences} occurrences. Call workspace.readFile for ${filePath} again and provide a larger unique oldText, or set replaceAll intentionally when every occurrence should change.`,
       );
     }
 
@@ -238,7 +600,7 @@ export function applyExactTextEdits(
   return after;
 }
 
-function createVsCodeWorkspacePatchHost(): WorkspacePatchHost {
+export function createVsCodeWorkspacePatchHost(): WorkspacePatchHost {
   return {
     readFile: async (filePath) => {
       const uri = await resolveWorkspaceFile(filePath);
@@ -261,7 +623,7 @@ function createVsCodeWorkspacePatchHost(): WorkspacePatchHost {
 
         if (hashText(currentText) !== change.expectedSha256) {
           throw new Error(
-            `${change.displayPath} changed after the patch was prepared. Read it again and build a new patch.`,
+            `${change.displayPath} changed after the patch was prepared. Call workspace.readFile for ${change.displayPath} again and build a new patch with the latest sha256 metadata.`,
           );
         }
 
@@ -290,7 +652,118 @@ function createVsCodeWorkspacePatchHost(): WorkspacePatchHost {
         );
       }
     },
+    createFiles: async (files, signal) => {
+      for (const file of files) {
+        throwIfCanceled(signal);
+        const uri = resolveWorkspaceTargetUri(file.displayPath);
+
+        if (file.text.includes("\u0000")) {
+          throw new Error(`Cannot create binary file as text: ${file.displayPath}.`);
+        }
+
+        if (file.text.length > MAX_FILE_CHARS) {
+          throw new Error(
+            `Created file exceeds the ${MAX_FILE_CHARS}-character safety limit: ${file.displayPath}.`,
+          );
+        }
+
+        if (!file.overwrite && await workspaceFileExists(uri)) {
+          throw new Error(
+            `${file.displayPath} already exists. Read it and use workspace.applyPatch, or set overwrite only when replacement is intended.`,
+          );
+        }
+
+        const parent = vscode.Uri.joinPath(uri, "..");
+        await vscode.workspace.fs.createDirectory(parent);
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(file.text, "utf8"));
+      }
+    },
+    renameFiles: async (files, signal) => {
+      for (const file of files) {
+        throwIfCanceled(signal);
+        const sourceUri = await resolveWorkspaceFile(file.from);
+        const targetUri = resolveWorkspaceTargetUri(file.to);
+
+        if (file.expectedSha256) {
+          const document = await vscode.workspace.openTextDocument(sourceUri);
+          const currentText = document.getText();
+
+          if (hashText(currentText) !== file.expectedSha256) {
+            throw new Error(
+              `${file.from} changed after it was read. Read it again before renaming.`,
+            );
+          }
+        }
+
+        if (await workspaceFileExists(targetUri)) {
+          throw new Error(
+            `${file.to} already exists. Rename will not overwrite existing files.`,
+          );
+        }
+
+        const parent = vscode.Uri.joinPath(targetUri, "..");
+        await vscode.workspace.fs.createDirectory(parent);
+        await vscode.workspace.fs.rename(sourceUri, targetUri, {
+          overwrite: false,
+        });
+      }
+    },
+    deleteFiles: async (files, signal) => {
+      for (const file of files) {
+        throwIfCanceled(signal);
+        const uri = await resolveWorkspaceFile(file.displayPath);
+
+        if (file.expectedSha256) {
+          const document = await vscode.workspace.openTextDocument(uri);
+          const currentText = document.getText();
+
+          if (hashText(currentText) !== file.expectedSha256) {
+            throw new Error(
+              `${file.displayPath} changed after it was read. Read it again before deleting.`,
+            );
+          }
+        }
+
+        await vscode.workspace.fs.delete(uri, { recursive: false, useTrash: true });
+      }
+    },
   };
+}
+
+function resolveWorkspaceTargetUri(candidatePath: string): vscode.Uri {
+  const normalized = validateWorkspaceRelativePath(candidatePath);
+  const folders = vscode.workspace.workspaceFolders ?? [];
+
+  if (!folders.length) {
+    throw new Error("Open a workspace before using repository tools.");
+  }
+
+  let folder: vscode.WorkspaceFolder | undefined;
+  let relativePath = normalized;
+
+  for (const candidate of folders) {
+    if (normalized === candidate.name) {
+      throw new Error("Expected a file path but received a workspace folder.");
+    }
+
+    if (normalized.startsWith(`${candidate.name}/`)) {
+      folder = candidate;
+      relativePath = normalized.slice(candidate.name.length + 1);
+      break;
+    }
+  }
+
+  if (!folder && folders.length === 1) {
+    folder = folders[0];
+  }
+
+  if (!folder) {
+    throw new Error(
+      "Use the workspace folder name as the first path segment in a multi-root workspace.",
+    );
+  }
+
+  return vscode.Uri.joinPath(folder.uri, ...relativePath.split("/").filter(Boolean));
 }
 
 function parseFileChanges(input: unknown): FileChange[] {
@@ -388,6 +861,141 @@ function getString(
   return value;
 }
 
+function parseNewFiles(input: unknown): NewFile[] {
+  const parsed = getObject(input, "Agent create file input must be an object.");
+  const rawFiles = parsed.files;
+
+  if (!Array.isArray(rawFiles) || !rawFiles.length) {
+    throw new Error("Agent create file requires at least one file.");
+  }
+
+  if (rawFiles.length > MAX_CREATED_FILES) {
+    throw new Error(`Agent create file can create at most ${MAX_CREATED_FILES} files.`);
+  }
+
+  const paths = new Set<string>();
+
+  return rawFiles.map((rawFile) => {
+    const file = getObject(rawFile, "Each created file must be an object.");
+    const filePath = validateWorkspaceRelativePath(getString(file, "path"));
+    const content = getString(file, "content", true);
+
+    if (paths.has(filePath)) {
+      throw new Error(`Agent create file contains duplicate path: ${filePath}.`);
+    }
+
+    if (content.includes("\u0000")) {
+      throw new Error(`Cannot create binary file as text: ${filePath}.`);
+    }
+
+    if (content.length > MAX_FILE_CHARS) {
+      throw new Error(
+        `Created file exceeds the ${MAX_FILE_CHARS}-character safety limit: ${filePath}.`,
+      );
+    }
+
+    paths.add(filePath);
+
+    if (file.overwrite !== undefined && typeof file.overwrite !== "boolean") {
+      throw new Error(`overwrite must be a boolean in ${filePath}.`);
+    }
+
+    return {
+      path: filePath,
+      content,
+      overwrite: file.overwrite === true,
+    };
+  });
+}
+
+function parseDeleteFiles(input: unknown): DeleteFile[] {
+  const parsed = getObject(input, "Agent delete file input must be an object.");
+  const rawFiles = parsed.files;
+
+  if (!Array.isArray(rawFiles) || !rawFiles.length) {
+    throw new Error("Agent delete file requires at least one file.");
+  }
+
+  if (rawFiles.length > MAX_DELETED_FILES) {
+    throw new Error(`Agent delete file can delete at most ${MAX_DELETED_FILES} files.`);
+  }
+
+  const paths = new Set<string>();
+
+  return rawFiles.map((rawFile) => {
+    const file = getObject(rawFile, "Each deleted file must be an object.");
+    const filePath = validateWorkspaceRelativePath(getString(file, "path"));
+    const expectedSha256 = file.expectedSha256 === undefined
+      ? undefined
+      : getString(file, "expectedSha256").toLowerCase();
+
+    if (paths.has(filePath)) {
+      throw new Error(`Agent delete file contains duplicate path: ${filePath}.`);
+    }
+
+    paths.add(filePath);
+
+    if (expectedSha256 && !/^[a-f0-9]{64}$/.test(expectedSha256)) {
+      throw new Error(`Invalid expectedSha256 for ${filePath}.`);
+    }
+
+    return {
+      path: filePath,
+      expectedSha256,
+    };
+  });
+}
+
+function parseRenameFiles(input: unknown): RenameFile[] {
+  const parsed = getObject(input, "Agent rename file input must be an object.");
+  const rawFiles = parsed.files;
+
+  if (!Array.isArray(rawFiles) || !rawFiles.length) {
+    throw new Error("Agent rename file requires at least one file.");
+  }
+
+  if (rawFiles.length > MAX_RENAMED_FILES) {
+    throw new Error(`Agent rename file can rename at most ${MAX_RENAMED_FILES} files.`);
+  }
+
+  const sources = new Set<string>();
+  const targets = new Set<string>();
+
+  return rawFiles.map((rawFile) => {
+    const file = getObject(rawFile, "Each renamed file must be an object.");
+    const from = validateWorkspaceRelativePath(getString(file, "from"));
+    const to = validateWorkspaceRelativePath(getString(file, "to"));
+    const expectedSha256 = file.expectedSha256 === undefined
+      ? undefined
+      : getString(file, "expectedSha256").toLowerCase();
+
+    if (from === to) {
+      throw new Error(`Agent rename file source and target are identical: ${from}.`);
+    }
+
+    if (sources.has(from)) {
+      throw new Error(`Agent rename file contains duplicate source: ${from}.`);
+    }
+
+    if (targets.has(to)) {
+      throw new Error(`Agent rename file contains duplicate target: ${to}.`);
+    }
+
+    sources.add(from);
+    targets.add(to);
+
+    if (expectedSha256 && !/^[a-f0-9]{64}$/.test(expectedSha256)) {
+      throw new Error(`Invalid expectedSha256 for ${from}.`);
+    }
+
+    return {
+      from,
+      to,
+      expectedSha256,
+    };
+  });
+}
+
 function getChangeCount(input: unknown): number | undefined {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return undefined;
@@ -395,6 +1003,24 @@ function getChangeCount(input: unknown): number | undefined {
 
   const changes = (input as Record<string, unknown>).changes;
   return Array.isArray(changes) ? changes.length : undefined;
+}
+
+function getArrayInputCount(input: unknown, key: string): number | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return undefined;
+  }
+
+  const value = (input as Record<string, unknown>)[key];
+  return Array.isArray(value) ? value.length : undefined;
+}
+
+async function workspaceFileExists(uri: vscode.Uri): Promise<boolean> {
+  try {
+    await vscode.workspace.fs.stat(uri);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function countOccurrences(value: string, search: string): number {

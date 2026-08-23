@@ -1,12 +1,20 @@
 import * as vscode from "vscode";
 import { SecretStorage } from "../core/secretStorage";
 import {
+  getProviderApiKeySecretKey,
+  saveProviderApiKey,
+} from "../core/providerApiKeys";
+import {
   getConfiguredModelProfiles,
   saveConfiguredModelProfiles,
   UserModelProfile,
 } from "../core/userModelSettings";
 import { ModelCapability } from "../core/modelRegistry";
 import { getNavBrainContextOptions } from "../core/navBrain/navBrainContext";
+import {
+  formatNavBrainEmbeddingProfile,
+  getNavBrainEmbeddingProfile,
+} from "../core/navBrain/navBrainEmbeddingProfiles";
 import { NavBrainStore } from "../core/navBrain/navBrainStore";
 import { getNavBrainWorkspaceStorage } from "../core/navBrain/navBrainWorkspaceStorage";
 import { renderSettingsHub } from "./components/settingsHub";
@@ -52,6 +60,7 @@ type SettingsAction =
   | "editModel"
   | "removeModel"
   | "testModels"
+  | "setProviderApiKey"
   | "setNvidiaApiKey"
   | "testNvidia"
   | "testOllama"
@@ -59,6 +68,7 @@ type SettingsAction =
   | "navBrainBuildEmbeddings"
   | "navBrainStatus"
   | "navBrainSemanticSearch"
+  | "navBrainClearStorage"
   | "openModelSettings"
   | "refreshSettings";
 
@@ -90,7 +100,7 @@ export class SettingsPanel {
     }
 
     this.panel = vscode.window.createWebviewPanel(
-      "nextdev.settings",
+      "nav.settings",
       "Nav Settings",
       vscode.ViewColumn.Active,
       {
@@ -232,19 +242,20 @@ export class SettingsPanel {
       : undefined;
     const endpoint = payload.endpoint?.trim().replace(/\/$/, "");
     const apiKeySecretKey =
-      provider !== "ollama" && provider !== "nvidia"
-        ? existingProfile?.apiKeySecretKey ?? `provider.${provider}.apiKey`
-        : existingProfile?.apiKeySecretKey;
+      provider !== "ollama"
+        ? existingProfile?.apiKeySecretKey ?? getProviderApiKeySecretKey(provider)
+        : undefined;
 
     if (apiKeySecretKey && payload.apiKey?.trim()) {
-      await this.secretStorage.save(apiKeySecretKey, payload.apiKey.trim());
+      await saveProviderApiKey(
+        this.secretStorage,
+        provider,
+        payload.apiKey.trim(),
+        apiKeySecretKey,
+      );
     }
 
-    if (
-      provider !== "ollama" &&
-      provider !== "nvidia" &&
-      !apiKeySecretKey
-    ) {
+    if (provider !== "ollama" && !apiKeySecretKey) {
       throw new Error("Custom providers need an API key.");
     }
 
@@ -286,23 +297,25 @@ export class SettingsPanel {
     if (action === "openModelSettings") {
       await vscode.commands.executeCommand(
         "workbench.action.openSettings",
-        "nextdev.models",
+        "nav.models",
       );
       return;
     }
 
     const commandByAction: Partial<Record<SettingsAction, string>> = {
-      addModel: "nextdev.addModel",
-      editModel: "nextdev.editModel",
-      removeModel: "nextdev.removeModel",
-      testModels: "nextdev.testModels",
-      setNvidiaApiKey: "nextdev.setNvidiaApiKey",
-      testNvidia: "nextdev.testNvidia",
-      testOllama: "nextdev.testOllama",
-      navBrainIndex: "nextdev.navBrainIndex",
-      navBrainBuildEmbeddings: "nextdev.navBrainBuildEmbeddings",
-      navBrainStatus: "nextdev.navBrainStatus",
-      navBrainSemanticSearch: "nextdev.navBrainSemanticSearch",
+      addModel: "nav.addModel",
+      editModel: "nav.editModel",
+      removeModel: "nav.removeModel",
+      testModels: "nav.testModels",
+      setProviderApiKey: "nav.setProviderApiKey",
+      setNvidiaApiKey: "nav.setNvidiaApiKey",
+      testNvidia: "nav.testNvidia",
+      testOllama: "nav.testOllama",
+      navBrainIndex: "nav.navBrainIndex",
+      navBrainBuildEmbeddings: "nav.navBrainBuildEmbeddings",
+      navBrainStatus: "nav.navBrainStatus",
+      navBrainSemanticSearch: "nav.navBrainSemanticSearch",
+      navBrainClearStorage: "nav.navBrainClearStorage",
     };
 
     const command = commandByAction[action];
@@ -321,6 +334,7 @@ export class SettingsPanel {
     const vectorState = await navBrainStore.getVectorState(index);
     const navBrainOptions = getNavBrainContextOptions();
     const models = getConfiguredModelProfiles();
+    const activeEmbeddingProfile = getNavBrainEmbeddingProfile(models);
     const contextOptions = getContextCondenserOptions();
     const activeContextModel = getContextCondenserProfile(
       models,
@@ -338,7 +352,7 @@ export class SettingsPanel {
           capabilities: model.capabilities,
           endpoint: model.endpoint,
           status: model.status ?? "available",
-          hasApiKey: Boolean(model.apiKeySecretKey),
+          hasApiKey: model.provider !== "ollama",
           timeoutMs: model.timeoutMs,
           maxTokens: model.maxTokens,
         })),
@@ -354,7 +368,7 @@ export class SettingsPanel {
         },
         navBrain: {
           enabled: navBrainOptions.enabled,
-          embeddingModel: navBrainOptions.embeddingModel,
+          embeddingModel: formatNavBrainEmbeddingProfile(activeEmbeddingProfile),
           maxChunks: navBrainOptions.maxChunks,
           maxCharsPerChunk: navBrainOptions.maxCharsPerChunk,
           chunkCount: index?.chunkCount ?? 0,
@@ -374,10 +388,8 @@ export class SettingsPanel {
     const codiconsUri = webview.asWebviewUri(
       vscode.Uri.joinPath(
         this.extensionUri,
-        "node_modules",
-        "@vscode",
+        "resources",
         "codicons",
-        "dist",
         "codicon.css",
       ),
     );

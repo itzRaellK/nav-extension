@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { SecretStorage } from "../core/secretStorage";
+import { resolveProviderApiKey } from "../core/providerApiKeys";
 import { getConfiguredModelProfiles } from "../core/userModelSettings";
 import { createAIProvider } from "../providers/providerFactory";
 
@@ -8,9 +9,9 @@ export function registerTestNvidiaCommand(
   secretStorage: SecretStorage,
 ) {
   const disposable = vscode.commands.registerCommand(
-    "nextdev.testNvidia",
+    "nav.testNvidia",
     async () => {
-      const apiKey = await secretStorage.get("nvidia.apiKey");
+      const apiKey = await resolveProviderApiKey(secretStorage, "nvidia");
 
       if (!apiKey) {
         vscode.window.showErrorMessage("NVIDIA API key not found.");

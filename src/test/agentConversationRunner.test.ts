@@ -1,0 +1,435 @@
+import * as assert from "assert";
+import {
+  AIChatRequest,
+  AIChatResponse,
+  AIProvider,
+  createAIProviderError,
+} from "../providers/aiProvider";
+import {
+  AgentConversationRunFailedError,
+  AgentConversationRunner,
+  buildAgentContext,
+} from "../core/agent/agentConversationRunner";
+import { AgentToolRegistry } from "../core/agent/agentToolRegistry";
+import { AgentTool } from "../core/agent/agentTypes";
+import { ConversationPerformanceTrace } from "../core/performance/conversationPerformance";
+
+suite("Agent conversation runner", () => {
+  test("builds agent context with autonomy policy", () => {
+    const context = buildAgentContext(
+      "Repo facts",
+      [{ role: "user", content: "Change the app" }],
+      "planOnly",
+      {
+        summary: "Plan first",
+        steps: ["Read files", "Propose edit"],
+        risks: [],
+        verification: ["Check diff"],
+      },
+    );
+
+    assert.match(context, /Repo facts/);
+    assert.match(context, /Structured agent plan/);
+    assert.match(context, /Current agent autonomy: Plan Only/);
+  });
+
+  test("runs agent workflow outside the chat view provider", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          summary: "Try the write and report denial if it is blocked.",
+          steps: ["Request the write tool", "Report the result"],
+          risks: ["The user may deny the write"],
+          verification: ["No verification when no files change"],
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.createFile",
+          input: {
+            path: "created.txt",
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Created the file.",
+        }),
+      },
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+    const activities: string[] = [];
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-test",
+      goal: "Create a file",
+      provider,
+      tools: new AgentToolRegistry([createFileTool]),
+      recentMessages: [{ role: "user", content: "Create a file" }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-test"),
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: (activity) => {
+        activities.push(activity.kind);
+      },
+      startActivity: async (kind) => {
+        activities.push(kind);
+      },
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.responseContent, "Created the file.");
+    assert.strictEqual(result.verification?.status, "passed");
+    assert.strictEqual(result.review?.status, "clean");
+    assert.strictEqual(result.result.workingSet.files[0].path, "created.txt");
+    assert.strictEqual(result.result.workingSet.files[0].operation, "created");
+    assert.ok(activities.includes("inference"));
+    assert.ok(activities.includes("validation"));
+    assert.ok(activities.includes("review"));
+  });
+
+  test("corrects once after verifier failure and keeps the final verification", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.createFile",
+          input: {
+            path: "broken.txt",
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Created the first draft.",
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.createFile",
+          input: {
+            path: "fixed.txt",
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Fixed the validation failure.",
+        }),
+      },
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found after correction.",
+          findings: [],
+        }),
+      },
+    ]);
+    const activities: string[] = [];
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-correction",
+      goal: "Create a file and fix verifier failures.",
+      provider,
+      tools: new AgentToolRegistry([
+        createFileTool,
+        ...createVerificationTools([false, true]),
+      ]),
+      recentMessages: [{ role: "user", content: "Create a file" }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-correction"),
+      verifierPolicy: {
+        includeGitDiff: true,
+        includeDiagnostics: true,
+        includePreview: false,
+        includeTests: true,
+        packagePath: "fixture/package.json",
+        testScript: "test",
+      },
+      onActivity: (activity) => {
+        activities.push(activity.kind);
+      },
+      startActivity: async (kind) => {
+        activities.push(kind);
+      },
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.verification?.status, "passed");
+    assert.strictEqual(result.review?.status, "clean");
+    assert.match(result.responseContent, /Fixed the validation failure/);
+    assert.ok(
+      result.result.workingSet.files.some((file) => file.path === "fixed.txt"),
+    );
+    assert.ok(activities.includes("validation"));
+    assert.ok(activities.includes("review"));
+  });
+
+  test("finishes gracefully when a write approval is denied", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          summary: "Try the write and report denial if it is blocked.",
+          steps: ["Request the write tool", "Report the result"],
+          risks: ["The user may deny the write"],
+          verification: ["No verification when no files change"],
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "approval.write",
+          input: {},
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "I could not edit because the approval was denied.",
+        }),
+      },
+    ]);
+    let approvalCount = 0;
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-denied",
+      goal: "Try a write that will be denied.",
+      provider,
+      tools: new AgentToolRegistry([approvalWriteTool]),
+      recentMessages: [{ role: "user", content: "Edit a file" }],
+      autonomy: "ask",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-denied"),
+      verifierPolicy: {
+        includeGitDiff: true,
+        includeDiagnostics: true,
+        includePreview: false,
+        includeTests: true,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => {
+        approvalCount += 1;
+        return "denied";
+      },
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(approvalCount, 1);
+    assert.match(result.responseContent, /approval was denied/);
+    assert.strictEqual(result.verification, undefined);
+    assert.strictEqual(result.review, undefined);
+    assert.strictEqual(result.result.workingSet.files.length, 0);
+  });
+
+  test("preserves failed agent result when provider rate limits", async () => {
+    const provider = new QueueProvider([
+      createAIProviderError({
+        category: "rate_limit",
+        message: "Cloud model hit a provider rate limit. Retry after 1ms.",
+        provider: "nvidia",
+        model: "model-id",
+        statusCode: 429,
+        retryAfterMs: 1,
+      }),
+      createAIProviderError({
+        category: "rate_limit",
+        message: "Cloud model hit a provider rate limit. Retry after 1ms.",
+        provider: "nvidia",
+        model: "model-id",
+        statusCode: 429,
+        retryAfterMs: 1,
+      }),
+    ]);
+
+    await assert.rejects(
+      () => new AgentConversationRunner().run({
+        runId: "runner-rate-limit",
+        goal: "Create a file",
+        provider,
+        tools: new AgentToolRegistry(),
+        recentMessages: [{ role: "user", content: "Create a file" }],
+        autonomy: "autoEdit",
+        signal: new AbortController().signal,
+        performanceTrace: new ConversationPerformanceTrace("runner-rate-limit"),
+        verifierPolicy: {
+          includeGitDiff: false,
+          includeDiagnostics: false,
+          includePreview: false,
+          includeTests: false,
+        },
+        onActivity: async () => undefined,
+        startActivity: async () => undefined,
+        finishActivity: async () => undefined,
+        requestApproval: async () => "approved",
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AgentConversationRunFailedError);
+        assert.strictEqual(error.result.status, "failed");
+        assert.strictEqual(error.result.failure?.source, "provider");
+        assert.strictEqual(
+          error.result.failure?.providerCategory,
+          "rate_limit",
+        );
+        assert.strictEqual(error.result.metrics?.providerErrorStatusCode, 429);
+        return true;
+      },
+    );
+  });
+});
+
+class QueueProvider implements AIProvider {
+  private index = 0;
+
+  constructor(private readonly responses: Array<AIChatResponse | Error>) {}
+
+  async chat(_request: AIChatRequest): Promise<AIChatResponse> {
+    const response = this.responses[this.index];
+    this.index += 1;
+
+    if (!response) {
+      throw new Error("No queued provider response.");
+    }
+
+    if (response instanceof Error) {
+      throw response;
+    }
+
+    return response;
+  }
+}
+
+const createFileTool: AgentTool = {
+  name: "workspace.createFile",
+  description: "Create a file.",
+  inputSchema: {
+    type: "object",
+  },
+  risk: "write",
+  async execute(input) {
+    const path = typeof (input as { path?: unknown }).path === "string"
+      ? (input as { path: string }).path
+      : "created.txt";
+
+    return {
+      content: `Created ${path}.`,
+      metadata: {
+        files: [path],
+      },
+    };
+  },
+};
+
+const approvalWriteTool: AgentTool = {
+  name: "approval.write",
+  description: "Write after approval.",
+  inputSchema: {
+    type: "object",
+  },
+  risk: "write",
+  async execute(_input, context) {
+    const approval = await context.requestApproval?.({
+      title: "Editar arquivo?",
+      description: "Editar arquivo de teste",
+      risk: "write",
+      details: "approval.write",
+    });
+
+    if (approval !== "approved") {
+      return {
+        content: "User denied the proposed workspace edit.",
+        isError: true,
+        metadata: {
+          denied: true,
+        },
+      };
+    }
+
+    return {
+      content: "Write executed.",
+      metadata: {
+        files: ["approved.txt"],
+      },
+    };
+  },
+};
+
+function createVerificationTools(testPasses: boolean[]): AgentTool[] {
+  let testIndex = 0;
+
+  return [
+    {
+      name: "git.diff",
+      description: "Read diff.",
+      inputSchema: {
+        type: "object",
+      },
+      risk: "read",
+      async execute() {
+        return {
+          content: "DIFF:\n+changed",
+        };
+      },
+    },
+    {
+      name: "diagnostics.get",
+      description: "Read diagnostics.",
+      inputSchema: {
+        type: "object",
+      },
+      risk: "read",
+      async execute() {
+        return {
+          content: "No diagnostics.",
+          metadata: {
+            count: 0,
+          },
+        };
+      },
+    },
+    {
+      name: "tests.run",
+      description: "Run tests.",
+      inputSchema: {
+        type: "object",
+      },
+      risk: "execute",
+      async execute(input) {
+        const passed = testPasses[
+          Math.min(testIndex, testPasses.length - 1)
+        ];
+        testIndex += 1;
+
+        return {
+          content: passed
+            ? "Command: npm test\n\nExit code: 0"
+            : "Command: npm test\n\nExit code: 1\n\nSTDERR:\nfailing fixture",
+          isError: !passed,
+          metadata: {
+            script: (input as { script?: string }).script,
+            packagePath: (input as { packagePath?: string }).packagePath,
+            exitCode: passed ? 0 : 1,
+          },
+        };
+      },
+    },
+  ];
+}

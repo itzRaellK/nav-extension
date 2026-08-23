@@ -29,9 +29,9 @@ export interface NavBrainVectorManifest {
   schemaVersion: 1;
   indexedAt: string;
   sourceIndexIndexedAt?: string;
-  embeddingProvider: "ollama";
+  embeddingProvider: string;
   embeddingModel: string;
-  endpoint: string;
+  endpoint?: string;
   dimension: number;
   chunkIds: string[];
 }

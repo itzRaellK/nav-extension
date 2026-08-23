@@ -10,6 +10,7 @@ import {
 } from "./navBrainIndexUpdates";
 import { NavBrainStore } from "./navBrainStore";
 import { getNavBrainWorkspaceStorage } from "./navBrainWorkspaceStorage";
+import { getNavBrainEmbeddingProfile } from "./navBrainEmbeddingProfiles";
 
 type PendingChangeKind = "upsert" | "delete";
 
@@ -71,6 +72,7 @@ export class NavBrainLifecycle implements vscode.Disposable {
   private queueChange(kind: PendingChangeKind, uri: vscode.Uri): void {
     if (
       this.disposed ||
+      isUriInside(uri, this.globalStorageUri) ||
       !isNavBrainIndexablePath(uri.fsPath) ||
       !getLifecycleOptions().enabled
     ) {
@@ -163,7 +165,7 @@ export class NavBrainLifecycle implements vscode.Disposable {
       let index = await store.load();
 
       if (!index) {
-        await vscode.commands.executeCommand("nextdev.navBrainIndex");
+        await vscode.commands.executeCommand("nav.navBrainIndex");
         index = await store.load();
       }
 
@@ -194,7 +196,7 @@ export class NavBrainLifecycle implements vscode.Disposable {
   private scheduleEmbeddingBuild(): void {
     const options = getLifecycleOptions();
 
-    if (!options.autoEmbeddingsEnabled) {
+    if (!options.autoEmbeddingsEnabled || !getNavBrainEmbeddingProfile()) {
       return;
     }
 
@@ -211,7 +213,11 @@ export class NavBrainLifecycle implements vscode.Disposable {
   }
 
   private async runEmbeddingBuild(): Promise<void> {
-    if (this.disposed || this.embeddingBuildRunning) {
+    if (
+      this.disposed ||
+      this.embeddingBuildRunning ||
+      !getNavBrainEmbeddingProfile()
+    ) {
       return;
     }
 
@@ -219,7 +225,7 @@ export class NavBrainLifecycle implements vscode.Disposable {
     this.embeddingBuildRunning = true;
 
     try {
-      await vscode.commands.executeCommand("nextdev.navBrainBuildEmbeddings");
+      await vscode.commands.executeCommand("nav.navBrainBuildEmbeddings");
     } catch (error) {
       console.warn(
         `NavBrain automatic embedding build failed: ${
@@ -266,6 +272,22 @@ export class NavBrainLifecycle implements vscode.Disposable {
   }
 }
 
+function isUriInside(uri: vscode.Uri, parent: vscode.Uri): boolean {
+  if (uri.scheme !== parent.scheme) {
+    return false;
+  }
+
+  const candidatePath = normalizeFsPath(uri.fsPath);
+  const parentPath = normalizeFsPath(parent.fsPath);
+
+  return candidatePath === parentPath ||
+    candidatePath.startsWith(`${parentPath}/`);
+}
+
+function normalizeFsPath(value: string): string {
+  return value.replace(/\\/g, "/").replace(/\/+$/g, "").toLowerCase();
+}
+
 function getLifecycleOptions(): {
   enabled: boolean;
   debounceMs: number;
@@ -273,7 +295,7 @@ function getLifecycleOptions(): {
   autoEmbeddingsEnabled: boolean;
   autoEmbeddingsDebounceMs: number;
 } {
-  const config = vscode.workspace.getConfiguration("nextdev.navBrain");
+  const config = vscode.workspace.getConfiguration("nav.navBrain");
 
   return {
     enabled: config.get("liveIndexing.enabled", true),

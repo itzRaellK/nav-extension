@@ -5,10 +5,11 @@ import { renderChatActivityDock } from "./components/chatActivityDock";
 import { renderSettingsHub } from "./components/settingsHub";
 import { renderChatInputScript } from "./scripts/chatInputScript";
 import { SecretStorage } from "../core/secretStorage";
-import { AIMessage } from "../providers/aiProvider";
+import { AIMessage, isAIProviderError } from "../providers/aiProvider";
 import {
   ModelIntent,
   ModelRouter,
+  ModelRuntimePreference,
   ModelSelection,
 } from "../core/modelRouter";
 import {
@@ -19,6 +20,10 @@ import { ModelProfile } from "../core/modelRegistry";
 import { createAIProvider } from "../providers/providerFactory";
 import { NavBrainContextProvider } from "../core/navBrain/navBrainContext";
 import { getNavBrainContextOptions } from "../core/navBrain/navBrainContext";
+import {
+  formatNavBrainEmbeddingProfile,
+  getNavBrainEmbeddingProfile,
+} from "../core/navBrain/navBrainEmbeddingProfiles";
 import { NavBrainStore } from "../core/navBrain/navBrainStore";
 import { getNavBrainWorkspaceStorage } from "../core/navBrain/navBrainWorkspaceStorage";
 import { shouldRetrieveNavBrainContext } from "../core/navBrain/navBrainIntent";
@@ -35,6 +40,12 @@ import {
   TranslatedContext,
 } from "../core/context/contextTypes";
 import {
+  buildContextCompositionDiagnostic,
+  buildRepositoryReferenceBlock,
+  ContextCompositionDiagnostic,
+  formatContextCompositionDiagnostic,
+} from "../core/context/contextSources";
+import {
   buildWorkspaceAttachmentContext,
   resolveWorkspaceAttachments,
   WorkspaceAttachment,
@@ -45,18 +56,59 @@ import {
   AgentActivityStatus,
   AgentApprovalDecision,
   AgentApprovalRequest,
+  AgentAutonomyPreset,
+  AgentRunMetrics,
+  AgentRunResult,
+  AgentUndoAction,
 } from "../core/agent/agentTypes";
-import { AgentRuntime } from "../core/agent/agentRuntime";
+import { executeAgentUndo } from "../core/agent/agentUndo";
+import { formatAgentFailureMessage } from "../core/agent/agentFailure";
+import {
+  AgentConversationRunFailedError,
+  AgentConversationRunner,
+} from "../core/agent/agentConversationRunner";
+import {
+  AgentRunHistorySnapshot,
+  buildAgentRunHistorySnapshot,
+} from "../core/agent/agentRunHistory";
+import { AgentReviewReport } from "../core/agent/agentReviewer";
 import { AgentToolRegistry } from "../core/agent/agentToolRegistry";
-import { createAgentTurnDriver } from "../core/agent/nativeAgentTurnDriver";
+import { AgentVerificationReport } from "../core/agent/agentVerifier";
+import {
+  AgentSettings,
+  getAgentSettings,
+  saveAgentSettings as saveAgentSettingsConfig,
+} from "../core/agent/agentSettings";
+import { getCurrentDatePrompt } from "../core/agent/agentPromptTime";
+import { createBrowserTools } from "../core/agent/tools/browserTools";
+import { createDiagnosticsTools } from "../core/agent/tools/diagnosticsTools";
+import { createGitTools } from "../core/agent/tools/gitTools";
+import {
+  createNavBrainTools,
+  createVsCodeNavBrainReferenceHost,
+} from "../core/agent/tools/navBrainTools";
+import { createTerminalTools } from "../core/agent/tools/terminalTools";
+import { createTestTools } from "../core/agent/tools/testTools";
 import { createWorkspaceReadTools } from "../core/agent/tools/workspaceReadTools";
-import { createWorkspaceWriteTools } from "../core/agent/tools/workspaceWriteTools";
+import {
+  createVsCodeWorkspacePatchHost,
+  createWorkspaceWriteTools,
+} from "../core/agent/tools/workspaceWriteTools";
 import {
   ComposerMode,
   resolveConversationWorkflow,
   resolveRoutedIntent,
 } from "../core/conversationWorkflow";
 import { ConversationPerformanceTrace } from "../core/performance/conversationPerformance";
+import {
+  getIntentOrchestratorProfiles,
+  IntentOrchestrator,
+} from "../core/intentOrchestrator";
+import {
+  formatProjectMemoryContext,
+  ProjectMemoryStore,
+} from "../core/projectMemory/projectMemory";
+import { getProjectMemoryWorkspaceStorage } from "../core/projectMemory/projectMemoryWorkspaceStorage";
 
 type ChatMessage = AIMessage & {
   attachments?: WorkspaceAttachment[];
@@ -70,7 +122,9 @@ type ChatWebviewMessage =
       type: "sendMessage";
       text: string;
       mode?: ComposerMode;
+      autonomy?: AgentAutonomyPreset;
       model?: ModelSelection;
+      runtimePreference?: ModelRuntimePreference;
       attachments?: WorkspaceAttachment[];
     }
   | {
@@ -84,6 +138,9 @@ type ChatWebviewMessage =
       type: "approvalDecision";
       id: string;
       decision: AgentApprovalDecision;
+    }
+  | {
+      type: "undoLastAgentRun";
     }
   | {
       type: "showChat";
@@ -102,6 +159,10 @@ type ChatWebviewMessage =
   | {
       type: "saveContextSettings";
       settings: ContextCondenserOptions;
+    }
+  | {
+      type: "saveAgentSettings";
+      settings: AgentSettings;
     };
 
 type SettingsAction =
@@ -109,6 +170,7 @@ type SettingsAction =
   | "editModel"
   | "removeModel"
   | "testModels"
+  | "setProviderApiKey"
   | "setNvidiaApiKey"
   | "testNvidia"
   | "testOllama"
@@ -116,11 +178,12 @@ type SettingsAction =
   | "navBrainBuildEmbeddings"
   | "navBrainStatus"
   | "navBrainSemanticSearch"
+  | "navBrainClearStorage"
   | "openModelSettings"
   | "refreshSettings";
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
-  public static readonly viewType = "nextdev.chatView";
+  public static readonly viewType = "nav.chatView";
 
   private readonly messages: ChatMessage[] = [];
   private webviewView?: vscode.WebviewView;
@@ -138,6 +201,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private backgroundContextTimer?: NodeJS.Timeout;
   private backgroundContextAbortController?: AbortController;
   private activePanel: "chat" | "settings" = "chat";
+  private lastAgentUndoPlan?: {
+    runId: string;
+    actions: AgentUndoAction[];
+  };
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -160,10 +227,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const codiconsUri = webview.asWebviewUri(
       vscode.Uri.joinPath(
         this.extensionUri,
-        "node_modules",
-        "@vscode",
+        "resources",
         "codicons",
-        "dist",
         "codicon.css",
       ),
     );
@@ -182,6 +247,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.translatedContext = undefined;
     this.translatedContextMessageCount = 0;
     this.isThinking = false;
+    this.lastAgentUndoPlan = undefined;
 
     void this.postToWebview({
       type: "showBootScreen",
@@ -204,11 +270,58 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.cancelBackgroundContextRollup();
   }
 
+  async undoLastAgentRun(): Promise<void> {
+    if (this.isThinking) {
+      void vscode.window.showInformationMessage(
+        "Nav is still working. Stop or wait before undoing the last agent run.",
+      );
+      return;
+    }
+
+    const undoPlan = this.lastAgentUndoPlan;
+
+    if (!undoPlan?.actions.length) {
+      void vscode.window.showInformationMessage(
+        "No agent undo plan is available for the current chat.",
+      );
+      return;
+    }
+
+    try {
+      const result = await executeAgentUndo({
+        actions: undoPlan.actions,
+        host: createVsCodeWorkspacePatchHost(),
+        requestApproval: async (request) => {
+          const selected = await vscode.window.showWarningMessage(
+            request.title,
+            {
+              modal: true,
+              detail: `${request.description}\n\n${request.details ?? ""}`,
+            },
+            "Undo Changes",
+          );
+
+          return selected === "Undo Changes" ? "approved" : "denied";
+        },
+      });
+
+      if (result.applied > 0) {
+        this.lastAgentUndoPlan = undefined;
+      }
+
+      void vscode.window.showInformationMessage(result.content);
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        error instanceof Error ? error.message : "Agent undo failed.",
+      );
+    }
+  }
+
   async showSettings(): Promise<void> {
     this.activePanel = "settings";
 
     if (!this.webviewView) {
-      await vscode.commands.executeCommand("nextdev.chatView.open");
+      await vscode.commands.executeCommand("nav.chatView.open");
       return;
     }
 
@@ -243,7 +356,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await this.sendMessage(
         message.text,
         message.mode ?? "auto",
+        message.autonomy ?? getAgentSettings().defaultAutonomy,
         message.model,
+        message.runtimePreference ?? "any",
         message.attachments ?? [],
       );
     }
@@ -258,6 +373,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     if (message.type === "approvalDecision") {
       this.resolveAgentApproval(message.id, message.decision);
+    }
+
+    if (message.type === "undoLastAgentRun") {
+      await this.undoLastAgentRun();
     }
 
     if (message.type === "showChat") {
@@ -278,12 +397,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (message.type === "saveContextSettings") {
       await this.saveContextSettings(message.settings);
     }
+
+    if (message.type === "saveAgentSettings") {
+      await this.saveAgentSettings(message.settings);
+    }
   }
 
   private async sendMessage(
     text: string,
     mode: ComposerMode = "auto",
+    autonomy: AgentAutonomyPreset = getAgentSettings().defaultAutonomy,
     model?: ModelSelection,
+    runtimePreference: ModelRuntimePreference = "any",
     requestedAttachments: WorkspaceAttachment[] = [],
   ): Promise<void> {
     if (this.isThinking) {
@@ -330,7 +455,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     let contextStrategy: ContextPreparationResult["strategy"] = "literal";
     let contextReason: ContextPreparationResult["reason"] | undefined;
     let contextCacheHit = false;
+    let contextDiagnostic: ContextCompositionDiagnostic | undefined;
     let navBrainRequested = false;
+    let agentObservationContext: string | undefined;
+    let agentMetrics: AgentRunMetrics | undefined;
+    let agentRunStatus: AgentRunResult["status"] | undefined;
+    let agentFailure: AgentRunResult["failure"] | undefined;
+    let agentRunHistory: AgentRunHistorySnapshot | undefined;
+    let tokenMetricsSupported: boolean | undefined;
+    let verificationReport: AgentVerificationReport | undefined;
+    let reviewReport: AgentReviewReport | undefined;
     const abortController = new AbortController();
     this.currentAbortController = abortController;
 
@@ -403,13 +537,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await startActivity("routing", "Selecionando o modelo para a tarefa…");
       performanceTrace.start("routing");
       const configuredProfiles = getConfiguredModelProfiles();
-      const detectedIntent = this.modelRouter.detectIntent(content);
-      const routedIntent = resolveRoutedIntent(mode, detectedIntent);
-      const route = this.modelRouter.route(
+      const detectedIntent = await this.orchestrateIntent(
         content,
         configuredProfiles,
-        model,
+        mode,
+        runtimePreference,
+        abortController.signal,
+      );
+      const routedIntent = resolveRoutedIntent(mode, detectedIntent);
+      const route = this.modelRouter.route(
         routedIntent,
+        configuredProfiles,
+        model,
+        runtimePreference,
       );
       const workflow = resolveConversationWorkflow(mode, route.intent);
       selectedWorkflow = workflow;
@@ -418,6 +558,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         route.profile,
         this.secretStorage,
       );
+      tokenMetricsSupported = Boolean(provider.capabilities?.usageMetrics);
       performanceTrace.finishStage("routing");
       await finishActivity(
         "completed",
@@ -467,9 +608,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         );
       }
 
-      const repositoryReferences = [attachmentContext, navBrainContext]
-        .filter((value): value is string => Boolean(value))
-        .join("\n\n");
+      const projectMemoryContext = await this.getProjectMemoryContext();
+      const repositoryReferenceSources = [
+        {
+          id: "attachments" as const,
+          label: "Workspace Attachments",
+          content: attachmentContext,
+        },
+        {
+          id: "navBrain" as const,
+          label: "NavBrain References",
+          content: navBrainContext,
+        },
+        {
+          id: "projectMemory" as const,
+          label: "ProjectMemory",
+          content: projectMemoryContext,
+        },
+      ];
+      const repositoryReferences = buildRepositoryReferenceBlock(
+        repositoryReferenceSources,
+      );
       await startActivity("context", "Preparando o contexto da conversa…");
       const contextPreparation = await performanceTrace.measure(
         "context",
@@ -494,6 +653,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       ]
         .filter((value): value is string => Boolean(value))
         .join("\n\n") || undefined;
+      contextDiagnostic = buildContextCompositionDiagnostic({
+        sources: repositoryReferenceSources,
+        repositoryReferences,
+        modelContext,
+        preparation: contextPreparation,
+      });
+      console.info(
+        `[Nav context] ${formatContextCompositionDiagnostic(contextDiagnostic)}`,
+      );
       await finishActivity(
         "completed",
         preparedContext
@@ -505,45 +673,69 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       let responseContent: string;
 
       if (workflow === "agent") {
-        await startActivity(
-          "inference",
-          `Iniciando modo agente com ${route.profile.label}…`,
-        );
-        await finishActivity("completed", "Tools do workspace carregadas");
         agentRuntimeStarted = true;
-        const runtime = new AgentRuntime(
-          createAgentTurnDriver(provider),
-          new AgentToolRegistry([
-            ...createWorkspaceReadTools(),
-            ...createWorkspaceWriteTools(),
-          ]),
-        );
-        performanceTrace.start("agent");
-        const result = await runtime.run({
+        const agentTools = new AgentToolRegistry([
+          ...createNavBrainTools(
+            createVsCodeNavBrainReferenceHost(this.globalStorageUri),
+          ),
+          ...createWorkspaceReadTools(),
+          ...createWorkspaceWriteTools(),
+          ...createTerminalTools(),
+          ...createTestTools(),
+          ...createGitTools(),
+          ...createDiagnosticsTools(),
+          ...createBrowserTools(),
+        ]);
+        const agentOutput = await new AgentConversationRunner().run({
           runId: activityRunId,
           goal: content,
-          context: this.buildAgentContext(modelContext, recentMessages),
+          provider,
+          tools: agentTools,
+          modelContext,
+          recentMessages,
+          autonomy,
           signal: abortController.signal,
+          performanceTrace,
+          verifierPolicy: getAgentSettings().verifier,
           onActivity: async (activity) => {
             await this.postToWebview({
               type: "activityUpdate",
               activity,
             });
           },
+          startActivity,
+          finishActivity,
           requestApproval: (request) =>
             this.requestAgentApproval(request, abortController.signal),
+          publishPlan: async (plan) => {
+            await this.postToWebview({
+              type: "agentPlanReady",
+              runId: activityRunId,
+              plan,
+            });
+          },
         });
-        performanceTrace.finishStage("agent");
-
-        if (result.status === "canceled") {
-          throw new Error("Request canceled.");
-        }
-
-        if (result.status !== "completed") {
-          throw new Error(result.content);
-        }
-
-        responseContent = result.content;
+        agentRunStatus = agentOutput.status;
+        agentMetrics = agentOutput.metrics;
+        agentFailure = agentOutput.result.failure;
+        verificationReport = agentOutput.verification;
+        reviewReport = agentOutput.review;
+        this.lastAgentUndoPlan = agentOutput.result.undoPlan.length
+          ? {
+              runId: agentOutput.result.runId,
+              actions: agentOutput.result.undoPlan,
+            }
+          : undefined;
+        agentObservationContext = agentOutput.observationContext;
+        await this.recordProjectMemory(
+          content,
+          agentOutput.result,
+          autonomy,
+          agentOutput.verification,
+          agentOutput.review,
+        );
+        responseContent = agentOutput.responseContent;
+        agentRunHistory = agentOutput.history;
       } else {
         await startActivity(
           "inference",
@@ -581,6 +773,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         type: "appendMessage",
         message: assistantMessage,
       });
+      if (agentRunHistory) {
+        await this.postToWebview({
+          type: "agentRunHistory",
+          runId: activityRunId,
+          history: agentRunHistory,
+        });
+      }
       await finishActivityRun("completed");
       completedSuccessfully = true;
     } catch (error) {
@@ -588,9 +787,36 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      const message = error instanceof Error ? error.message : "Unknown error.";
+      if (error instanceof AgentConversationRunFailedError) {
+        agentRunStatus = error.result.status;
+        agentMetrics = error.result.metrics;
+        agentFailure = error.result.failure;
+        this.lastAgentUndoPlan = error.result.undoPlan.length
+          ? {
+              runId: error.result.runId,
+              actions: error.result.undoPlan,
+            }
+          : undefined;
+        agentRunHistory = buildAgentRunHistorySnapshot(
+          content,
+          error.result,
+        );
+      } else if (isAIProviderError(error)) {
+        agentFailure = {
+          source: "provider",
+          message: error.message,
+          providerCategory: error.category,
+          provider: error.provider,
+          model: error.model,
+          statusCode: error.statusCode,
+          retryAfterMs: error.retryAfterMs,
+        };
+      }
 
-      if (message === "Request canceled.") {
+      const rawMessage = error instanceof Error ? error.message : "Unknown error.";
+      const message = formatAgentFailureMessage(agentFailure, rawMessage);
+
+      if (rawMessage === "Request canceled.") {
         await finishActivity("failed", "Interrompido pelo usuário");
         await finishActivityRun("canceled");
         return;
@@ -598,6 +824,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
       await finishActivity("failed", message);
       await finishActivityRun("failed");
+
+      if (agentRunHistory) {
+        await this.postToWebview({
+          type: "agentRunHistory",
+          runId: activityRunId,
+          history: agentRunHistory,
+        });
+      }
 
       await this.postToWebview({
         type: "showError",
@@ -623,7 +857,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         });
 
         if (completedSuccessfully) {
-          this.scheduleBackgroundContextRollup(sessionId);
+          this.scheduleBackgroundContextRollup(
+            sessionId,
+            agentObservationContext,
+          );
         }
       }
 
@@ -633,6 +870,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           {
             mode,
             workflow: selectedWorkflow,
+            runtimePreference,
             provider: selectedProfile?.provider,
             model: selectedProfile?.id,
             navBrainRequested,
@@ -641,6 +879,42 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             contextStrategy,
             contextReason,
             contextCacheHit,
+            contextReferenceChars: contextDiagnostic?.repositoryReferenceChars,
+            contextModelChars: contextDiagnostic?.modelContextChars,
+            contextRecentMessages: contextDiagnostic?.recentMessageCount,
+            contextSources: contextDiagnostic?.sources
+              .map((source) =>
+                `${source.id}:${source.included ? source.chars : "skipped"}`,
+              )
+              .join(","),
+            tokenMetricsSupported,
+            agentStatus: agentRunStatus,
+            agentFailureSource: agentFailure?.source,
+            providerErrorCategory:
+              agentFailure?.providerCategory ?? agentMetrics?.providerErrorCategory,
+            providerErrorStatusCode:
+              agentFailure?.statusCode ?? agentMetrics?.providerErrorStatusCode,
+            providerRetryAfterMs:
+              agentFailure?.retryAfterMs ?? agentMetrics?.providerRetryAfterMs,
+            providerRetryCount: agentMetrics?.providerRetryCount,
+            agentCompleted: agentRunStatus === undefined
+              ? undefined
+              : agentRunStatus === "completed",
+            agentDurationMs: agentMetrics?.durationMs,
+            agentMaxSteps: agentMetrics?.maxSteps,
+            agentModelDecisions: agentMetrics?.modelDecisions,
+            agentToolCalls: agentMetrics?.toolCalls,
+            agentFailedToolCalls: agentMetrics?.failedToolCalls,
+            agentRepeatedToolLoopStops: agentMetrics?.repeatedToolLoopStops,
+            agentApprovalRequests: agentMetrics?.approvalRequests,
+            agentApprovedApprovals: agentMetrics?.approvedApprovals,
+            agentDeniedApprovals: agentMetrics?.deniedApprovals,
+            agentAutoApprovals: agentMetrics?.autoApprovals,
+            agentReusedReadObservations: agentMetrics?.reusedReadObservations,
+            verificationStatus: verificationReport?.status,
+            verificationStepCount: verificationReport?.steps.length,
+            reviewStatus: reviewReport?.status,
+            reviewFindingCount: reviewReport?.findings.length,
           },
         ))}`,
       );
@@ -690,6 +964,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async postChatControlsData(): Promise<void> {
+    const agentSettings = getAgentSettings();
+
     await this.postToWebview({
       type: "chatControlsData",
       models: getConfiguredModelProfiles().map((model) => ({
@@ -699,6 +975,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         capabilities: model.capabilities,
         status: model.status ?? "available",
       })),
+      agent: {
+        defaultAutonomy: agentSettings.defaultAutonomy,
+      },
     });
   }
 
@@ -745,6 +1024,57 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  private async orchestrateIntent(
+    content: string,
+    configuredProfiles: ModelProfile[],
+    mode: ComposerMode,
+    runtimePreference: ModelRuntimePreference,
+    signal: AbortSignal,
+  ): Promise<ModelIntent> {
+    if (mode === "agent") {
+      return "agent";
+    }
+
+    const profiles = getIntentOrchestratorProfiles(
+      configuredProfiles,
+      runtimePreference,
+    );
+
+    if (!profiles.length) {
+      throw new Error(
+        `No configured available ${runtimePreference} model can orchestrate intent. Run Nav: Add Model or update nav.models.`,
+      );
+    }
+
+    let lastError: Error | undefined;
+
+    for (const profile of profiles) {
+      try {
+        const provider = await createAIProvider(profile, this.secretStorage);
+        const result = await new IntentOrchestrator(provider).classify(
+          content,
+          signal,
+        );
+
+        return result.intent;
+      } catch (error) {
+        if (signal.aborted) {
+          throw new Error("Request canceled.");
+        }
+
+        lastError = error instanceof Error
+          ? error
+          : new Error("Intent orchestration failed.");
+      }
+    }
+
+    throw new Error(
+      `Intent orchestration failed${
+        lastError ? `: ${lastError.message}` : "."
+      }`,
+    );
+  }
+
   private buildSystemPrompt(
     intent: ModelIntent,
     preparedContext: string | undefined,
@@ -752,40 +1082,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const basePrompt =
       "You are Nav, an AI programming assistant inside VS Code. The user is building and maintaining their own software project. Help with programming, architecture, debugging, refactoring, and implementation tasks. Be concise, practical, and specific.";
     const contextPrompt = preparedContext ? `\n\n${preparedContext}` : "";
+    const datePrompt = getCurrentDatePrompt();
 
     if (intent === "agent") {
-      return `${basePrompt} Think like an agent: produce clear plans, identify required tools or file operations, and separate proposed actions from explanation.${contextPrompt}`;
+      return `${basePrompt} ${datePrompt} Think like an agent: produce clear plans, identify required tools or file operations, and separate proposed actions from explanation.${contextPrompt}`;
     }
 
     if (intent === "coder") {
-      return `${basePrompt} Prioritize correct code, small implementation steps, and concrete file-level guidance.${contextPrompt}`;
+      return `${basePrompt} ${datePrompt} Prioritize correct code, small implementation steps, and concrete file-level guidance.${contextPrompt}`;
     }
 
     if (intent === "review") {
-      return `${basePrompt} Review code like a senior engineer: lead with bugs, regressions, risks, and missing tests.${contextPrompt}`;
+      return `${basePrompt} ${datePrompt} Review code like a senior engineer: lead with bugs, regressions, risks, and missing tests.${contextPrompt}`;
     }
 
-    return `${basePrompt}${contextPrompt}`;
-  }
-
-  private buildAgentContext(
-    preparedContext: string | undefined,
-    recentMessages: AIMessage[],
-  ): string {
-    const transcript = recentMessages
-      .map(
-        (message, index) =>
-          `Message ${index + 1} (${message.role}):\n${message.content}`,
-      )
-      .join("\n\n");
-
-    return [
-      this.buildSystemPrompt("agent", preparedContext),
-      transcript ? `Recent conversation:\n${transcript}` : undefined,
-      "Current agent permissions: repository reads are automatic. Exact patches to existing files require explicit approval in the chat. File creation, rename, deletion and command execution are not available in this milestone.",
-    ]
-      .filter((value): value is string => Boolean(value))
-      .join("\n\n");
+    return `${basePrompt} ${datePrompt}${contextPrompt}`;
   }
 
   private async getNavBrainContext(
@@ -804,6 +1115,48 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const message = error instanceof Error ? error.message : "Unknown error.";
       console.warn(`NavBrain reference fallback: ${message}`);
       return undefined;
+    }
+  }
+
+  private async getProjectMemoryContext(): Promise<string | undefined> {
+    try {
+      const workspaceStorage = getProjectMemoryWorkspaceStorage(
+        this.globalStorageUri,
+      );
+      const memory = await new ProjectMemoryStore(
+        workspaceStorage.storageUri,
+      ).load();
+
+      return formatProjectMemoryContext(memory);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error.";
+      console.warn(`Project memory fallback: ${message}`);
+      return undefined;
+    }
+  }
+
+  private async recordProjectMemory(
+    goal: string,
+    result: AgentRunResult,
+    autonomy: AgentAutonomyPreset,
+    verification?: AgentVerificationReport,
+    review?: AgentReviewReport,
+  ): Promise<void> {
+    try {
+      const workspaceStorage = getProjectMemoryWorkspaceStorage(
+        this.globalStorageUri,
+      );
+
+      await new ProjectMemoryStore(workspaceStorage.storageUri).recordAgentRun({
+        goal,
+        result,
+        autonomy,
+        verification,
+        review,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error.";
+      console.warn(`Project memory save skipped: ${message}`);
     }
   }
 
@@ -845,7 +1198,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private scheduleBackgroundContextRollup(sessionId: number): void {
+  private scheduleBackgroundContextRollup(
+    sessionId: number,
+    repositoryReferences?: string,
+  ): void {
     this.cancelBackgroundContextRollup();
 
     const options = getContextCondenserOptions();
@@ -866,12 +1222,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     this.backgroundContextTimer = setTimeout(() => {
       this.backgroundContextTimer = undefined;
-      void this.runBackgroundContextRollup(sessionId);
+      void this.runBackgroundContextRollup(sessionId, repositoryReferences);
     }, 1_200);
     this.backgroundContextTimer.unref?.();
   }
 
-  private async runBackgroundContextRollup(sessionId: number): Promise<void> {
+  private async runBackgroundContextRollup(
+    sessionId: number,
+    repositoryReferences?: string,
+  ): Promise<void> {
     if (this.isThinking || sessionId !== this.chatSessionId) {
       return;
     }
@@ -895,6 +1254,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         () => this.contextCondenser.prepare(
           {
             messages,
+            repositoryReferences,
             previousContext,
             previousContextMessageCount,
             signal: abortController.signal,
@@ -969,23 +1329,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     const commandByAction: Partial<Record<SettingsAction, string>> = {
-      addModel: "nextdev.addModel",
-      editModel: "nextdev.editModel",
-      removeModel: "nextdev.removeModel",
-      testModels: "nextdev.testModels",
-      setNvidiaApiKey: "nextdev.setNvidiaApiKey",
-      testNvidia: "nextdev.testNvidia",
-      testOllama: "nextdev.testOllama",
-      navBrainIndex: "nextdev.navBrainIndex",
-      navBrainBuildEmbeddings: "nextdev.navBrainBuildEmbeddings",
-      navBrainStatus: "nextdev.navBrainStatus",
-      navBrainSemanticSearch: "nextdev.navBrainSemanticSearch",
+      addModel: "nav.addModel",
+      editModel: "nav.editModel",
+      removeModel: "nav.removeModel",
+      testModels: "nav.testModels",
+      setProviderApiKey: "nav.setProviderApiKey",
+      setNvidiaApiKey: "nav.setNvidiaApiKey",
+      testNvidia: "nav.testNvidia",
+      testOllama: "nav.testOllama",
+      navBrainIndex: "nav.navBrainIndex",
+      navBrainBuildEmbeddings: "nav.navBrainBuildEmbeddings",
+      navBrainStatus: "nav.navBrainStatus",
+      navBrainSemanticSearch: "nav.navBrainSemanticSearch",
+      navBrainClearStorage: "nav.navBrainClearStorage",
     };
 
     if (action === "openModelSettings") {
       await vscode.commands.executeCommand(
         "workbench.action.openSettings",
-        "nextdev.models",
+        "nav.models",
       );
       return;
     }
@@ -999,7 +1361,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
       if (
         action === "navBrainIndex" ||
-        action === "navBrainBuildEmbeddings"
+        action === "navBrainBuildEmbeddings" ||
+        action === "navBrainClearStorage"
       ) {
         await this.postToWebview({
           type: "navBrainActionComplete",
@@ -1017,7 +1380,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const vectorState = await navBrainStore.getVectorState(index);
     const navBrainOptions = getNavBrainContextOptions();
     const models = getConfiguredModelProfiles();
+    const activeEmbeddingProfile = getNavBrainEmbeddingProfile(models);
     const contextOptions = getContextCondenserOptions();
+    const agentSettings = getAgentSettings();
     const activeContextModel = getContextCondenserProfile(
       models,
       contextOptions.model,
@@ -1034,7 +1399,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           capabilities: model.capabilities,
           endpoint: model.endpoint,
           status: model.status ?? "available",
-          hasApiKey: Boolean(model.apiKeySecretKey),
+          hasApiKey: model.provider !== "ollama",
         })),
         context: {
           ...contextOptions,
@@ -1046,9 +1411,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               }
             : undefined,
         },
+        agent: agentSettings,
         navBrain: {
           enabled: navBrainOptions.enabled,
-          embeddingModel: navBrainOptions.embeddingModel,
+          embeddingModel: formatNavBrainEmbeddingProfile(activeEmbeddingProfile),
           maxChunks: navBrainOptions.maxChunks,
           maxCharsPerChunk: navBrainOptions.maxCharsPerChunk,
           chunkCount: index?.chunkCount ?? 0,
@@ -1093,6 +1459,35 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  private async saveAgentSettings(settings: AgentSettings): Promise<void> {
+    try {
+      if (
+        !settings.verifier.includeGitDiff &&
+        !settings.verifier.includeDiagnostics &&
+        !settings.verifier.includePreview &&
+        !settings.verifier.includeTests
+      ) {
+        throw new Error("Enable at least one verifier check.");
+      }
+
+      await saveAgentSettingsConfig(settings);
+      await this.postSettingsData();
+      await this.postChatControlsData();
+      await this.postToWebview({
+        type: "agentSettingsSaved",
+        settings: getAgentSettings(),
+      });
+    } catch (error) {
+      await this.postToWebview({
+        type: "settingsError",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to save agent settings.",
+      });
+    }
+  }
+
   private async showModelError(
     message: string,
     selectedProfile: ModelProfile | undefined,
@@ -1105,13 +1500,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       );
 
       if (action === "Add Model") {
-        await vscode.commands.executeCommand("nextdev.addModel");
+        await vscode.commands.executeCommand("nav.addModel");
       }
 
       if (action === "Open Settings") {
         await vscode.commands.executeCommand(
           "workbench.action.openSettings",
-          "nextdev.models",
+          "nav.models",
         );
       }
 
@@ -1135,7 +1530,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (action === "Open Settings") {
       await vscode.commands.executeCommand(
         "workbench.action.openSettings",
-        "nextdev.models",
+        "nav.models",
       );
     }
   }

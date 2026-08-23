@@ -4,6 +4,7 @@ import {
   AIChatResponse,
   AIMessage,
   AIToolCall,
+  createAIProviderError,
   NativeToolCallingUnsupportedError,
 } from "../aiProvider";
 import { ModelProfile } from "../../core/modelRegistry";
@@ -113,13 +114,23 @@ export class OllamaProvider implements AIProvider {
         ) {
           throw new NativeToolCallingUnsupportedError(
             `${this.modelProfile.label} does not support native tool calling.`,
+            {
+              provider: "ollama",
+              model: this.modelProfile.id,
+              statusCode: response.status,
+            },
           );
         }
 
-        throw new Error(
-          payload.error ||
+        throw createAIProviderError({
+          category: response.status === 429 ? "rate_limit" : "unknown",
+          message:
+            payload.error ||
             `${this.modelProfile.label} returned HTTP ${response.status}.`,
-        );
+          provider: "ollama",
+          model: this.modelProfile.id,
+          statusCode: response.status,
+        });
       }
 
       const content = payload.message?.content ?? payload.response;
@@ -181,37 +192,71 @@ export class OllamaProvider implements AIProvider {
       return error;
     }
 
+    if (error instanceof Error && "category" in error) {
+      return error;
+    }
+
     if (timedOut) {
-      return new Error(
-        `${this.modelProfile.label} timed out after ${Math.round(
+      return createAIProviderError({
+        category: "timeout",
+        message: `${this.modelProfile.label} timed out after ${Math.round(
           timeoutMs / 1000,
         )}s.`,
-      );
+        provider: "ollama",
+        model: this.modelProfile.id,
+        cause: error,
+      });
     }
 
     if (error instanceof Error) {
       if (/abort|cancel/i.test(error.name) || /abort|cancel/i.test(error.message)) {
-        return new Error("Request canceled.");
+        return createAIProviderError({
+          category: "canceled",
+          message: "Request canceled.",
+          provider: "ollama",
+          model: this.modelProfile.id,
+          cause: error,
+        });
       }
 
       if (/fetch failed|ECONNREFUSED|ENOTFOUND/i.test(error.message)) {
-        return new Error(
-          `Ollama is not reachable at ${this.getEndpoint()}. Start Ollama and try again.`,
-        );
+        return createAIProviderError({
+          category: "network",
+          message: `Ollama is not reachable at ${this.getEndpoint()}. Start Ollama and try again.`,
+          provider: "ollama",
+          model: this.modelProfile.id,
+          cause: error,
+        });
       }
 
       if (/timeout|timed out/i.test(error.message)) {
-        return new Error(
-          `${this.modelProfile.label} timed out after ${Math.round(
+        return createAIProviderError({
+          category: "timeout",
+          message: `${this.modelProfile.label} timed out after ${Math.round(
             timeoutMs / 1000,
           )}s.`,
-        );
+          provider: "ollama",
+          model: this.modelProfile.id,
+          cause: error,
+        });
       }
 
-      return error;
+      return createAIProviderError({
+        category: "unknown",
+        message: error.message,
+        provider: "ollama",
+        model: this.modelProfile.id,
+        cause: error,
+      });
     }
 
-    return new Error(`${this.modelProfile.label} request failed.`);
+    return createAIProviderError({
+      category: "unknown",
+      message: `${this.modelProfile.label} request failed.`,
+      provider: "ollama",
+      model: this.modelProfile.id,
+      cause: error,
+    });
   }
 }
 

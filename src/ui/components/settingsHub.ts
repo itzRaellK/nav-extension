@@ -62,6 +62,15 @@ export function renderSettingsHub(): string {
                   </button>
                   <button
                     class="settings-nav__item"
+                    data-settings-section="agent"
+                    type="button"
+                  >
+                    <span class="codicon codicon-tools"></span>
+                    Agent
+                    <strong id="settings-agent-autonomy">Ask</strong>
+                  </button>
+                  <button
+                    class="settings-nav__item"
                     data-settings-section="navbrain"
                     type="button"
                   >
@@ -126,9 +135,9 @@ export function renderSettingsHub(): string {
                     ></div>
 
                     <div class="settings-actions">
-                      <button data-settings-action="setNvidiaApiKey" type="button">
+                      <button data-settings-action="setProviderApiKey" type="button">
                         <span class="codicon codicon-key"></span>
-                        NVIDIA key
+                        Provider key
                       </button>
                       <button data-settings-action="testNvidia" type="button">
                         <span class="codicon codicon-cloud"></span>
@@ -174,7 +183,115 @@ export function renderSettingsHub(): string {
                         <span class="codicon codicon-sparkle"></span>
                         Semantic search
                       </button>
+                      <button data-settings-action="navBrainClearStorage" type="button">
+                        <span class="codicon codicon-trash"></span>
+                        Clear storage
+                      </button>
                     </div>
+                  </section>
+
+                  <section
+                    class="settings-panel"
+                    data-settings-panel="agent"
+                  >
+                    <div class="settings-panel__header">
+                      <div>
+                        <h2>Agent runtime</h2>
+                        <p>Autonomy, command allowlist and verification policy.</p>
+                      </div>
+                    </div>
+
+                    <form
+                      id="agent-settings-form"
+                      class="settings-context-form"
+                    >
+                      <div class="settings-form-grid">
+                        <label>
+                          Default autonomy
+                          <select id="agent-settings-default-autonomy">
+                            <option value="ask">Ask</option>
+                            <option value="autoEdit">Auto Edit</option>
+                            <option value="planOnly">Plan Only</option>
+                          </select>
+                        </label>
+
+                        <label class="settings-context-toggle">
+                          <input
+                            id="agent-settings-require-approval"
+                            type="checkbox"
+                          />
+                          Ask for unlisted commands
+                        </label>
+
+                        <label>
+                          Terminal allowlist
+                          <textarea
+                            id="agent-settings-terminal-commands"
+                            rows="7"
+                            spellcheck="false"
+                          ></textarea>
+                        </label>
+
+                        <label>
+                          Package script allowlist
+                          <textarea
+                            id="agent-settings-package-scripts"
+                            rows="7"
+                            spellcheck="false"
+                          ></textarea>
+                        </label>
+                      </div>
+
+                      <fieldset class="settings-fieldset">
+                        <legend>Verifier</legend>
+
+                        <div class="settings-checkbox-grid">
+                          <label>
+                            <input
+                              id="agent-settings-verify-diff"
+                              type="checkbox"
+                            />
+                            git.diff
+                          </label>
+                          <label>
+                            <input
+                              id="agent-settings-verify-diagnostics"
+                              type="checkbox"
+                            />
+                            diagnostics
+                          </label>
+                          <label>
+                            <input
+                              id="agent-settings-verify-preview"
+                              type="checkbox"
+                            />
+                            browser.preview
+                          </label>
+                          <label>
+                            <input
+                              id="agent-settings-verify-tests"
+                              type="checkbox"
+                            />
+                            tests.run
+                          </label>
+                        </div>
+
+                        <label>
+                          Test script
+                          <input
+                            id="agent-settings-test-script"
+                            placeholder="test, lint, check-types"
+                          />
+                        </label>
+                      </fieldset>
+
+                      <div class="settings-actions">
+                        <button type="submit">
+                          <span class="codicon codicon-save"></span>
+                          Save agent settings
+                        </button>
+                      </div>
+                    </form>
                   </section>
 
                   <section
@@ -413,6 +530,7 @@ export function renderSettingsHub(): string {
                       <label><input type="checkbox" name="capabilities" value="reasoning" /> reasoning</label>
                       <label><input type="checkbox" name="capabilities" value="tool-use" /> tool-use</label>
                       <label><input type="checkbox" name="capabilities" value="vision" /> vision</label>
+                      <label><input type="checkbox" name="capabilities" value="embedding" /> embedding</label>
                     </div>
                   </fieldset>
 

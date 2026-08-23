@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { ModelCapability, ModelProfile } from "./modelRegistry";
 
-const CONFIG_SECTION = "nextdev";
+const CONFIG_SECTION = "nav";
 const MODELS_CONFIG_KEY = "models";
 
 export interface UserModelProfile extends ModelProfile {

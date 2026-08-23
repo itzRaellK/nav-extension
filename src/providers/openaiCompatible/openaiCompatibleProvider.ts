@@ -5,6 +5,7 @@ import {
   AIChatRequest,
   AIChatResponse,
   NativeToolCallingUnsupportedError,
+  normalizeOpenAICompatibleError,
 } from "../aiProvider";
 import { ModelProfile } from "../../core/modelRegistry";
 import {
@@ -66,6 +67,12 @@ export class OpenAICompatibleProvider implements AIProvider {
       if (request.tools?.length && isUnsupportedToolRequest(error)) {
         throw new NativeToolCallingUnsupportedError(
           `${this.modelProfile.label} does not support native tool calling through this endpoint.`,
+          {
+            provider: this.modelProfile.provider,
+            model: this.modelProfile.id,
+            statusCode: getErrorStatus(error),
+            cause: error,
+          },
         );
       }
 
@@ -92,31 +99,25 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 
   private normalizeProviderError(error: unknown, timeoutMs: number): Error {
-    if (error instanceof Error) {
-      if (/abort|cancel/i.test(error.name) || /abort|cancel/i.test(error.message)) {
-        return new Error("Request canceled.");
-      }
-
-      if (/timeout|timed out/i.test(error.message)) {
-        return new Error(
-          `${this.modelProfile.label} timed out after ${Math.round(
-            timeoutMs / 1000,
-          )}s.`,
-        );
-      }
-
-      return error;
-    }
-
-    return new Error(`${this.modelProfile.label} request failed.`);
+    return normalizeOpenAICompatibleError(error, {
+      provider: this.modelProfile.provider,
+      model: this.modelProfile.id,
+      label: this.modelProfile.label,
+      timeoutMs,
+    });
   }
 }
 
 function isUnsupportedToolRequest(error: unknown): boolean {
-  const status = (error as { status?: unknown } | undefined)?.status;
+  const status = getErrorStatus(error);
   const message = error instanceof Error ? error.message : String(error);
   return (
     (status === 400 || status === 404 || status === 422) &&
     /tool|function|parallel_tool_calls|tool_choice/i.test(message)
   );
+}
+
+function getErrorStatus(error: unknown): number | undefined {
+  const status = (error as { status?: unknown } | undefined)?.status;
+  return typeof status === "number" ? status : undefined;
 }

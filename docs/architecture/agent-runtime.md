@@ -1,0 +1,171 @@
+# Agent Runtime
+
+Status: active
+Updated: 2026-08-23
+
+## Purpose
+
+Document the current agent runtime: how Nav investigates, edits, validates and explains changes in a workspace.
+
+## Scope
+
+This file owns runtime behavior and safety boundaries. The final delivery checklist lives in [`../product/roadmap-to-codex-like.md`](../product/roadmap-to-codex-like.md).
+
+## Current State
+
+Nav already has a real agent loop. It can read the workspace, create/edit/rename/delete files, run approved commands, inspect Git/diagnostics, verify a run and keep a working record of what happened.
+
+Implemented runtime pieces:
+
+- `AgentConversationRunner`
+- `AgentRuntime`
+- `AgentToolRegistry`
+- `NativeAgentTurnDriver`
+- `JsonAgentTurnDriver` fallback
+- workspace read tools
+- workspace write tools
+- `terminal.run`
+- `tests.run`
+- `git.status`
+- `git.diff`
+- `diagnostics.get`
+- `navbrain.search`
+- `AgentVerifier`
+- `AgentUndo`
+- working set tracking
+- read reuse by SHA
+- command policy
+- autonomy presets
+- ProjectMemory integration
+- activity feed events
+- run metrics and performance trace
+
+## Runtime Flow
+
+```text
+user task
+  -> intent resolves to agent
+  -> context package is prepared
+  -> AgentConversationRunner owns the agent conversation flow
+  -> structured plan is prepared when autonomy asks for it
+  -> model receives available tools
+  -> model chooses one tool or final answer
+  -> runtime validates and executes the tool
+  -> observation returns to the model
+  -> loop continues within limits
+  -> verifier runs after edits
+  -> bounded correction runs once when verification fails
+  -> reviewer pass runs when changed work is not already failing verification
+  -> final answer summarizes work and validation
+```
+
+## Tool Surface
+
+Read and discovery:
+
+- `workspace.listFiles`
+- `workspace.searchText`
+- `workspace.readFile`
+- `workspace.readRange`
+- `navbrain.search`
+
+Write:
+
+- `workspace.createFile`
+- `workspace.applyPatch`
+- `workspace.renameFile`
+- `workspace.deleteFile`
+
+Validation and repo state:
+
+- `diagnostics.get`
+- `git.status`
+- `git.diff`
+- `terminal.run`
+- `tests.run`
+- `browser.preview`
+
+## Safety Rules
+
+- The model never receives direct filesystem, shell or VS Code API access.
+- Every tool is registered with a schema and risk level.
+- Workspace writes stay inside the workspace.
+- Writes create undo actions.
+- Destructive actions require explicit approval.
+- Terminal commands are governed by `nav.agent.commands.*`.
+- Repeated identical calls are bounded.
+- Tool observations are size-limited and carry provenance.
+- Cancellation uses the same `AbortSignal` through model calls, tool waits and approval waits.
+
+## Autonomy
+
+Supported presets:
+
+- `Ask`: edits and risky actions require user approval.
+- `Auto Edit`: safe edits can proceed within policy.
+- `Plan Only`: the agent plans and inspects without writing.
+
+These presets are policy inputs. They do not bypass workspace boundaries, destructive confirmations or command restrictions.
+
+Settings Hub exposes default autonomy, terminal/package allowlists, unlisted command behavior and verifier policy. The same values are backed by `nav.agent.*` settings, so the visual controls and VS Code settings remain one source of truth.
+
+## Planning
+
+In `Ask` and `Plan Only`, Nav creates a structured `AgentPlan` before `AgentRuntime` starts. The plan is shown in the activity feed, preserved in the execution receipt and injected into runtime context as guidance for the model.
+
+Planner failure does not block the task unless the request was canceled. Nav falls back to a conservative plan that tells the agent to inspect files, apply focused changes, run verifier checks and review the diff.
+
+## Verification
+
+`AgentVerifier` runs after completed agent runs with changed files. The current chat flow can use:
+
+- `git.diff`
+- `diagnostics.get`
+- `tests.run`
+- `browser.preview`
+
+The verifier result is shown in the activity feed and recorded in the performance trace. When verification fails, Nav sends the report back to the agent for one bounded correction attempt, verifies the merged result again and keeps a combined undo plan.
+
+For frontend work, `browser.preview` opens a VS Code webview preview for changed HTML files and checks local linked assets. The verifier can run it automatically for changed `.html`/`.htm` files when enabled in Settings Hub.
+
+## Review Pass
+
+After a changed run passes or skips verification, Nav can run a bounded reviewer/debugger pass. This pass is read-only: it reviews the original goal, final response, changed files, verifier output and recent tool evidence, then returns structured findings.
+
+Concrete findings are appended to the final answer and recorded in the inspectable run history. If verification is already failing, Nav skips this pass because the autocorrection loop owns recovery from verifier failures.
+
+## Memory And Trace
+
+Each run can record:
+
+- files read and changed;
+- tool sequence;
+- commands executed;
+- approvals;
+- diagnostics and Git signals;
+- NavBrain queries;
+- reused reads by SHA;
+- verification status;
+- review findings;
+- metrics such as duration, tool calls, failures and loop prevention.
+
+Completed run summaries are written to ProjectMemory when useful, so future tasks do not depend only on the current chat window.
+
+The completed activity receipt also exposes an inspectable run snapshot with tools, files, commands, repository signals, verifier report, metrics and undo availability.
+
+## E2E Evidence
+
+Validated local flows:
+
+- `qwen3-coder:30b` completed a real edit flow with `workspace.readFile -> workspace.applyPatch -> final`.
+- `qwen3-coder:30b` completed the LAN CS2 landing page creation flow with `workspace.createFile` for `index.html`, `styles.css` and `script.js`, followed by `AgentVerifier`.
+
+Historical model matrix and timings are in [`../diagnostics/agent-model-matrix.md`](../diagnostics/agent-model-matrix.md).
+
+## Open Work
+
+Runtime work that still belongs to the foundation:
+
+- None.
+
+The authoritative checklist is [`../product/roadmap-to-codex-like.md`](../product/roadmap-to-codex-like.md).

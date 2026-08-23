@@ -1,3 +1,5 @@
+import type { AIProviderErrorCategory } from "../../providers/aiProvider";
+
 export type AgentRunStatus =
   | "completed"
   | "canceled"
@@ -5,11 +7,14 @@ export type AgentRunStatus =
   | "failed";
 
 export type AgentToolRisk = "read" | "write" | "execute" | "destructive";
+export type AgentAutonomyPreset = "ask" | "autoEdit" | "planOnly";
 
 export type AgentActivityKind =
   | "routing"
   | "retrieval"
   | "context"
+  | "planning"
+  | "review"
   | "inference"
   | "tool"
   | "edit"
@@ -66,6 +71,7 @@ export interface AgentToolResult {
   content: string;
   isError?: boolean;
   metadata?: Record<string, unknown>;
+  undoActions?: AgentUndoAction[];
 }
 
 export interface AgentTool extends AgentToolDescriptor {
@@ -100,6 +106,54 @@ export interface AgentStep {
   completedAt: string;
 }
 
+export interface AgentWorkingSetFile {
+  path: string;
+  operation: "read" | "created" | "modified" | "renamed" | "deleted";
+  sha256?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface AgentWorkingSetCommand {
+  tool: "terminal.run" | "tests.run";
+  command?: string;
+  args?: string[];
+  script?: string;
+  exitCode?: number | null;
+  timedOut?: boolean;
+}
+
+export interface AgentWorkingSet {
+  files: AgentWorkingSetFile[];
+  navBrainQueries: string[];
+  git: {
+    statusRead: boolean;
+    diffRead: boolean;
+  };
+  diagnostics: {
+    read: boolean;
+    count: number;
+  };
+  commands: AgentWorkingSetCommand[];
+}
+
+export type AgentUndoAction =
+  | {
+      type: "writeFile";
+      path: string;
+      content: string;
+      expectedSha256?: string;
+    }
+  | {
+      type: "deleteFile";
+      path: string;
+    }
+  | {
+      type: "renameFile";
+      from: string;
+      to: string;
+    };
+
 export interface AgentTurnRequest {
   runId: string;
   goal: string;
@@ -119,6 +173,7 @@ export interface AgentRunRequest {
   context?: string;
   signal?: AbortSignal;
   maxSteps?: number;
+  autonomy?: AgentAutonomyPreset;
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,
@@ -130,4 +185,38 @@ export interface AgentRunResult {
   status: AgentRunStatus;
   content: string;
   steps: AgentStep[];
+  workingSet: AgentWorkingSet;
+  undoPlan: AgentUndoAction[];
+  failure?: AgentRunFailure;
+  metrics?: AgentRunMetrics;
+}
+
+export interface AgentRunFailure {
+  source: "provider" | "runtime";
+  message: string;
+  providerCategory?: AIProviderErrorCategory;
+  provider?: string;
+  model?: string;
+  statusCode?: number;
+  retryAfterMs?: number;
+}
+
+export interface AgentRunMetrics {
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  maxSteps: number;
+  modelDecisions: number;
+  toolCalls: number;
+  failedToolCalls: number;
+  repeatedToolLoopStops: number;
+  approvalRequests: number;
+  approvedApprovals: number;
+  deniedApprovals: number;
+  autoApprovals: number;
+  reusedReadObservations: number;
+  providerErrorCategory?: AIProviderErrorCategory;
+  providerErrorStatusCode?: number;
+  providerRetryAfterMs?: number;
+  providerRetryCount?: number;
 }

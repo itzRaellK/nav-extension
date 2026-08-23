@@ -15,12 +15,14 @@ import {
   JsonAgentTurnDriver,
   parseAgentDecision,
 } from "./jsonAgentTurnDriver";
+import { getCurrentDatePrompt } from "./agentPromptTime";
 
 const MAX_CONTEXT_CHARS = 40_000;
 const MAX_OBSERVATION_CHARS = 30_000;
 
 export class NativeAgentTurnDriver implements AgentTurnDriver {
   private fallbackOnly = false;
+  private readonly pendingToolCalls: AIToolCall[] = [];
 
   constructor(
     private readonly provider: AIProvider,
@@ -30,6 +32,17 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
   ) {}
 
   async decide(request: AgentTurnRequest): Promise<AgentDecision> {
+    const pendingToolCall = this.pendingToolCalls.shift();
+
+    if (pendingToolCall) {
+      return {
+        type: "tool",
+        name: pendingToolCall.name,
+        input: pendingToolCall.input,
+        callId: pendingToolCall.id,
+      };
+    }
+
     if (this.fallbackOnly || !providerSupports(this.provider, "nativeTools")) {
       return this.fallback.decide(request);
     }
@@ -43,18 +56,14 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
           inputSchema: tool.inputSchema,
         })),
         toolChoice: "auto",
+        parallelToolCalls: false,
         signal: request.signal,
       });
-
-      if ((response.toolCalls?.length ?? 0) > 1) {
-        throw new Error(
-          "The model returned multiple tool calls in one step, but Nav currently executes one tool per step.",
-        );
-      }
 
       const toolCall = response.toolCalls?.[0];
 
       if (toolCall) {
+        this.pendingToolCalls.push(...(response.toolCalls ?? []).slice(1));
         return {
           type: "tool",
           name: toolCall.name,
@@ -99,6 +108,7 @@ export function buildNativeAgentMessages(
       role: "system",
       content: [
         "You are Nav's repository agent.",
+        getCurrentDatePrompt(),
         "Choose exactly one next action: call one declared tool or return the final answer.",
         "Never describe a tool call instead of making it. Never invent tool observations.",
         "Repository references are discovery hints. Read real files before treating their content as confirmed.",

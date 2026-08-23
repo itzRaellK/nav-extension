@@ -3,13 +3,10 @@ import {
   resolveConversationWorkflow,
   resolveRoutedIntent,
 } from "../core/conversationWorkflow";
-import { ModelRouter } from "../core/modelRouter";
 
 suite("Conversation workflow", () => {
   test("routes repository tool requests to Agent in Auto mode", () => {
-    const intent = new ModelRouter().detectIntent(
-      "Use as ferramentas do workspace. Leia o package.json.",
-    );
+    const intent = "agent";
 
     assert.strictEqual(intent, "agent");
     assert.strictEqual(resolveRoutedIntent("auto", intent), "agent");

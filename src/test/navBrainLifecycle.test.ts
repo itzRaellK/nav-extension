@@ -45,6 +45,18 @@ suite("NavBrain live lifecycle", () => {
       isNavBrainIndexablePath("node_modules/package/index.ts"),
       false,
     );
+    assert.strictEqual(
+      isNavBrainIndexablePath(".tmp/User/globalStorage/navbrain-index.json"),
+      false,
+    );
+    assert.strictEqual(
+      isNavBrainIndexablePath(".nav-agent-e2e/run/file.ts"),
+      false,
+    );
+    assert.strictEqual(
+      isNavBrainIndexablePath(".vscode/settings.json"),
+      false,
+    );
     assert.strictEqual(isNavBrainIndexablePath("assets/logo.png"), false);
   });
 
@@ -105,7 +117,7 @@ suite("NavBrain live lifecycle", () => {
     const storageUri = vscode.Uri.file(
       path.join(
         os.tmpdir(),
-        `nextdev-navbrain-test-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        `nav-navbrain-test-${Date.now()}-${Math.random().toString(16).slice(2)}`,
       ),
     );
     const cacheTtlMs = 250;
@@ -161,6 +173,43 @@ suite("NavBrain live lifecycle", () => {
         useTrash: false,
       });
     }
+  });
+
+  test("clears persisted NavBrain index and vector files", async () => {
+    const storageUri = vscode.Uri.file(
+      path.join(
+        os.tmpdir(),
+        `nav-navbrain-clear-test-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      ),
+    );
+    const store = new NavBrainStore(storageUri);
+    const index = createNavBrainIndex("workspace", [
+      chunk("file:///workspace/src/file.ts", "src/file.ts", "content"),
+    ]);
+    const vectorIndex: NavBrainVectorIndex = {
+      manifest: {
+        schemaVersion: 1,
+        indexedAt: new Date().toISOString(),
+        embeddingProvider: "ollama",
+        embeddingModel: "test-embedding",
+        endpoint: "http://localhost:11434",
+        dimension: 2,
+        chunkIds: [index.chunks[0].id],
+      },
+      vectors: new Float32Array([0.5, 0.5]),
+    };
+
+    await store.save(index);
+    await store.saveVectors(vectorIndex);
+    assert.ok(await store.load());
+    assert.strictEqual(await store.getVectorState(index), "readable");
+
+    await store.clear();
+
+    assert.strictEqual(await store.load(), undefined);
+    assert.strictEqual(await store.hasVectorFiles(), false);
+
+    await store.clear();
   });
 });
 

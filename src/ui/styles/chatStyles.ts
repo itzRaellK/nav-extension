@@ -478,10 +478,60 @@ export function renderChatStyles(): string {
                 color: var(--vscode-notificationsWarningIcon-foreground, #cca700);
             }
 
+            .chat-activity--provider-failure .chat-activity__header-icon,
+            .chat-activity--rate-limit .chat-activity__header-icon {
+                color: var(--vscode-notificationsWarningIcon-foreground, #cca700);
+            }
+
             .chat-activity-receipt {
                 width: 100%;
                 margin-top: 7px;
                 color: var(--vscode-descriptionForeground);
+            }
+
+            .chat-activity-receipt__summary {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 4px;
+                margin-bottom: 4px;
+            }
+
+            .chat-activity-receipt__chip {
+                display: inline-flex;
+                align-items: center;
+                max-width: 100%;
+                gap: 4px;
+                padding: 2px 6px;
+                border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+                border-radius: 999px;
+                color: var(--vscode-descriptionForeground);
+                background: var(--vscode-editorWidget-background);
+                font-size: 10px;
+                line-height: 1.2;
+            }
+
+            .chat-activity-receipt__chip .codicon {
+                font-size: 10px;
+            }
+
+            .chat-activity-receipt__chip--success {
+                border-color: color-mix(in srgb, var(--vscode-testing-iconPassed, #73c991) 55%, transparent);
+                color: var(--vscode-testing-iconPassed, #73c991);
+            }
+
+            .chat-activity-receipt__chip--danger {
+                border-color: color-mix(in srgb, var(--vscode-errorForeground) 55%, transparent);
+                color: var(--vscode-errorForeground);
+            }
+
+            .chat-activity-receipt__chip--warning {
+                border-color: color-mix(in srgb, var(--vscode-notificationsWarningIcon-foreground, #cca700) 55%, transparent);
+                color: var(--vscode-notificationsWarningIcon-foreground, #cca700);
+            }
+
+            .chat-activity-receipt__chip--info {
+                border-color: color-mix(in srgb, var(--vscode-textLink-foreground) 45%, transparent);
+                color: var(--vscode-textLink-foreground);
             }
 
             .chat-activity-receipt__trigger {
@@ -506,6 +556,24 @@ export function renderChatStyles(): string {
                 font-size: 11px;
             }
 
+            .chat-activity-receipt__undo {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                margin-left: 8px;
+                padding: 2px 0;
+                border: 0;
+                color: var(--vscode-textLink-foreground);
+                background: transparent;
+                font: inherit;
+                font-size: 10px;
+                cursor: pointer;
+            }
+
+            .chat-activity-receipt__undo:hover {
+                color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground));
+            }
+
             .chat-activity-receipt__details {
                 max-width: 560px;
                 margin-top: 4px;
@@ -521,6 +589,203 @@ export function renderChatStyles(): string {
 
             .chat-activity-receipt__details .chat-activity__steps {
                 padding: 0;
+            }
+
+            .agent-plan {
+                margin: 7px 0 4px;
+                padding: 8px;
+                border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+                border-radius: 7px;
+                background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+            }
+
+            .agent-plan__header {
+                display: grid;
+                grid-template-columns: 16px minmax(0, 1fr);
+                gap: 7px;
+                align-items: start;
+            }
+
+            .agent-plan__icon {
+                margin-top: 1px;
+                color: var(--vscode-textLink-foreground);
+                font-size: 13px;
+            }
+
+            .agent-plan__copy {
+                min-width: 0;
+            }
+
+            .agent-plan h3,
+            .agent-plan__section h4 {
+                margin: 0 0 5px;
+                color: var(--vscode-foreground);
+                font-size: 11px;
+                font-weight: 600;
+                line-height: 1.25;
+            }
+
+            .agent-plan__section {
+                margin-top: 7px;
+            }
+
+            .agent-plan__section h4 {
+                display: flex;
+                align-items: center;
+                gap: 5px;
+                margin-bottom: 3px;
+                color: var(--vscode-descriptionForeground);
+            }
+
+            .agent-plan__summary {
+                margin: 0 0 6px;
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+                line-height: 1.35;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-plan__list {
+                margin: 0;
+                padding-left: 16px;
+            }
+
+            .agent-plan__list li {
+                margin: 3px 0;
+                color: var(--vscode-foreground);
+                font-size: 10px;
+                line-height: 1.35;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-plan__meta {
+                display: flex;
+                flex-direction: column;
+                gap: 3px;
+                margin-top: 7px;
+                padding-top: 6px;
+                border-top: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+            }
+
+            .agent-plan__meta span {
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+                line-height: 1.3;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-run-history {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                margin-top: 8px;
+                padding-top: 8px;
+                border-top: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+            }
+
+            .agent-run-history__summary {
+                color: var(--vscode-foreground);
+                font-size: 11px;
+                font-weight: 600;
+                line-height: 1.3;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-run-history__card {
+                padding: 7px;
+                border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+                border-radius: 6px;
+                background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+            }
+
+            .agent-run-history__card--success {
+                border-color: color-mix(in srgb, var(--vscode-testing-iconPassed, #73c991) 45%, var(--vscode-widget-border, var(--vscode-input-border)));
+            }
+
+            .agent-run-history__card--warning {
+                border-color: color-mix(in srgb, var(--vscode-notificationsWarningIcon-foreground, #cca700) 55%, var(--vscode-widget-border, var(--vscode-input-border)));
+            }
+
+            .agent-run-history__card--danger {
+                border-color: color-mix(in srgb, var(--vscode-errorForeground) 55%, var(--vscode-widget-border, var(--vscode-input-border)));
+            }
+
+            .agent-run-history__card-heading {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                margin-bottom: 4px;
+                color: var(--vscode-foreground);
+                font-size: 11px;
+            }
+
+            .agent-run-history__card-heading span {
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+            }
+
+            .agent-run-history__card p,
+            .agent-run-history__card li {
+                margin: 2px 0;
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+                line-height: 1.35;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-run-history__card ul {
+                margin: 4px 0 0;
+                padding-left: 15px;
+            }
+
+            .agent-run-history__section h3 {
+                margin: 0 0 4px;
+                color: var(--vscode-foreground);
+                font-size: 11px;
+                font-weight: 600;
+                line-height: 1.2;
+            }
+
+            .agent-run-history__section ul {
+                margin: 0;
+                padding-left: 16px;
+            }
+
+            .agent-run-history__section li,
+            .agent-run-history__empty {
+                margin: 2px 0;
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+                line-height: 1.35;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-run-history__tool {
+                margin: 4px 0;
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+            }
+
+            .agent-run-history__tool summary {
+                color: var(--vscode-foreground);
+                cursor: pointer;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-run-history__tool pre {
+                max-height: 180px;
+                margin: 5px 0;
+                padding: 7px;
+                overflow: auto;
+                border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+                border-radius: 5px;
+                color: var(--vscode-editor-foreground);
+                background: var(--vscode-textCodeBlock-background, var(--vscode-editor-background));
+                font-family: var(--vscode-editor-font-family);
+                font-size: 10px;
+                line-height: 1.4;
+                white-space: pre;
             }
 
             .chat-approval {
@@ -555,6 +820,41 @@ export function renderChatStyles(): string {
                 font-size: 12px;
             }
 
+            .chat-approval__meta {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 4px;
+                margin-top: 7px;
+            }
+
+            .chat-approval__chip {
+                display: inline-flex;
+                align-items: center;
+                max-width: 100%;
+                padding: 2px 6px;
+                overflow: hidden;
+                border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+                border-radius: 999px;
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+                line-height: 1.2;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .chat-approval__chip--write {
+                color: var(--vscode-textLink-foreground);
+            }
+
+            .chat-approval__chip--destructive {
+                border-color: var(--vscode-errorForeground);
+                color: var(--vscode-errorForeground);
+            }
+
+            .chat-approval__chip--file {
+                max-width: 180px;
+            }
+
             .chat-approval__diff {
                 max-height: 240px;
                 margin: 9px 0;
@@ -574,6 +874,12 @@ export function renderChatStyles(): string {
                 min-width: max-content;
                 padding: 0 7px;
                 white-space: pre;
+            }
+
+            .chat-approval__diff-truncated {
+                margin: -4px 0 8px;
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
             }
 
             .chat-approval__diff-line--added {
@@ -760,12 +1066,15 @@ export function renderChatStyles(): string {
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
+                gap: 4px;
                 margin-top: 6px;
             }
 
             .chat-input__actions {
                 display: flex;
                 align-items: center;
+                flex: 1 1 auto;
+                flex-wrap: wrap;
                 gap: 2px;
                 min-width: 0;
             }
@@ -792,7 +1101,9 @@ export function renderChatStyles(): string {
                 background: var(--vscode-toolbar-hoverBackground);
             }
 
-            .chat-input__mode-toggle {
+            .chat-input__mode-toggle,
+            .chat-input__runtime-toggle,
+            .chat-input__autonomy-toggle {
                 display: inline-flex;
                 align-items: center;
                 gap: 4px;
@@ -808,12 +1119,16 @@ export function renderChatStyles(): string {
                 cursor: pointer;
             }
 
-            .chat-input__mode-toggle:hover {
+            .chat-input__mode-toggle:hover,
+            .chat-input__runtime-toggle:hover,
+            .chat-input__autonomy-toggle:hover {
                 color: var(--vscode-foreground);
                 background: var(--vscode-toolbar-hoverBackground);
             }
 
-            .chat-input__mode-toggle:focus-visible {
+            .chat-input__mode-toggle:focus-visible,
+            .chat-input__runtime-toggle:focus-visible,
+            .chat-input__autonomy-toggle:focus-visible {
                 border-color: var(--vscode-focusBorder);
                 outline: none;
             }
@@ -821,6 +1136,26 @@ export function renderChatStyles(): string {
             .chat-input__mode-toggle[data-mode="agent"] {
                 color: var(--vscode-button-foreground);
                 background: var(--vscode-button-background);
+            }
+
+            .chat-input__runtime-toggle[data-runtime="cloud"] {
+                color: var(--vscode-button-foreground);
+                background: var(--vscode-button-secondaryBackground);
+            }
+
+            .chat-input__runtime-toggle[data-runtime="local"] {
+                color: var(--vscode-button-foreground);
+                background: var(--vscode-button-background);
+            }
+
+            .chat-input__autonomy-toggle[data-autonomy="autoEdit"] {
+                color: var(--vscode-button-foreground);
+                background: var(--vscode-button-background);
+            }
+
+            .chat-input__autonomy-toggle[data-autonomy="planOnly"] {
+                color: var(--vscode-button-secondaryForeground);
+                background: var(--vscode-button-secondaryBackground);
             }
 
             .chat-input__model-picker {
@@ -833,7 +1168,7 @@ export function renderChatStyles(): string {
                 display: inline-flex;
                 align-items: center;
                 gap: 5px;
-                max-width: min(156px, 34vw);
+                max-width: min(156px, 42vw);
                 height: 24px;
                 padding: 0 6px;
                 overflow: hidden;
@@ -972,8 +1307,10 @@ export function renderChatStyles(): string {
                 display: flex;
                 align-items: center;
                 justify-content: center;
+                flex: 0 0 24px;
                 width: 24px;
                 height: 24px;
+                margin-left: auto;
                 padding: 0;
                 border: 0;
                 border-radius: 50%;
@@ -985,6 +1322,50 @@ export function renderChatStyles(): string {
 
             .chat-input__send:hover {
                 background: var(--vscode-button-hoverBackground);
+            }
+
+            @media (max-width: 340px) {
+                .chat-input {
+                    margin: 0 8px 8px;
+                    padding: 8px;
+                }
+
+                .chat-input__footer {
+                    align-items: flex-end;
+                }
+
+                .chat-input__actions {
+                    row-gap: 3px;
+                }
+
+                .chat-input__mode-toggle,
+                .chat-input__runtime-toggle,
+                .chat-input__autonomy-toggle,
+                .chat-input__model-trigger {
+                    width: 24px;
+                    min-width: 24px;
+                    padding: 0;
+                    justify-content: center;
+                    gap: 0;
+                }
+
+                #chat-mode-label,
+                #chat-runtime-label,
+                #chat-autonomy-label,
+                .chat-input__model-current,
+                .chat-input__model-trigger .codicon-chevron-up {
+                    display: none;
+                }
+
+                .chat-input__model-picker {
+                    flex: 0 0 24px;
+                }
+
+                .chat-model-menu {
+                    left: auto;
+                    right: 0;
+                    width: min(260px, calc(100vw - 24px));
+                }
             }
 
             .settings-hub {
@@ -1466,9 +1847,9 @@ export function renderChatStyles(): string {
             }
 
             .settings-form-grid input,
-            .settings-form-grid select {
+            .settings-form-grid select,
+            .settings-form-grid textarea {
                 width: 100%;
-                min-height: 28px;
                 padding: 4px 7px;
                 border: 1px solid var(--vscode-input-border);
                 border-radius: 5px;
@@ -1477,6 +1858,18 @@ export function renderChatStyles(): string {
                 font: inherit;
                 font-size: 12px;
                 box-sizing: border-box;
+            }
+
+            .settings-form-grid input,
+            .settings-form-grid select {
+                min-height: 28px;
+            }
+
+            .settings-form-grid textarea {
+                min-height: 92px;
+                resize: vertical;
+                font-family: var(--vscode-editor-font-family);
+                line-height: 1.35;
             }
 
             .settings-context-form {

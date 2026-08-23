@@ -64,6 +64,45 @@ export interface AIProvider {
   warmup?(signal?: AbortSignal): Promise<void>;
 }
 
+export type AIProviderErrorCategory =
+  | "rate_limit"
+  | "timeout"
+  | "auth"
+  | "network"
+  | "unsupported_tools"
+  | "empty_response"
+  | "canceled"
+  | "unknown";
+
+export interface AIProviderErrorOptions {
+  category: AIProviderErrorCategory;
+  message: string;
+  provider?: string;
+  model?: string;
+  statusCode?: number;
+  retryAfterMs?: number;
+  cause?: unknown;
+}
+
+export class AIProviderError extends Error {
+  readonly category: AIProviderErrorCategory;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly statusCode?: number;
+  readonly retryAfterMs?: number;
+
+  constructor(options: AIProviderErrorOptions) {
+    super(options.message);
+    this.name = "AIProviderError";
+    this.category = options.category;
+    this.provider = options.provider;
+    this.model = options.model;
+    this.statusCode = options.statusCode;
+    this.retryAfterMs = options.retryAfterMs;
+    this.cause = options.cause;
+  }
+}
+
 export function providerSupports(
   provider: AIProvider,
   capability: AIProviderCapability,
@@ -81,9 +120,220 @@ export function providerSupports(
   return false;
 }
 
-export class NativeToolCallingUnsupportedError extends Error {
-  constructor(message: string) {
-    super(message);
+export class NativeToolCallingUnsupportedError extends AIProviderError {
+  constructor(
+    message: string,
+    options: Omit<
+      AIProviderErrorOptions,
+      "category" | "message"
+    > = {},
+  ) {
+    super({
+      ...options,
+      category: "unsupported_tools",
+      message,
+    });
     this.name = "NativeToolCallingUnsupportedError";
   }
+}
+
+export function isAIProviderError(error: unknown): error is AIProviderError {
+  return error instanceof AIProviderError;
+}
+
+export function createAIProviderError(
+  options: AIProviderErrorOptions,
+): AIProviderError {
+  return new AIProviderError(options);
+}
+
+export function normalizeOpenAICompatibleError(
+  error: unknown,
+  options: {
+    provider: string;
+    model: string;
+    label: string;
+    timeoutMs: number;
+  },
+): AIProviderError {
+  if (isAIProviderError(error)) {
+    return error;
+  }
+
+  const message = getErrorMessage(error);
+  const statusCode = getErrorStatusCode(error, message);
+  const retryAfterMs = getRetryAfterMs(error);
+
+  if (isCanceledError(error, message)) {
+    return createAIProviderError({
+      category: "canceled",
+      message: "Request canceled.",
+      provider: options.provider,
+      model: options.model,
+      statusCode,
+      cause: error,
+    });
+  }
+
+  if (statusCode === 429 || /too many requests|rate limit/i.test(message)) {
+    return createAIProviderError({
+      category: "rate_limit",
+      message: retryAfterMs
+        ? `${options.label} hit a provider rate limit. Retry after ${Math.ceil(
+            retryAfterMs / 1000,
+          )}s.`
+        : `${options.label} hit a provider rate limit.`,
+      provider: options.provider,
+      model: options.model,
+      statusCode: statusCode ?? 429,
+      retryAfterMs,
+      cause: error,
+    });
+  }
+
+  if (statusCode === 401 || statusCode === 403) {
+    return createAIProviderError({
+      category: "auth",
+      message: `${options.label} authentication failed. Check the provider API key and access for this model.`,
+      provider: options.provider,
+      model: options.model,
+      statusCode,
+      cause: error,
+    });
+  }
+
+  if (/timeout|timed out/i.test(message)) {
+    return createAIProviderError({
+      category: "timeout",
+      message: `${options.label} timed out after ${Math.round(
+        options.timeoutMs / 1000,
+      )}s.`,
+      provider: options.provider,
+      model: options.model,
+      statusCode,
+      cause: error,
+    });
+  }
+
+  if (/fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|network/i.test(message)) {
+    return createAIProviderError({
+      category: "network",
+      message: `${options.label} provider endpoint is not reachable.`,
+      provider: options.provider,
+      model: options.model,
+      statusCode,
+      cause: error,
+    });
+  }
+
+  return createAIProviderError({
+    category: "unknown",
+    message,
+    provider: options.provider,
+    model: options.model,
+    statusCode,
+    cause: error,
+  });
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  return typeof error === "string" && error
+    ? error
+    : "Provider request failed.";
+}
+
+function isCanceledError(error: unknown, message: string): boolean {
+  return (
+    (error instanceof Error && /abort|cancel/i.test(error.name)) ||
+    /abort|cancel/i.test(message)
+  );
+}
+
+function getErrorStatusCode(
+  error: unknown,
+  message: string,
+): number | undefined {
+  const directStatus = getNumberProperty(error, "status") ??
+    getNumberProperty(error, "statusCode");
+
+  if (directStatus) {
+    return directStatus;
+  }
+
+  const match = message.match(/\b([1-5]\d{2})\b/);
+  return match ? Number(match[1]) : undefined;
+}
+
+function getRetryAfterMs(error: unknown): number | undefined {
+  const headers = getObjectProperty(error, "headers");
+  const retryAfter = getHeaderValue(headers, "retry-after");
+  const retryAfterMs = getNumberProperty(error, "retryAfterMs");
+
+  if (retryAfterMs) {
+    return retryAfterMs;
+  }
+
+  if (!retryAfter) {
+    return undefined;
+  }
+
+  const seconds = Number(retryAfter);
+
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return seconds * 1000;
+  }
+
+  const dateMs = Date.parse(retryAfter);
+  return Number.isFinite(dateMs)
+    ? Math.max(0, dateMs - Date.now())
+    : undefined;
+}
+
+function getNumberProperty(object: unknown, key: string): number | undefined {
+  if (!object || typeof object !== "object") {
+    return undefined;
+  }
+
+  const value = (object as Record<string, unknown>)[key];
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
+function getObjectProperty(
+  object: unknown,
+  key: string,
+): Record<string, unknown> | undefined {
+  if (!object || typeof object !== "object") {
+    return undefined;
+  }
+
+  const value = (object as Record<string, unknown>)[key];
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function getHeaderValue(
+  headers: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  if (!headers) {
+    return undefined;
+  }
+
+  const getter = headers.get;
+
+  if (typeof getter === "function") {
+    const value = getter.call(headers, key);
+    return typeof value === "string" && value ? value : undefined;
+  }
+
+  const value = headers[key] ?? headers[key.toLowerCase()] ??
+    headers[key.toUpperCase()];
+  return typeof value === "string" && value ? value : undefined;
 }

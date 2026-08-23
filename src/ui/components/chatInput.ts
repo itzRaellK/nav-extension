@@ -59,6 +59,30 @@ export function renderChatInput(): string {
                         <span id="chat-mode-label">Auto</span>
                     </button>
 
+                    <button
+                        id="chat-runtime-toggle"
+                        class="chat-input__runtime-toggle"
+                        type="button"
+                        data-runtime="any"
+                        title="Current runtime: Any. Click for Cloud"
+                        aria-label="Current runtime: Any. Switch to Cloud"
+                    >
+                        <span class="codicon codicon-layers"></span>
+                        <span id="chat-runtime-label">Any</span>
+                    </button>
+
+                    <button
+                        id="chat-autonomy-toggle"
+                        class="chat-input__autonomy-toggle"
+                        type="button"
+                        data-autonomy="ask"
+                        title="Current autonomy: Ask. Click for Auto Edit"
+                        aria-label="Current autonomy: Ask. Switch to Auto Edit"
+                    >
+                        <span class="codicon codicon-shield"></span>
+                        <span id="chat-autonomy-label">Ask</span>
+                    </button>
+
                     <div
                         id="chat-model-picker"
                         class="chat-input__model-picker"

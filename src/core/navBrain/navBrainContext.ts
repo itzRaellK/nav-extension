@@ -1,17 +1,22 @@
 import * as vscode from "vscode";
-import { NavBrainOllamaEmbeddingProvider } from "./navBrainEmbeddings";
 import { NavBrainSemanticSearch } from "./navBrainSemanticSearch";
 import { NavBrainSearch } from "./navBrainSearch";
 import { NavBrainStore } from "./navBrainStore";
 import { isNavBrainVectorIndexCurrent } from "./navBrainVectorState";
 import { expandNavBrainQueryForCodeSearch, getSnippet } from "./navBrainText";
+import {
+  createNavBrainEmbeddingProvider,
+  getNavBrainEmbeddingProfileForManifest,
+  getNavBrainEmbeddingSelection,
+  NavBrainEmbeddingModelSelection,
+} from "./navBrainEmbeddingProfiles";
+import { getConfiguredModelProfiles } from "../userModelSettings";
 
 export interface NavBrainContextOptions {
   enabled: boolean;
   maxChunks: number;
   maxCharsPerChunk: number;
-  embeddingModel: string;
-  ollamaEndpoint: string;
+  embeddingProfile?: NavBrainEmbeddingModelSelection;
 }
 
 export class NavBrainContextProvider {
@@ -44,10 +49,18 @@ export class NavBrainContextProvider {
 
     if (vectorIndex && isNavBrainVectorIndexCurrent(index, vectorIndex)) {
       try {
-        const provider = new NavBrainOllamaEmbeddingProvider(
-          vectorIndex.manifest.embeddingModel || options.embeddingModel,
-          vectorIndex.manifest.endpoint || options.ollamaEndpoint,
+        const embeddingProfile = getNavBrainEmbeddingProfileForManifest(
+          getConfiguredModelProfiles(),
+          vectorIndex.manifest,
         );
+
+        if (!embeddingProfile) {
+          throw new Error(
+            `Embedding profile ${vectorIndex.manifest.embeddingProvider}/${vectorIndex.manifest.embeddingModel} is not configured.`,
+          );
+        }
+
+        const provider = createNavBrainEmbeddingProvider(embeddingProfile);
         const [queryVector] = await provider.embed([expandedQuery]);
         const semanticResults = this.semanticSearch.search(
           index,
@@ -91,13 +104,12 @@ export class NavBrainContextProvider {
 }
 
 export function getNavBrainContextOptions(): NavBrainContextOptions {
-  const config = vscode.workspace.getConfiguration("nextdev.navBrain");
+  const config = vscode.workspace.getConfiguration("nav.navBrain");
 
   return {
     enabled: config.get("enabled", true),
     maxChunks: config.get("maxContextChunks", 5),
     maxCharsPerChunk: config.get("maxCharsPerChunk", 1400),
-    embeddingModel: config.get("embeddingModel", "nomic-embed-text"),
-    ollamaEndpoint: config.get("ollamaEndpoint", "http://localhost:11434"),
+    embeddingProfile: getNavBrainEmbeddingSelection(),
   };
 }

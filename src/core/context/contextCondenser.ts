@@ -154,7 +154,7 @@ export function getContextCondenserProfile(
 }
 
 export function getContextCondenserOptions(): ContextCondenserOptions {
-  const config = vscode.workspace.getConfiguration("nextdev.context");
+  const config = vscode.workspace.getConfiguration("nav.context");
   const model = normalizeModelSelection(
     config.get<ContextCondenserModelSelection>("model"),
   );
@@ -186,7 +186,7 @@ export function getContextCondenserOptions(): ContextCondenserOptions {
 export async function saveContextCondenserOptions(
   options: ContextCondenserOptions,
 ): Promise<void> {
-  const config = vscode.workspace.getConfiguration("nextdev.context");
+  const config = vscode.workspace.getConfiguration("nav.context");
   const target = vscode.ConfigurationTarget.Global;
   const normalized = normalizeContextCondenserOptions(options);
 

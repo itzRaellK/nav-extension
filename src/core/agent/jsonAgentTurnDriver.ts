@@ -6,6 +6,7 @@ import {
   AgentTurnDriver,
   AgentTurnRequest,
 } from "./agentTypes";
+import { getCurrentDatePrompt } from "./agentPromptTime";
 
 const MAX_CONTEXT_CHARS = 40_000;
 const MAX_STEP_HISTORY_CHARS = 70_000;
@@ -55,6 +56,7 @@ export function buildAgentDecisionMessages(
   const context = truncateText(request.context ?? "", MAX_CONTEXT_CHARS);
   const system = [
     "You are Nav's repository agent decision engine.",
+    getCurrentDatePrompt(),
     "Choose exactly one next action. Return JSON only, without Markdown, commentary, or code fences.",
     'To call a tool: {"type":"tool","name":"workspace.readFile","input":{"path":"src/file.ts"}}',
     'To finish: {"type":"final","content":"Your answer to the user"}',

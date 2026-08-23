@@ -1,5 +1,4 @@
 import * as vscode from "vscode";
-import { registerHelloWorldCommand } from "./commands/helloWorldCommand";
 import { ChatViewProvider } from "./ui/chatViewProvider";
 import { SettingsPanel } from "./ui/settingsPanel";
 import { registerOpenChatCommand } from "./commands/openChatCommand";
@@ -10,8 +9,13 @@ import { registerTestNvidiaCommand } from "./commands/testNvidiaCommand";
 import { registerChatHistoryCommand } from "./commands/chatHistoryCommand";
 import { registerModelCommands } from "./commands/modelCommands";
 import { registerNavBrainCommands } from "./commands/navBrainCommands";
+import { registerProjectMemoryCommands } from "./commands/projectMemoryCommands";
 import { registerNavBrainLifecycle } from "./core/navBrain/navBrainLifecycle";
 import { NavBrainStore } from "./core/navBrain/navBrainStore";
+import { ModelProfile } from "./core/modelRegistry";
+import { createAIProvider } from "./providers/providerFactory";
+import { AIChatRequest } from "./providers/aiProvider";
+import { resolveProviderApiKey } from "./core/providerApiKeys";
 
 export function activate(context: vscode.ExtensionContext) {
   console.log("Nav is now active!");
@@ -28,14 +32,16 @@ export function activate(context: vscode.ExtensionContext) {
     secretStorage,
   );
 
-  registerHelloWorldCommand(context);
   registerOpenChatCommand(context);
   registerNewChatCommand(context, () => chatViewProvider.startNewChat());
   context.subscriptions.push(
-    vscode.commands.registerCommand("nextdev.stopResponse", () =>
+    vscode.commands.registerCommand("nav.stopResponse", () =>
       chatViewProvider.stopResponse(),
     ),
-    vscode.commands.registerCommand("nextdev.openSettings", () =>
+    vscode.commands.registerCommand("nav.undoLastAgentRun", () =>
+      chatViewProvider.undoLastAgentRun(),
+    ),
+    vscode.commands.registerCommand("nav.openSettings", () =>
       settingsPanel.open(),
     ),
   );
@@ -45,7 +51,9 @@ export function activate(context: vscode.ExtensionContext) {
   registerTestNvidiaCommand(context, secretStorage);
   registerModelCommands(context, secretStorage);
   registerNavBrainCommands(context);
+  registerProjectMemoryCommands(context);
   registerNavBrainLifecycle(context);
+  registerInternalAgentE2ECommands(context, secretStorage);
   context.subscriptions.push({
     dispose: () => NavBrainStore.clearMemoryCache(),
   });
@@ -59,3 +67,37 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {}
+
+function registerInternalAgentE2ECommands(
+  context: vscode.ExtensionContext,
+  secretStorage: SecretStorage,
+): void {
+  if (!getAgentE2EEnv("PROVIDER")) {
+    return;
+  }
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "nav.internal.agentE2EHasNvidiaApiKey",
+      async () => Boolean(await resolveProviderApiKey(secretStorage, "nvidia")),
+    ),
+    vscode.commands.registerCommand(
+      "nav.internal.agentE2ECloudChat",
+      async (payload: {
+        profile: ModelProfile;
+        request: Omit<AIChatRequest, "signal">;
+      }) => {
+        const provider = await createAIProvider(
+          payload.profile,
+          secretStorage,
+        );
+
+        return provider.chat(payload.request);
+      },
+    ),
+  );
+}
+
+function getAgentE2EEnv(name: string): string | undefined {
+  return process.env[`NAV_AGENT_E2E_${name}`];
+}
