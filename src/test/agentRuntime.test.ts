@@ -180,6 +180,56 @@ suite("Agent runtime", () => {
     );
   });
 
+  test("normalizes unique short tool aliases before execution", async () => {
+    const executions: unknown[] = [];
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "readFile",
+        input: { path: "src/value.ts" },
+      },
+      {
+        type: "final",
+        content: "Read complete.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        {
+          name: "workspace.readFile",
+          description: "Read fixture file.",
+          risk: "read",
+          inputSchema: { type: "object" },
+          execute: async (input) => {
+            executions.push(input);
+            return {
+              content: "src/value.ts\n1: export const value = 1;\n",
+              metadata: {
+                path: "src/value.ts",
+                sha256: hashText("export const value = 1;\n"),
+              },
+            };
+          },
+        },
+      ]),
+    );
+
+    const result = await runtime.run({ goal: "Read with short alias" });
+
+    assert.strictEqual(result.status, "completed");
+    assert.deepStrictEqual(executions, [{ path: "src/value.ts" }]);
+    assert.strictEqual(result.steps[0].decision.type, "tool");
+    assert.strictEqual(result.steps[0].decision.name, "workspace.readFile");
+    assert.deepStrictEqual(result.workingSet.files, [
+      {
+        path: "src/value.ts",
+        operation: "read",
+        sha256: hashText("export const value = 1;\n"),
+      },
+    ]);
+  });
+
   test("parses strict, fenced and surrounding agent decisions", () => {
     assert.deepStrictEqual(
       parseAgentDecision(
@@ -1795,6 +1845,26 @@ suite("Agent runtime", () => {
     assert.strictEqual(called, false);
     assert.strictEqual(result.isError, true);
     assert.strictEqual(result.metadata?.denied, true);
+  });
+
+  test("explains the required files array for empty create file input", async () => {
+    const tool = createWorkspaceWriteTools({
+      readFile: async () => {
+        throw new Error("read should not be called");
+      },
+      applyFiles: async () => {
+        throw new Error("apply should not be called");
+      },
+      createFiles: async () => {
+        throw new Error("create should not be called");
+      },
+    }).find((candidate) => candidate.name === "workspace.createFile");
+
+    assert.ok(tool);
+    await assert.rejects(
+      () => tool.execute({}, { runId: "create-empty" }),
+      /workspace\.createFile requires a non-empty files array/,
+    );
   });
 
   test("deletes approved workspace files through the host", async () => {

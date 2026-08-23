@@ -111,6 +111,10 @@ export class AgentRuntime {
           this.completeActivity(decisionActivity, "completed"),
         );
 
+        if (decision.type === "tool") {
+          decision = this.normalizeToolDecision(decision);
+        }
+
         if (decision.type === "final") {
           steps.push({
             index,
@@ -461,6 +465,21 @@ export class AgentRuntime {
     decision: Extract<AgentDecision, { type: "tool" }>,
   ): string {
     return `${decision.name}:${stableStringify(decision.input)}`;
+  }
+
+  private normalizeToolDecision(
+    decision: Extract<AgentDecision, { type: "tool" }>,
+  ): Extract<AgentDecision, { type: "tool" }> {
+    const resolvedName = this.tools.resolveName(decision.name);
+
+    if (resolvedName === decision.name) {
+      return decision;
+    }
+
+    return {
+      ...decision,
+      name: resolvedName,
+    };
   }
 
   private hasTooManyConsecutiveToolErrors(steps: AgentStep[]): boolean {

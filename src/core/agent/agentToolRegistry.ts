@@ -27,7 +27,19 @@ export class AgentToolRegistry {
   }
 
   get(name: string): AgentTool | undefined {
-    return this.tools.get(name);
+    return this.tools.get(this.resolveName(name));
+  }
+
+  resolveName(name: string): string {
+    if (this.tools.has(name)) {
+      return name;
+    }
+
+    const matches = [...this.tools.keys()].filter(
+      (toolName) => toolName.split(".").at(-1) === name,
+    );
+
+    return matches.length === 1 ? matches[0] : name;
   }
 
   list(): AgentToolDescriptor[] {
@@ -46,7 +58,8 @@ export class AgentToolRegistry {
     input: unknown,
     context: AgentToolContext,
   ): Promise<AgentToolResult> {
-    const tool = this.tools.get(name);
+    const resolvedName = this.resolveName(name);
+    const tool = this.tools.get(resolvedName);
 
     if (!tool) {
       return {
@@ -63,12 +76,23 @@ export class AgentToolRegistry {
 
     try {
       const result = await tool.execute(input, context);
+      const normalizedResult =
+        resolvedName === name
+          ? result
+          : {
+              ...result,
+              metadata: {
+                ...(result.metadata ?? {}),
+                requestedToolName: name,
+                resolvedToolName: resolvedName,
+              },
+            };
 
       if (context.signal?.aborted) {
         throw new AgentRunCanceledError();
       }
 
-      return limitObservation(result);
+      return limitObservation(normalizedResult);
     } catch (error) {
       if (
         error instanceof AgentRunCanceledError ||

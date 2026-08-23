@@ -330,8 +330,8 @@ function createCreateFileTool(host: WorkspacePatchHost): AgentTool {
       return {
         kind: "edit",
         label: count
-          ? `Preparando criaÃ§Ã£o de ${count} arquivo(s)â€¦`
-          : "Preparando criaÃ§Ã£o de arquivoâ€¦",
+          ? `Preparando criacao de ${count} arquivo(s)...`
+          : "Preparando criacao de arquivo...",
       };
     },
     execute: async (input, context) => {
@@ -530,8 +530,8 @@ function createDeleteFileTool(host: WorkspacePatchHost): AgentTool {
       return {
         kind: "edit",
         label: count
-          ? `Preparando remoÃ§Ã£o de ${count} arquivo(s)â€¦`
-          : "Preparando remoÃ§Ã£o de arquivoâ€¦",
+          ? `Preparando remocao de ${count} arquivo(s)...`
+          : "Preparando remocao de arquivo...",
       };
     },
     execute: async (input, context) => {
@@ -1083,7 +1083,9 @@ function parseNewFiles(input: unknown): NewFile[] {
   const rawFiles = parsed.files;
 
   if (!Array.isArray(rawFiles) || !rawFiles.length) {
-    throw new Error("Agent create file requires at least one file.");
+    throw new Error(
+      "workspace.createFile requires a non-empty files array. Retry with input like {\"files\":[{\"path\":\"index.html\",\"content\":\"...\"}]}; every file needs both path and content.",
+    );
   }
 
   if (rawFiles.length > MAX_CREATED_FILES) {

@@ -199,6 +199,93 @@ Validated local flows:
 
 Historical model matrix and timings are in [`../diagnostics/agent-model-matrix.md`](../diagnostics/agent-model-matrix.md).
 
+## External Architecture Reference
+
+OpenClaude is a useful architecture reference for Nav because it keeps the model replaceable while the agent runtime owns the loop, tools, context and permissions. Treat it as a design study only; do not copy code because the project states that part of its origin is derived from Claude Code/Anthropic work.
+
+Relevant reference links:
+
+- Query engine: https://github.com/Gitlawb/openclaude/blob/main/src/QueryEngine.ts
+- Tool interface: https://github.com/Gitlawb/openclaude/blob/main/src/Tool.ts
+- Provider and project overview: https://github.com/Gitlawb/openclaude
+- Ollama/OpenAI-compatible quick start: https://github.com/Gitlawb/openclaude/blob/main/docs/quick-start-windows.md
+- Agent routing: https://github.com/Gitlawb/openclaude/blob/main/docs/agent-routing.md
+- Repo map: https://github.com/Gitlawb/openclaude/blob/main/docs/repo-map.md
+- Changelog/memory notes: https://github.com/Gitlawb/openclaude/blob/main/CHANGELOG.md
+- Tool set: https://github.com/Gitlawb/openclaude/tree/main/src/tools
+
+Lessons to preserve for Nav:
+
+- The model is not the agent. The agent engine should receive model, tools, MCP clients, agent definitions, permissions, messages, budgets and turn limits as dependencies.
+- The core loop stays stable: user goal -> model decision -> structured tool call or final answer -> tool validation and permission check -> observation -> model decision again.
+- Tools need a common contract: name, input schema, execution method, input validation, permission check, risk/read-only/destructive metadata and concurrency hints where useful.
+- Provider adapters should normalize OpenAI, Ollama, NVIDIA, RunPod/vLLM and OpenAI-compatible endpoints into one provider interface. Ollama and RunPod/vLLM should both be able to work through an OpenAI-compatible `/v1` path when available.
+- MCP should enter through the same tool/resource boundary rather than being hardcoded into the agent engine.
+- File, terminal, Git, diagnostics, browser and tests should remain separate tools. The model never touches APIs directly.
+- Context should not mean sending the whole workspace. A repo map can summarize files, symbols and relationships before the model decides which concrete files to read.
+- Subagents are a future extension point: main, explore, plan and review agents can share the same tool/runtime primitives while using bounded `maxSteps` and optional model routing.
+- Long tasks need budgets, step limits and resumable summaries. If a subagent reaches its step limit, it should return what it learned instead of looping indefinitely.
+
+Potential Nav shape:
+
+```text
+Nav
+  -> AgentEngine
+      -> AgentLoop
+      -> ToolExecutor
+      -> PermissionManager
+      -> ContextManager
+      -> ModelRouter
+  -> Providers
+      -> Ollama
+      -> OpenAICompatible
+      -> NVIDIA
+      -> RunPod/vLLM
+  -> Tools
+      -> read/search/edit/write
+      -> terminal/tests/git/diagnostics/browser
+      -> MCP
+  -> Context
+      -> RepoMap
+      -> Session
+      -> Compact
+      -> ProjectMemory
+      -> NavBrain
+  -> Agents
+      -> Main
+      -> Explore
+      -> Plan
+      -> Review
+```
+
+Implementation priority if this reference becomes roadmap work:
+
+1. Keep hardening `AgentLoop`.
+2. Strengthen the tool interface and permission metadata.
+3. Improve context with a repo map before adding more subagents.
+4. Keep model routing capability-based, not provider-specific.
+5. Add subagents only after the single-agent loop is fast, recoverable and observable.
+
+Practical extraction for the current Nav project:
+
+- Preserve the current foundation: `AgentConversationRunner` owns planning, runtime execution, verification, correction, review, response formatting and run history; `AgentRuntime` owns model decisions, tool execution, step limits, cancellation, loop prevention, change set enforcement, working set collection and retryable provider decision failures.
+- Treat the next runtime jump as stronger internal contracts, not more autonomy. The model should keep choosing the next action, while the runtime validates, executes, records and explains it.
+- Evolve the tool contract before adding more tool families. `AgentToolDescriptor` currently exposes name, description, input schema and risk; the next useful shape should add metadata for effects, change set requirements, approval policy, idempotency, timeout, concurrency and observation kind.
+- Extract a dedicated `ContextOrchestrator` before increasing agent complexity. It should gather recent messages, workspace attachments, NavBrain references, ProjectMemory, agent observations, repository signals and condensed context as separately labeled evidence sources with stable provenance IDs.
+- Add a lightweight repo map before adding subagents. The model should receive a cheap map of scripts, entry points, important files, module relationships and conventions before it decides which concrete files to read.
+- Extend change set enforcement to commands and verification when useful. `command` and `verify` operations already exist in `AgentChangeSetOperation`; `terminal.run` and `tests.run` can optionally check the declared operations so command execution stays inspectable without becoming brittle.
+- Route MCP through `AgentToolRegistry`. MCP tools and resources should become regular agent tools with schemas, risk metadata, approval handling, bounded observations and provenance, instead of entering the runtime through a special path.
+- Defer subagents until the single-agent loop is fast, recoverable and observable. A future explore agent should be read-only, bounded by `maxSteps`, and return findings rather than directly mutating files.
+
+Recommended extraction order:
+
+1. Extract `ContextOrchestrator`.
+2. Expand `AgentToolDescriptor` into a richer tool contract.
+3. Add a simple `RepoMap` context source.
+4. Enforce declared `command` and `verify` operations for validation tools.
+5. Add an MCP tool adapter through the normal registry.
+6. Add a bounded read-only explore subagent only after the above is stable.
+
 ## Open Work
 
 Runtime work that still belongs to the foundation:
