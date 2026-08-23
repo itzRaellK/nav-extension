@@ -208,11 +208,35 @@ export function renderSettingsHub(): string {
                       <div class="settings-form-grid">
                         <label>
                           Default autonomy
-                          <select id="agent-settings-default-autonomy">
-                            <option value="ask">Ask</option>
-                            <option value="autoEdit">Auto Edit</option>
-                            <option value="planOnly">Plan Only</option>
-                          </select>
+                          <div
+                            id="agent-settings-default-autonomy-select"
+                            class="settings-select"
+                          >
+                            <input
+                              id="agent-settings-default-autonomy"
+                              type="hidden"
+                              value="ask"
+                            />
+                            <button
+                              id="agent-settings-default-autonomy-trigger"
+                              class="settings-select__trigger"
+                              type="button"
+                              aria-haspopup="listbox"
+                              aria-expanded="false"
+                            >
+                              <span class="settings-select__copy">
+                                <span class="settings-select__label">Ask</span>
+                                <span class="settings-select__meta">Confirm edits before writing</span>
+                              </span>
+                              <span class="codicon codicon-chevron-down"></span>
+                            </button>
+                            <div
+                              id="agent-settings-default-autonomy-menu"
+                              class="settings-select__menu chat-model-menu"
+                              role="listbox"
+                              hidden
+                            ></div>
+                          </div>
                         </label>
 
                         <label class="settings-context-toggle">
@@ -320,9 +344,35 @@ export function renderSettingsHub(): string {
                       <div class="settings-form-grid">
                         <label>
                           Context model
-                          <select id="context-settings-model">
-                            <option value="">Automatic — first context model</option>
-                          </select>
+                          <div
+                            id="context-settings-model-select"
+                            class="settings-select"
+                          >
+                            <input
+                              id="context-settings-model"
+                              type="hidden"
+                              value=""
+                            />
+                            <button
+                              id="context-settings-model-trigger"
+                              class="settings-select__trigger"
+                              type="button"
+                              aria-haspopup="listbox"
+                              aria-expanded="false"
+                            >
+                              <span class="settings-select__copy">
+                                <span class="settings-select__label">Automatic — first context model</span>
+                                <span class="settings-select__meta">Route by context capability</span>
+                              </span>
+                              <span class="codicon codicon-chevron-down"></span>
+                            </button>
+                            <div
+                              id="context-settings-model-menu"
+                              class="settings-select__menu chat-model-menu"
+                              role="listbox"
+                              hidden
+                            ></div>
+                          </div>
                         </label>
 
                         <label>

@@ -15,6 +15,7 @@ import {
   validateWorkspaceRelativePath,
 } from "../core/agent/tools/workspaceReadTools";
 import {
+  isAgentDecisionFormatErrorMessage,
   JsonAgentTurnDriver,
   parseAgentDecision,
 } from "../core/agent/jsonAgentTurnDriver";
@@ -150,7 +151,9 @@ function createMetadataTool(
   return {
     name,
     description: `Metadata fixture for ${name}.`,
-    risk: name.startsWith("workspace.") ? "write" : "read",
+    risk: name.startsWith("workspace.") && name !== "workspace.planChanges"
+      ? "write"
+      : "read",
     inputSchema: {
       type: "object",
     },
@@ -250,6 +253,27 @@ suite("Agent runtime", () => {
     );
   });
 
+  test("classifies malformed agent decision output as a format error", async () => {
+    const provider = new QueuedProvider([
+      "I should inspect a file.",
+      "{ invalid json",
+    ]);
+    const driver = new JsonAgentTurnDriver(provider);
+
+    await assert.rejects(
+      () => driver.decide({
+        runId: "invalid-json",
+        goal: "Inspect",
+        tools: [],
+        steps: [],
+      }),
+      (error: unknown) =>
+        error instanceof Error &&
+        isAgentDecisionFormatErrorMessage(error.message),
+    );
+    assert.strictEqual(provider.requests.length, 2);
+  });
+
   test("reuses unchanged read observations by sha", async () => {
     let reads = 0;
     const driver = new ScriptedDriver([
@@ -308,6 +332,7 @@ suite("Agent runtime", () => {
     const provider = new QueuedProvider([
       '{"type":"tool","name":"navbrain.search","input":{"query":"landing page"}}',
       '{"type":"tool","name":"workspace.readFile","input":{"path":"index.html"}}',
+      '{"type":"tool","name":"workspace.planChanges","input":{"summary":"Update landing page","operations":[{"kind":"edit","path":"index.html","reason":"Apply requested page update."}],"verification":["Run tests"]}}',
       '{"type":"tool","name":"workspace.applyPatch","input":{}}',
       '{"type":"tool","name":"terminal.run","input":{"command":"npm","args":["test"]}}',
       '{"type":"tool","name":"git.diff","input":{}}',
@@ -321,6 +346,19 @@ suite("Agent runtime", () => {
         createMetadataTool("workspace.readFile", {
           path: "index.html",
           sha256: "abc123",
+        }),
+        createMetadataTool("workspace.planChanges", {
+          changeSet: {
+            summary: "Update landing page",
+            operations: [
+              {
+                kind: "edit",
+                path: "index.html",
+                reason: "Apply requested page update.",
+              },
+            ],
+            verification: ["Run tests"],
+          },
         }),
         createMetadataTool(
           "workspace.applyPatch",
@@ -371,6 +409,7 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.workingSet.git.diffRead, true);
     assert.strictEqual(result.workingSet.diagnostics.read, true);
     assert.strictEqual(result.workingSet.diagnostics.count, 2);
+    assert.strictEqual(result.workingSet.changeSet?.summary, "Update landing page");
     assert.deepStrictEqual(result.undoPlan, [
       {
         type: "writeFile",
@@ -383,6 +422,7 @@ suite("Agent runtime", () => {
 
   test("orders undo actions from newest change to oldest change", async () => {
     const provider = new QueuedProvider([
+      '{"type":"tool","name":"workspace.planChanges","input":{"summary":"Create and edit landing page","operations":[{"kind":"create","path":"index.html","reason":"Create page."},{"kind":"edit","path":"index.html","reason":"Apply follow-up edit."}],"verification":["Inspect diff"]}}',
       '{"type":"tool","name":"workspace.createFile","input":{}}',
       '{"type":"tool","name":"workspace.applyPatch","input":{}}',
       '{"type":"final","content":"Done."}',
@@ -390,6 +430,24 @@ suite("Agent runtime", () => {
     const runtime = new AgentRuntime(
       new JsonAgentTurnDriver(provider),
       new AgentToolRegistry([
+        createMetadataTool("workspace.planChanges", {
+          changeSet: {
+            summary: "Create and edit landing page",
+            operations: [
+              {
+                kind: "create",
+                path: "index.html",
+                reason: "Create page.",
+              },
+              {
+                kind: "edit",
+                path: "index.html",
+                reason: "Apply follow-up edit.",
+              },
+            ],
+            verification: ["Inspect diff"],
+          },
+        }),
         createMetadataTool("workspace.createFile", { files: ["index.html"] }, [
           {
             type: "deleteFile",
@@ -960,6 +1018,37 @@ suite("Agent runtime", () => {
     );
   });
 
+  test("retries overloaded provider decision failures", async () => {
+    let decisionCalls = 0;
+    const driver: AgentTurnDriver = {
+      decide: async () => {
+        decisionCalls += 1;
+
+        if (decisionCalls === 1) {
+          throw createAIProviderError({
+            category: "overloaded",
+            message: "Cloud model provider is temporarily overloaded.",
+            provider: "nvidia",
+            model: "model-id",
+            statusCode: 503,
+          });
+        }
+
+        return {
+          type: "final",
+          content: "Recovered after overload.",
+        };
+      },
+    };
+    const runtime = new AgentRuntime(driver, new AgentToolRegistry());
+
+    const result = await runtime.run({ goal: "Recover from overload" });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.content, "Recovered after overload.");
+    assert.strictEqual(result.metrics?.providerRetryCount, 1);
+  });
+
   test("registers only unique, stable tool names", () => {
     const executions: unknown[] = [];
     const tool = createEchoTool(executions);
@@ -1287,15 +1376,193 @@ suite("Agent runtime", () => {
     const tools = createWorkspaceWriteTools();
 
     assert.deepStrictEqual(tools.map((tool) => tool.name), [
+      "workspace.planChanges",
       "workspace.applyPatch",
       "workspace.createFile",
       "workspace.renameFile",
       "workspace.deleteFile",
     ]);
-    assert.strictEqual(tools[0].risk, "write");
+    assert.strictEqual(tools[0].risk, "read");
     assert.strictEqual(tools[1].risk, "write");
     assert.strictEqual(tools[2].risk, "write");
-    assert.strictEqual(tools[3].risk, "destructive");
+    assert.strictEqual(tools[3].risk, "write");
+    assert.strictEqual(tools[4].risk, "destructive");
+    assert.match(tools[1].description, /broad restructures/);
+    assert.match(tools[1].description, /full current file content/);
+  });
+
+  test("stops after repeated tool input errors", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.fail-input",
+        input: { attempt: 1 },
+      },
+      {
+        type: "tool",
+        name: "workspace.fail-input",
+        input: { attempt: 2 },
+      },
+      {
+        type: "tool",
+        name: "workspace.fail-input",
+        input: { attempt: 3 },
+      },
+      {
+        type: "final",
+        content: "Should not reach final.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        {
+          name: "workspace.fail-input",
+          description: "Always rejects invalid input.",
+          risk: "write",
+          inputSchema: { type: "object" },
+          execute: async () => {
+            throw new Error("Invalid tool input.");
+          },
+        },
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Trigger repeated tool errors",
+      autonomy: "autoEdit",
+    });
+
+    assert.strictEqual(result.status, "failed");
+    assert.match(result.content, /consecutive tool errors/);
+    assert.strictEqual(result.steps.length, 3);
+    assert.strictEqual(result.metrics?.failedToolCalls, 3);
+  });
+
+  test("requires a change set before workspace mutations", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: {
+          files: [{ path: "created.txt", content: "hello\n" }],
+        },
+      },
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Create the requested file.",
+          operations: [
+            {
+              kind: "create",
+              path: "created.txt",
+              reason: "User requested a new file.",
+            },
+          ],
+          verification: ["Confirm created.txt exists."],
+        },
+      },
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: {
+          files: [{ path: "created.txt", content: "hello\n" }],
+        },
+      },
+      {
+        type: "final",
+        content: "Created.",
+      },
+    ]);
+    const created = new Map<string, string>();
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry(createWorkspaceWriteTools({
+        readFile: async () => {
+          throw new Error("read not needed");
+        },
+        applyFiles: async () => {
+          throw new Error("patch not needed");
+        },
+        createFiles: async (files) => {
+          for (const file of files) {
+            created.set(file.displayPath, file.text);
+          }
+        },
+      })),
+    );
+
+    const result = await runtime.run({
+      goal: "Create a file",
+      autonomy: "autoEdit",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(result.steps[0].observation?.content ?? "", /workspace\.planChanges/);
+    assert.strictEqual(result.steps[0].observation?.isError, true);
+    assert.strictEqual(result.changeSet?.summary, "Create the requested file.");
+    assert.strictEqual(result.workingSet.changeSet?.operations[0].path, "created.txt");
+    assert.strictEqual(created.get("created.txt"), "hello\n");
+  });
+
+  test("blocks workspace mutations outside the declared change set", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Edit the app file.",
+          operations: [
+            {
+              kind: "edit",
+              path: "src/app.ts",
+              reason: "Update app behavior.",
+            },
+          ],
+        },
+      },
+      {
+        type: "tool",
+        name: "workspace.applyPatch",
+        input: {
+          changes: [
+            {
+              path: "src/other.ts",
+              expectedSha256: hashText("before\n"),
+              edits: [{ oldText: "before", newText: "after" }],
+            },
+          ],
+        },
+      },
+      {
+        type: "final",
+        content: "Stopped after violation.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry(createWorkspaceWriteTools({
+        readFile: async () => ({
+          resource: "memory:src/other.ts",
+          displayPath: "src/other.ts",
+          text: "before\n",
+        }),
+        applyFiles: async () => {
+          throw new Error("patch should be blocked before execution");
+        },
+      })),
+    );
+
+    const result = await runtime.run({
+      goal: "Try an uncovered edit",
+      autonomy: "autoEdit",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.steps[1].observation?.isError, true);
+    assert.match(result.steps[1].observation?.content ?? "", /outside the declared change set/);
+    assert.strictEqual(result.changeSet?.operations[0].path, "src/app.ts");
   });
 
   test("asks the model to reread when patch sha is stale", async () => {
@@ -1309,8 +1576,11 @@ suite("Agent runtime", () => {
         throw new Error("should not apply stale patch");
       },
     };
-    const [tool] = createWorkspaceWriteTools(host);
+    const tool = createWorkspaceWriteTools(host).find(
+      (candidate) => candidate.name === "workspace.applyPatch",
+    );
 
+    assert.ok(tool);
     await assert.rejects(
       () => tool.execute(
         {
@@ -1351,8 +1621,11 @@ suite("Agent runtime", () => {
         text = changes[0].text;
       },
     };
-    const [tool] = createWorkspaceWriteTools(host);
+    const tool = createWorkspaceWriteTools(host).find(
+      (candidate) => candidate.name === "workspace.applyPatch",
+    );
 
+    assert.ok(tool);
     const result = await tool.execute(
       {
         changes: [
@@ -1405,8 +1678,11 @@ suite("Agent runtime", () => {
         applied = true;
       },
     };
-    const [tool] = createWorkspaceWriteTools(host);
+    const tool = createWorkspaceWriteTools(host).find(
+      (candidate) => candidate.name === "workspace.applyPatch",
+    );
 
+    assert.ok(tool);
     const result = await tool.execute(
       {
         changes: [

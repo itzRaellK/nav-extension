@@ -1,7 +1,7 @@
 # Agent Model Matrix Diagnostic
 
 Status: diagnostic
-Updated: 2026-08-22
+Updated: 2026-08-23
 
 ## Purpose
 
@@ -22,6 +22,24 @@ read fixture
 
 The original test used production `OllamaProvider`, `JsonAgentTurnDriver`, `AgentRuntime` and real tools. Later retests used native tool calling.
 
+## Capability Semantics
+
+Capabilities describe which jobs Nav may assign to a model. They are not model-name checks.
+
+| Capability | Meaning in Nav | Routing behavior |
+| --- | --- | --- |
+| `chat` | General assistant responses. | Direct response capability for chat intent and fallback when no specialized response model matches. |
+| `coder` | Code generation, debugging and implementation guidance. | Direct response capability for coder intent. |
+| `agent` | Full repository agent loop: plan, call tools, read/write files, verify, review and summarize. | Direct response capability for agent intent. |
+| `review` | Code review, risk analysis and debugging pass. | Direct response capability for review intent. |
+| `reasoning` | Strong planning, analysis and multi-step reasoning. | Used as a quality signal for orchestration/model ordering; not a standalone user workflow today. |
+| `tool-use` | Model is expected to follow tool-call contracts reliably, either native tools or Nav's JSON tool protocol. | Can satisfy agent intent when `agent` is not present, and helps orchestration prefer tool-capable models. |
+| `vision` | Model can reason over images/screenshots when that input path is available. | Metadata/reserved capability today; no dedicated vision workflow is routed yet. |
+| `context` | Context condenser model. It rewrites conversation/repository evidence into compact continuity. | Selected by the context pipeline, not by normal chat/agent routing. |
+| `embedding` | Embedding model for NavBrain semantic vectors. | Selected by NavBrain embedding profile logic, not by normal chat/agent routing. |
+
+Current response routing handles `chat`, `coder`, `agent` and `review`. `context` and `embedding` are selected by their dedicated subsystems. `reasoning`, `tool-use` and `vision` should still be recorded because they affect model choice, future workflows and operator understanding.
+
 ## Results
 
 | Model | Runtime | Result | Notes |
@@ -37,6 +55,85 @@ The original test used production `OllamaProvider`, `JsonAgentTurnDriver`, `Agen
 | `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA | Passed read-only | Used native `workspace.readFile` through the extension. |
 | `minimaxai/minimax-m3` | NVIDIA | Failed | Credential worked, but endpoint returned `429 Too Many Requests` before tool use. |
 | `nvidia/nemotron-3-super-120b-a12b` | NVIDIA | Passed write E2E | Completed `workspace.readFile -> workspace.applyPatch -> final` in 15.6s with one approval. |
+
+## Operational Model Lineup
+
+This is the current intended model lineup by environment. It combines measured evidence with operator choice and should be verified with live E2E before being treated as final for a machine.
+
+### Home PC
+
+| Model | Provider | Endpoint | Capabilities | Role |
+| --- | --- | --- | --- | --- |
+| `gemma4:e2b` | `ollama` | `http://localhost:11434` | `context` | Context condenser. |
+| `qwen3.6:27b` | `ollama` | `http://localhost:11434` | `chat`, `reasoning`, `vision` | General assistant, chat and vision-oriented reasoning. |
+| `qwen3-coder:30b` | `ollama` | `http://localhost:11434` | `coder`, `agent`, `review`, `reasoning`, `tool-use` | Code, repository agent and review. |
+| `nomic-embed-text` | `ollama` | `http://localhost:11434` | `embedding` | NavBrain semantic embeddings. |
+
+### Work PC
+
+| Model | Provider | Endpoint | Capabilities | Role |
+| --- | --- | --- | --- | --- |
+| `gemma4:e2b` | `ollama` | `http://localhost:11434` | `context` | Context condenser. |
+| `qwen3.5:4b` | `ollama` | `http://localhost:11434` | `chat`, `reasoning`, `vision` | General assistant, chat and vision-oriented reasoning. |
+| `qwen2.5-coder:7b` | `ollama` | `http://localhost:11434` | `coder`, `agent`, `review`, `reasoning`, `tool-use` | Code, repository agent and review. |
+| `nomic-embed-text` | `ollama` | `http://localhost:11434` | `embedding` | NavBrain semantic embeddings. |
+
+### NVIDIA Cloud
+
+| Model | Provider | Capabilities | Role |
+| --- | --- | --- | --- |
+| `poolside/laguna-xs-2.1` | `nvidia` | `coder`, `agent`, `reasoning`, `tool-use` | Coding agent. |
+| `nvidia/nemotron-3-ultra-550b-a55b` | `nvidia` | `chat`, `agent`, `review`, `reasoning`, `tool-use` | Heavy reasoning, review and agent fallback. |
+| `minimaxai/minimax-m3` | `nvidia` | `chat`, `reasoning`, `vision` | Vision, multimodal and general assistant work. |
+
+Important: `gemma4:e2b` should not be marked as `chat`, `coder`, `agent`, `review`, `reasoning` or `tool-use` unless a future diagnostic proves it can complete those jobs. Its current job is context condensation. `nomic-embed-text` is used on both PCs for NavBrain embeddings.
+
+Example `nav.models` shape:
+
+```json
+[
+  {
+    "id": "qwen3.6:27b",
+    "label": "Qwen 3.6 27B",
+    "provider": "ollama",
+    "endpoint": "http://localhost:11434",
+    "capabilities": ["chat", "reasoning", "vision"],
+    "maxTokens": 8192,
+    "timeoutMs": 180000
+  },
+  {
+    "id": "qwen3-coder:30b",
+    "label": "Qwen 3 Coder 30B",
+    "provider": "ollama",
+    "endpoint": "http://localhost:11434",
+    "capabilities": ["coder", "agent", "review", "reasoning", "tool-use"],
+    "maxTokens": 8192,
+    "timeoutMs": 180000
+  },
+  {
+    "id": "gemma4:e2b",
+    "label": "Gemma 4 E2B Context",
+    "provider": "ollama",
+    "endpoint": "http://localhost:11434",
+    "capabilities": ["context"],
+    "maxTokens": 512,
+    "timeoutMs": 180000,
+    "requestOptions": {
+      "temperature": 0.2,
+      "think": false,
+      "keep_alive": "10m"
+    }
+  },
+  {
+    "id": "nomic-embed-text",
+    "label": "Nomic Embed Text",
+    "provider": "ollama",
+    "endpoint": "http://localhost:11434",
+    "capabilities": ["embedding"],
+    "timeoutMs": 180000
+  }
+]
+```
 
 ## Findings
 

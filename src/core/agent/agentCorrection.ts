@@ -215,6 +215,9 @@ function mergeMetrics(
       correction.providerRetryAfterMs ?? previous.providerRetryAfterMs,
     providerRetryCount:
       (previous.providerRetryCount ?? 0) + (correction.providerRetryCount ?? 0),
+    providerFallbackCount:
+      (previous.providerFallbackCount ?? 0) +
+      (correction.providerFallbackCount ?? 0),
   };
 }
 

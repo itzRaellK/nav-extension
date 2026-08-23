@@ -10,6 +10,15 @@ import { getCurrentDatePrompt } from "./agentPromptTime";
 
 const MAX_CONTEXT_CHARS = 40_000;
 const MAX_STEP_HISTORY_CHARS = 70_000;
+const AGENT_DECISION_FORMAT_ERROR_MESSAGES = new Set([
+  "Agent response does not contain a JSON object.",
+  "Agent response contains invalid JSON.",
+  "Agent decision must be a JSON object.",
+  "A final decision requires non-empty content.",
+  "A tool decision requires a tool name.",
+  "A tool decision requires an input object.",
+  'Agent decision type must be "tool" or "final".',
+]);
 
 export class JsonAgentTurnDriver implements AgentTurnDriver {
   constructor(private readonly provider: AIProvider) {}
@@ -65,6 +74,13 @@ export function buildAgentDecisionMessages(
     hasWriteTool
       ? "Writing is available only through declared write tools and explicit user approval. Read the current file and use its sha256 before proposing a patch. Do not claim a change occurred unless the tool observation confirms it."
       : "This runtime is read-only. Do not claim that you edited, created, deleted, renamed, tested, or executed anything unless a corresponding tool observation exists.",
+    hasWriteTool
+      ? "Before the first workspace.applyPatch, workspace.createFile, workspace.renameFile, or workspace.deleteFile call, you must call workspace.planChanges with a concise change set. The change set must cover every file operation you will perform. If later observations require different files or operations, call workspace.planChanges again with the revised change set before writing."
+      : undefined,
+    hasWriteTool
+      ? "When using workspace.applyPatch, the changes array must contain real file changes. For a small edit, use exact unique oldText snippets from the latest workspace.readFile observation. For a broad rewrite of any file type, use one edit where oldText is the entire current file content and newText is the complete replacement content. Never call workspace.applyPatch with empty changes or empty edits."
+      : undefined,
+    "If a tool observation is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
     "Avoid repeating an identical tool call. Use observations from previous steps to make progress.",
     `Available tools:\n${JSON.stringify(tools)}`,
   ].join("\n\n");
@@ -122,6 +138,10 @@ export function parseAgentDecision(content: string): AgentDecision {
   }
 
   throw new Error('Agent decision type must be "tool" or "final".');
+}
+
+export function isAgentDecisionFormatErrorMessage(message: string): boolean {
+  return AGENT_DECISION_FORMAT_ERROR_MESSAGES.has(message);
 }
 
 function parseJsonObject(content: string): Record<string, unknown> {

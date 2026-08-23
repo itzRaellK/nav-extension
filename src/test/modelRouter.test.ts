@@ -45,6 +45,75 @@ suite("Model router", () => {
     assert.strictEqual(route.profile.id, "cloud-coder");
   });
 
+  test("returns ordered fallback candidates for automatic routing", () => {
+    const routes = new ModelRouter().routes(
+      "agent",
+      [
+        {
+          id: "rate-limited",
+          label: "Rate Limited",
+          provider: "nvidia",
+          capabilities: ["chat", "agent"],
+        },
+        {
+          id: "fallback-super",
+          label: "Fallback Super",
+          provider: "nvidia",
+          capabilities: ["chat", "agent", "tool-use"],
+        },
+        {
+          id: "chat-only",
+          label: "Chat Only",
+          provider: "nvidia",
+          capabilities: ["chat"],
+        },
+      ],
+      undefined,
+      "cloud",
+    );
+
+    assert.deepStrictEqual(
+      routes.map((route) => route.profile.id),
+      ["rate-limited", "fallback-super"],
+    );
+  });
+
+  test("expands explicitly selected models only to same-provider fallbacks", () => {
+    const routes = new ModelRouter().routes(
+      "agent",
+      [
+        {
+          id: "selected",
+          label: "Selected",
+          provider: "nvidia",
+          capabilities: ["chat", "agent"],
+        },
+        {
+          id: "same-provider",
+          label: "Same Provider",
+          provider: "nvidia",
+          capabilities: ["chat", "agent", "tool-use"],
+        },
+        {
+          id: "other-provider",
+          label: "Other Provider",
+          provider: "openai",
+          capabilities: ["chat", "agent"],
+        },
+      ],
+      {
+        id: "selected",
+        provider: "nvidia",
+      },
+      "any",
+    );
+
+    assert.deepStrictEqual(
+      routes.map((route) => route.profile.id),
+      ["selected", "same-provider"],
+    );
+  });
+
   test("prefers local models when automatic routing is set to local", () => {
     const route = new ModelRouter().route(
       "coder",
@@ -74,5 +143,67 @@ suite("Model router", () => {
       ),
       /No configured available cloud model/,
     );
+  });
+
+  test("builds agent role routes from existing capabilities", () => {
+    const routes = new ModelRouter().agentRoleRoutes(
+      [
+        {
+          id: "fast-agent",
+          label: "Fast Agent",
+          provider: "ollama",
+          capabilities: ["agent", "coder"],
+        },
+        {
+          id: "smart-reviewer",
+          label: "Smart Reviewer",
+          provider: "ollama",
+          capabilities: ["chat", "review", "reasoning"],
+          contextWindow: 65_536,
+          maxTokens: 8192,
+        },
+        {
+          id: "cloud-reviewer",
+          label: "Cloud Reviewer",
+          provider: "nvidia",
+          capabilities: ["review", "reasoning"],
+          contextWindow: 131_072,
+          maxTokens: 8192,
+        },
+      ],
+      undefined,
+      "local",
+    );
+
+    assert.strictEqual(routes.executorRoutes[0].profile.id, "fast-agent");
+    assert.strictEqual(routes.plannerRoute.profile.id, "smart-reviewer");
+    assert.strictEqual(routes.reviewerRoute.profile.id, "smart-reviewer");
+  });
+
+  test("keeps automatic agent role routing in the executor runtime", () => {
+    const routes = new ModelRouter().agentRoleRoutes(
+      [
+        {
+          id: "local-agent",
+          label: "Local Agent",
+          provider: "ollama",
+          capabilities: ["agent"],
+        },
+        {
+          id: "cloud-reviewer",
+          label: "Cloud Reviewer",
+          provider: "nvidia",
+          capabilities: ["review", "reasoning"],
+          contextWindow: 131_072,
+          maxTokens: 8192,
+        },
+      ],
+      undefined,
+      "any",
+    );
+
+    assert.strictEqual(routes.executorRoutes[0].profile.id, "local-agent");
+    assert.strictEqual(routes.plannerRoute.profile.id, "local-agent");
+    assert.strictEqual(routes.reviewerRoute.profile.id, "local-agent");
   });
 });

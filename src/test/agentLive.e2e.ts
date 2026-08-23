@@ -92,10 +92,10 @@ suite("Live agent loop", () => {
         goal: [
           `Edit only ${fixtureRelativePath}.`,
           'Replace the exact string "before-agent" with "after-agent".',
-          `Mandatory sequence: first call workspace.readFile with path ${fixtureRelativePath}; then use the sha256 returned in metadata to call workspace.applyPatch; after the tool confirms the edit, return a final response.`,
+          `Mandatory sequence: first call workspace.readFile with path ${fixtureRelativePath}; then call workspace.planChanges for an edit operation covering ${fixtureRelativePath}; then use the sha256 returned in metadata to call workspace.applyPatch; after the tool confirms the edit, return a final response.`,
           "Do not call any other tool and do not stop before the confirmed edit.",
         ].join(" "),
-        maxSteps: 6,
+        maxSteps: 7,
         onActivity: (activity) => {
           activities.push(activity);
         },
@@ -122,6 +122,7 @@ suite("Live agent loop", () => {
       const finalContent = await readWorkspaceText(fixture);
       assert.deepStrictEqual(toolNames, [
         "workspace.readFile",
+        "workspace.planChanges",
         "workspace.applyPatch",
       ]);
       assert.strictEqual(finalContent, expectedContent);
@@ -270,7 +271,8 @@ suite("Live agent loop", () => {
           goal: [
             "Update the existing LAN landing page fixture by editing only the existing index.html, styles.css, and script.js files.",
             `Read these files first: ${indexPath}, ${stylesPath}, ${scriptPath}.`,
-            "Use workspace.applyPatch after reading, passing the sha256 metadata returned by workspace.readFile for each changed file.",
+            `After reading, call workspace.planChanges with edit operations covering ${indexPath}, ${stylesPath}, and ${scriptPath}.`,
+            "Then use workspace.applyPatch, passing the sha256 metadata returned by workspace.readFile for each changed file.",
             "Do not use workspace.createFile, workspace.deleteFile, workspace.renameFile, or terminal.run.",
             `If you choose to call tests.run during the main edit loop, use {"script":"test","packagePath":"${packagePath}"}.`,
             "index.html must become a Portuguese Campeonato LAN CS2 page, add fade-in to the hero and team sections, introduce sponsor HyperByte Arena, include the literal phrase Lorem ipsum, and include exactly five player inputs named player1 through player5.",
@@ -362,6 +364,7 @@ suite("Live agent loop", () => {
         assert.ok(runnerResult.review, "Reviewer did not run.");
         assert.notStrictEqual(runnerResult.review.status, "skipped");
         assert.ok(toolNames.includes("workspace.readFile"));
+        assert.ok(toolNames.includes("workspace.planChanges"));
         assert.ok(toolNames.includes("workspace.applyPatch"));
         assert.ok(!toolNames.includes("workspace.createFile"));
         assert.strictEqual(runnerResult.history.verification?.status, "passed");
@@ -445,13 +448,14 @@ suite("Live agent loop", () => {
           runId: `live-e2e-landing-${runSuffix}`,
           goal: [
             "Create a small static landing page for the original user task.",
-            `Call workspace.createFile exactly once with a files array containing exactly these paths: ${indexPath}, ${stylesPath}, ${scriptPath}.`,
+            `First call workspace.planChanges with create operations covering exactly these paths: ${indexPath}, ${stylesPath}, ${scriptPath}.`,
+            `Then call workspace.createFile exactly once with a files array containing exactly these paths: ${indexPath}, ${stylesPath}, ${scriptPath}.`,
             "index.html must be a complete Portuguese HTML page titled Campeonato LAN CS2, link styles.css, load script.js with defer, include multiple sections, introduce a fictional sponsor named HyperByte Arena, include the literal phrase \"Lorem ipsum\" in the sponsor copy, and include a form for five player names.",
             "styles.css must include polished CS2/LAN styling and a .fade-in class with opacity/transform transition.",
             "script.js must use IntersectionObserver and querySelectorAll to reveal .fade-in sections.",
             "After workspace.createFile confirms creation, return a final response. Do not call any other tool.",
           ].join(" "),
-          maxSteps: 4,
+          maxSteps: 5,
           onActivity: (activity) => {
             activities.push(activity);
           },
@@ -475,7 +479,10 @@ suite("Live agent loop", () => {
           "completed",
           formatLiveResultFailure(result),
         );
-        assert.deepStrictEqual(toolNames, ["workspace.createFile"]);
+        assert.deepStrictEqual(toolNames, [
+          "workspace.planChanges",
+          "workspace.createFile",
+        ]);
         const indexContent = await readWorkspaceText(
           vscode.Uri.joinPath(fixtureDirectory, "index.html"),
         );

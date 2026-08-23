@@ -33,6 +33,16 @@ suite("Agent conversation runner", () => {
     assert.match(context, /Current agent autonomy: Plan Only/);
   });
 
+  test("keeps user-facing agent text in Brazilian Portuguese for Portuguese goals", () => {
+    const context = buildAgentContext(
+      undefined,
+      [{ role: "user", content: "Olá, vamos criar uma landing page." }],
+      "ask",
+    );
+
+    assert.match(context, /Brazilian Portuguese/);
+  });
+
   test("runs agent workflow outside the chat view provider", async () => {
     const provider = new QueueProvider([
       {
@@ -41,6 +51,22 @@ suite("Agent conversation runner", () => {
           steps: ["Request the write tool", "Report the result"],
           risks: ["The user may deny the write"],
           verification: ["No verification when no files change"],
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create the requested file.",
+            operations: [
+              {
+                kind: "create",
+                path: "created.txt",
+                reason: "User asked for a file.",
+              },
+            ],
+          },
         }),
       },
       {
@@ -70,7 +96,7 @@ suite("Agent conversation runner", () => {
       runId: "runner-test",
       goal: "Create a file",
       provider,
-      tools: new AgentToolRegistry([createFileTool]),
+      tools: new AgentToolRegistry([planChangesTool, createFileTool]),
       recentMessages: [{ role: "user", content: "Create a file" }],
       autonomy: "autoEdit",
       signal: new AbortController().signal,
@@ -102,8 +128,112 @@ suite("Agent conversation runner", () => {
     assert.ok(activities.includes("review"));
   });
 
+  test("uses dedicated planner and reviewer providers around executor", async () => {
+    const plannerProvider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          summary: "Plan the change before editing.",
+          steps: ["Declare a change set", "Create the requested file"],
+          risks: [],
+          verification: ["Confirm the file is tracked in the working set"],
+        }),
+      },
+    ]);
+    const executorProvider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create the requested file.",
+            operations: [
+              {
+                kind: "create",
+                path: "created.txt",
+                reason: "User asked for a file.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.createFile",
+          input: {
+            path: "created.txt",
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Created the file.",
+        }),
+      },
+    ]);
+    const reviewerProvider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-role-providers",
+      goal: "Create a file",
+      provider: executorProvider,
+      plannerProvider,
+      reviewerProvider,
+      roleLabels: {
+        executor: "Fast Agent",
+        planner: "Smart Planner",
+        reviewer: "Smart Reviewer",
+      },
+      tools: new AgentToolRegistry([planChangesTool, createFileTool]),
+      recentMessages: [{ role: "user", content: "Create a file" }],
+      autonomy: "ask",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-role-providers"),
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.responseContent, "Created the file.");
+    assert.strictEqual(plannerProvider.requests.length, 1);
+    assert.strictEqual(executorProvider.requests.length, 3);
+    assert.strictEqual(reviewerProvider.requests.length, 1);
+  });
+
   test("corrects once after verifier failure and keeps the final verification", async () => {
     const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create the first draft file.",
+            operations: [
+              {
+                kind: "create",
+                path: "broken.txt",
+                reason: "Initial implementation.",
+              },
+            ],
+          },
+        }),
+      },
       {
         content: JSON.stringify({
           type: "tool",
@@ -117,6 +247,22 @@ suite("Agent conversation runner", () => {
         content: JSON.stringify({
           type: "final",
           content: "Created the first draft.",
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create the corrected file.",
+            operations: [
+              {
+                kind: "create",
+                path: "fixed.txt",
+                reason: "Fix verifier failure.",
+              },
+            ],
+          },
         }),
       },
       {
@@ -147,6 +293,7 @@ suite("Agent conversation runner", () => {
       goal: "Create a file and fix verifier failures.",
       provider,
       tools: new AgentToolRegistry([
+        planChangesTool,
         createFileTool,
         ...createVerificationTools([false, true]),
       ]),
@@ -298,10 +445,12 @@ suite("Agent conversation runner", () => {
 
 class QueueProvider implements AIProvider {
   private index = 0;
+  readonly requests: AIChatRequest[] = [];
 
   constructor(private readonly responses: Array<AIChatResponse | Error>) {}
 
-  async chat(_request: AIChatRequest): Promise<AIChatResponse> {
+  async chat(request: AIChatRequest): Promise<AIChatResponse> {
+    this.requests.push(request);
     const response = this.responses[this.index];
     this.index += 1;
 
@@ -333,6 +482,23 @@ const createFileTool: AgentTool = {
       content: `Created ${path}.`,
       metadata: {
         files: [path],
+      },
+    };
+  },
+};
+
+const planChangesTool: AgentTool = {
+  name: "workspace.planChanges",
+  description: "Plan workspace changes.",
+  inputSchema: {
+    type: "object",
+  },
+  risk: "read",
+  async execute(input) {
+    return {
+      content: "Change set planned.",
+      metadata: {
+        changeSet: input,
       },
     };
   },

@@ -11,6 +11,12 @@ export interface ModelRoute {
   profile: ModelProfile;
 }
 
+export interface AgentRoleRoutes {
+  executorRoutes: ModelRoute[];
+  plannerRoute: ModelRoute;
+  reviewerRoute: ModelRoute;
+}
+
 export interface ModelSelection {
   id: string;
   provider: string;
@@ -24,20 +30,75 @@ const RESPONSE_CAPABILITIES: ModelCapability[] = [
 ];
 
 export class ModelRouter {
+  agentRoleRoutes(
+    candidates: ModelProfile[],
+    selection?: ModelSelection,
+    runtimePreference: ModelRuntimePreference = "any",
+  ): AgentRoleRoutes {
+    const executorRoutes = this.routes(
+      "agent",
+      candidates,
+      selection,
+      runtimePreference,
+    );
+    const executor = executorRoutes[0].profile;
+    const roleRuntimePreference = runtimePreference === "any"
+      ? getModelRuntimeKind(executor)
+      : runtimePreference;
+
+    return {
+      executorRoutes,
+      plannerRoute: {
+        intent: "agent",
+        profile: pickAgentRoleProfile(
+          "planner",
+          candidates,
+          executor,
+          roleRuntimePreference,
+        ),
+      },
+      reviewerRoute: {
+        intent: "review",
+        profile: pickAgentRoleProfile(
+          "reviewer",
+          candidates,
+          executor,
+          roleRuntimePreference,
+        ),
+      },
+    };
+  }
+
   route(
     intent: ModelIntent,
     candidates: ModelProfile[],
     selection?: ModelSelection,
     runtimePreference: ModelRuntimePreference = "any",
   ): ModelRoute {
-    const profile = selection
-      ? this.pickSelectedProfile(selection, candidates, intent)
-      : this.pickProfile(intent, candidates, runtimePreference);
+    const [route] = this.routes(
+      intent,
+      candidates,
+      selection,
+      runtimePreference,
+    );
 
-    return {
+    return route;
+  }
+
+  routes(
+    intent: ModelIntent,
+    candidates: ModelProfile[],
+    selection?: ModelSelection,
+    runtimePreference: ModelRuntimePreference = "any",
+  ): ModelRoute[] {
+    const profiles = selection
+      ? this.pickSelectedProfileWithFallbacks(selection, candidates, intent)
+      : this.pickProfiles(intent, candidates, runtimePreference);
+
+    return profiles.map((profile) => ({
       intent,
       profile,
-    };
+    }));
   }
 
   private pickSelectedProfile(
@@ -72,19 +133,43 @@ export class ModelRouter {
     candidates: ModelProfile[],
     runtimePreference: ModelRuntimePreference,
   ): ModelProfile {
+    const [profile] = this.pickProfiles(intent, candidates, runtimePreference);
+
+    return profile;
+  }
+
+  private pickSelectedProfileWithFallbacks(
+    selection: ModelSelection,
+    candidates: ModelProfile[],
+    intent: ModelIntent,
+  ): ModelProfile[] {
+    const selected = this.pickSelectedProfile(selection, candidates, intent);
+    const fallbacks = this.pickProfiles(intent, candidates, "any")
+      .filter(
+        (candidate) =>
+          candidate.provider === selected.provider &&
+          candidate.id !== selected.id,
+      );
+
+    return [selected, ...fallbacks];
+  }
+
+  private pickProfiles(
+    intent: ModelIntent,
+    candidates: ModelProfile[],
+    runtimePreference: ModelRuntimePreference,
+  ): ModelProfile[] {
     const preferredCandidates = filterByRuntimePreference(
       candidates,
       runtimePreference,
     );
     const searchCandidates = preferredCandidates;
-    const profile = searchCandidates.find(
-      (candidate) =>
-        (candidate.status ?? "available") === "available" &&
-        candidate.capabilities.includes(intent as ModelCapability),
+    const profiles = searchCandidates.filter(
+      (candidate) => canHandleIntent(candidate, intent),
     );
 
-    if (profile) {
-      return profile;
+    if (profiles.length) {
+      return profiles;
     }
 
     const chatFallback = searchCandidates.find(
@@ -94,7 +179,7 @@ export class ModelRouter {
     );
 
     if (chatFallback) {
-      return chatFallback;
+      return [chatFallback];
     }
 
     throw new Error(
@@ -120,4 +205,77 @@ function filterByRuntimePreference(
   return candidates.filter(
     (candidate) => getModelRuntimeKind(candidate) === runtimePreference,
   );
+}
+
+function canHandleIntent(
+  candidate: ModelProfile,
+  intent: ModelIntent,
+): boolean {
+  if ((candidate.status ?? "available") !== "available") {
+    return false;
+  }
+
+  if (candidate.capabilities.includes(intent as ModelCapability)) {
+    return true;
+  }
+
+  return intent === "agent" && candidate.capabilities.includes("tool-use");
+}
+
+type AgentRole = "planner" | "reviewer";
+
+const AGENT_ROLE_CAPABILITIES: Record<AgentRole, ModelCapability[]> = {
+  planner: ["review", "reasoning", "agent", "coder", "chat"],
+  reviewer: ["review", "reasoning", "agent", "coder", "chat"],
+};
+
+function pickAgentRoleProfile(
+  role: AgentRole,
+  candidates: ModelProfile[],
+  executor: ModelProfile,
+  runtimePreference: ModelRuntimePreference,
+): ModelProfile {
+  const profiles = filterByRuntimePreference(candidates, runtimePreference)
+    .filter((candidate) => canHandleAgentRole(candidate, role))
+    .sort((left, right) =>
+      scoreAgentRoleProfile(right, role, executor) -
+      scoreAgentRoleProfile(left, role, executor)
+    );
+
+  return profiles[0] ?? executor;
+}
+
+function canHandleAgentRole(
+  candidate: ModelProfile,
+  role: AgentRole,
+): boolean {
+  return (
+    (candidate.status ?? "available") === "available" &&
+    candidate.capabilities.some((capability) =>
+      AGENT_ROLE_CAPABILITIES[role].includes(capability)
+    )
+  );
+}
+
+function scoreAgentRoleProfile(
+  candidate: ModelProfile,
+  role: AgentRole,
+  executor: ModelProfile,
+): number {
+  const capabilityScore = AGENT_ROLE_CAPABILITIES[role].reduce(
+    (score, capability, index) =>
+      candidate.capabilities.includes(capability)
+        ? score + (AGENT_ROLE_CAPABILITIES[role].length - index) * 10
+        : score,
+    0,
+  );
+  const supervisorBonus = isSameModel(candidate, executor) ? 0 : 25;
+  const contextBonus = Math.min(candidate.contextWindow ?? 0, 262_144) / 20_000;
+  const outputBonus = Math.min(candidate.maxTokens ?? 0, 16_384) / 2_000;
+
+  return capabilityScore + supervisorBonus + contextBonus + outputBonus;
+}
+
+function isSameModel(left: ModelProfile, right: ModelProfile): boolean {
+  return left.id === right.id && left.provider === right.provider;
 }

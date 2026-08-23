@@ -427,9 +427,11 @@ function summarizeAgentRun(request: RecordAgentRunMemoryRequest): string {
     .slice(0, 8)
     .map(formatWorkingSetCommand);
   const navBrain = request.result.workingSet.navBrainQueries.slice(0, 4);
+  const changeSet = request.result.changeSet ?? request.result.workingSet.changeSet;
   const parts = [
     `Goal: ${request.goal}`,
     `Outcome: ${request.result.content.slice(0, 360)}`,
+    changeSet ? `Change set: ${changeSet.summary}` : undefined,
     files.length ? `Files: ${files.join("; ")}` : undefined,
     commands.length ? `Commands: ${commands.join("; ")}` : undefined,
     request.result.workingSet.git.statusRead ||

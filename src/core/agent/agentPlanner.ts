@@ -18,6 +18,7 @@ export interface AgentPlanRequest {
   context?: string;
   autonomy: AgentAutonomyPreset;
   signal?: AbortSignal;
+  responseLanguageInstruction?: string;
 }
 
 export async function createAgentPlan(
@@ -46,9 +47,12 @@ export function buildAgentPlannerMessages(
         "Return only valid JSON. Do not wrap it in markdown.",
         "Do not claim files were edited, commands were run, or tests passed.",
         "Create a short execution plan that the agent can follow before using write, execute, or destructive tools.",
+        "Group edits by intent, not by technology: inspect relevant files, apply one coherent change set, update connected imports/usages/configuration, then verify.",
+        "For multi-file work, name the expected affected files or areas when they are known from the goal/context.",
+        request.responseLanguageInstruction,
         "Use this JSON shape exactly: {\"summary\":\"...\",\"steps\":[\"...\"],\"risks\":[\"...\"],\"verification\":[\"...\"]}.",
         `Keep steps between 2 and ${MAX_PLAN_STEPS}. Keep risks and verification concise.`,
-      ].join("\n"),
+      ].filter(Boolean).join("\n"),
     },
     {
       role: "user",

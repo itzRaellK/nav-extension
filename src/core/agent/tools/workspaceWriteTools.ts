@@ -1,6 +1,11 @@
 import * as vscode from "vscode";
 import { createTwoFilesPatch, diffLines } from "diff";
-import { AgentTool } from "../agentTypes";
+import {
+  AgentChangeSet,
+  AgentChangeSetOperation,
+  AgentChangeSetOperationKind,
+  AgentTool,
+} from "../agentTypes";
 import {
   getDisplayPath,
   hashText,
@@ -13,6 +18,8 @@ const MAX_CREATED_FILES = 10;
 const MAX_RENAMED_FILES = 10;
 const MAX_DELETED_FILES = 10;
 const MAX_EDITS = 40;
+const MAX_CHANGE_SET_OPERATIONS = 20;
+const MAX_CHANGE_SET_VERIFICATION = 8;
 const MAX_FILE_CHARS = 1_000_000;
 const MAX_DIFF_CHARS = 30_000;
 
@@ -98,6 +105,7 @@ export function createWorkspaceWriteTools(
   host: WorkspacePatchHost = createVsCodeWorkspacePatchHost(),
 ): AgentTool[] {
   return [
+    createPlanChangesTool(),
     createApplyPatchTool(host),
     createCreateFileTool(host),
     createRenameFileTool(host),
@@ -105,11 +113,86 @@ export function createWorkspaceWriteTools(
   ];
 }
 
+function createPlanChangesTool(): AgentTool {
+  return {
+    name: "workspace.planChanges",
+    description:
+      "Declare the intended repository change set before using write or destructive tools. Use this for any project type. Group operations by intent: create, edit, rename, delete, command, verify. After planning, execute only changes that match this declared change set unless new observations require a revised workspace.planChanges call.",
+    risk: "read",
+    inputSchema: {
+      type: "object",
+      required: ["summary", "operations"],
+      properties: {
+        summary: { type: "string", minLength: 1 },
+        risk: {
+          type: "string",
+          enum: ["low", "medium", "high"],
+        },
+        operations: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_CHANGE_SET_OPERATIONS,
+          items: {
+            type: "object",
+            required: ["kind", "reason"],
+            properties: {
+              kind: {
+                type: "string",
+                enum: ["create", "edit", "rename", "delete", "command", "verify"],
+              },
+              path: { type: "string" },
+              from: { type: "string" },
+              to: { type: "string" },
+              command: { type: "string" },
+              reason: { type: "string", minLength: 1 },
+            },
+            additionalProperties: false,
+          },
+        },
+        verification: {
+          type: "array",
+          maxItems: MAX_CHANGE_SET_VERIFICATION,
+          items: { type: "string" },
+        },
+      },
+      additionalProperties: false,
+    },
+    getActivity: (input) => {
+      const count = getArrayInputCount(input, "operations");
+      return {
+        kind: "planning",
+        label: count
+          ? `Planejando change set de ${count} operação(ões)...`
+          : "Planejando change set...",
+      };
+    },
+    execute: async (input) => {
+      const changeSet = parseChangeSet(input);
+      const operationSummary = changeSet.operations
+        .map((operation) => `- ${operation.kind}: ${formatChangeSetOperation(operation)}`)
+        .join("\n");
+
+      return {
+        content: [
+          `Change set planned: ${changeSet.summary}`,
+          operationSummary,
+          changeSet.verification.length
+            ? `Verification:\n${changeSet.verification.map((item) => `- ${item}`).join("\n")}`
+            : undefined,
+        ].filter((value): value is string => Boolean(value)).join("\n"),
+        metadata: {
+          changeSet,
+        },
+      };
+    },
+  };
+}
+
 function createApplyPatchTool(host: WorkspacePatchHost): AgentTool {
   return {
     name: "workspace.applyPatch",
     description:
-      "Apply exact text replacements to existing workspace files after explicit user approval. Read each file first and pass its sha256 metadata as expectedSha256.",
+      "Apply exact text replacements to existing workspace files after explicit user approval. Read each file first and pass its sha256 metadata as expectedSha256. For small changes, replace unique surrounding snippets. For broad restructures in any project type, use one edit whose oldText is the full current file content and whose newText is the complete replacement content.",
     risk: "write",
     inputSchema: {
       type: "object",
@@ -766,12 +849,129 @@ function resolveWorkspaceTargetUri(candidatePath: string): vscode.Uri {
   return vscode.Uri.joinPath(folder.uri, ...relativePath.split("/").filter(Boolean));
 }
 
+function parseChangeSet(input: unknown): AgentChangeSet {
+  const parsed = getObject(input, "Change set input must be an object.");
+  const summary = getString(parsed, "summary");
+  const rawOperations = parsed.operations;
+
+  if (!Array.isArray(rawOperations) || !rawOperations.length) {
+    throw new Error(
+      "workspace.planChanges requires at least one operation before write or destructive tools.",
+    );
+  }
+
+  if (rawOperations.length > MAX_CHANGE_SET_OPERATIONS) {
+    throw new Error(
+      `workspace.planChanges can contain at most ${MAX_CHANGE_SET_OPERATIONS} operations.`,
+    );
+  }
+
+  const operations = rawOperations.map(parseChangeSetOperation);
+  const verification = Array.isArray(parsed.verification)
+    ? parsed.verification
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .slice(0, MAX_CHANGE_SET_VERIFICATION)
+    : [];
+  const risk = parsed.risk;
+
+  if (
+    risk !== undefined &&
+    risk !== "low" &&
+    risk !== "medium" &&
+    risk !== "high"
+  ) {
+    throw new Error("workspace.planChanges risk must be low, medium, or high.");
+  }
+
+  return {
+    summary,
+    operations,
+    risk: risk as AgentChangeSet["risk"],
+    verification,
+  };
+}
+
+function parseChangeSetOperation(input: unknown): AgentChangeSetOperation {
+  const parsed = getObject(input, "Each change set operation must be an object.");
+  const kind = getString(parsed, "kind") as AgentChangeSetOperationKind;
+  const allowedKinds: AgentChangeSetOperationKind[] = [
+    "create",
+    "edit",
+    "rename",
+    "delete",
+    "command",
+    "verify",
+  ];
+
+  if (!allowedKinds.includes(kind)) {
+    throw new Error(`Unsupported change set operation kind: ${kind}.`);
+  }
+
+  const operation: AgentChangeSetOperation = {
+    kind,
+    reason: getString(parsed, "reason"),
+  };
+  const path = getOptionalString(parsed, "path");
+  const from = getOptionalString(parsed, "from");
+  const to = getOptionalString(parsed, "to");
+  const command = getOptionalString(parsed, "command");
+
+  if (path) {
+    operation.path = validateWorkspaceRelativePath(path);
+  }
+
+  if (from) {
+    operation.from = validateWorkspaceRelativePath(from);
+  }
+
+  if (to) {
+    operation.to = validateWorkspaceRelativePath(to);
+  }
+
+  if (command) {
+    operation.command = command;
+  }
+
+  if (
+    (kind === "create" || kind === "edit" || kind === "delete") &&
+    !operation.path
+  ) {
+    throw new Error(`workspace.planChanges ${kind} operation requires path.`);
+  }
+
+  if (kind === "rename" && (!operation.from || !operation.to)) {
+    throw new Error("workspace.planChanges rename operation requires from and to.");
+  }
+
+  if (kind === "command" && !operation.command) {
+    throw new Error("workspace.planChanges command operation requires command.");
+  }
+
+  return operation;
+}
+
+function formatChangeSetOperation(operation: AgentChangeSetOperation): string {
+  if (operation.kind === "rename") {
+    return `${operation.from ?? "?"} -> ${operation.to ?? "?"} (${operation.reason})`;
+  }
+
+  if (operation.kind === "command") {
+    return `${operation.command ?? "command"} (${operation.reason})`;
+  }
+
+  return `${operation.path ?? operation.kind} (${operation.reason})`;
+}
+
 function parseFileChanges(input: unknown): FileChange[] {
   const parsed = getObject(input, "Agent patch input must be an object.");
   const rawChanges = parsed.changes;
 
   if (!Array.isArray(rawChanges) || !rawChanges.length) {
-    throw new Error("Agent patch requires at least one file change.");
+    throw new Error(
+      "workspace.applyPatch input was empty. Call workspace.applyPatch with changes containing at least one file change: {path, expectedSha256, edits:[{oldText,newText}]}. Use sha256 from workspace.readFile metadata. For broad file rewrites, set oldText to the full current file content and newText to the complete replacement content.",
+    );
   }
 
   if (rawChanges.length > MAX_CHANGED_FILES) {
@@ -856,6 +1056,23 @@ function getString(
 
   if (typeof value !== "string" || (!allowEmpty && !value)) {
     throw new Error(`Agent patch requires string field: ${key}.`);
+  }
+
+  return value;
+}
+
+function getOptionalString(
+  input: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = input[key];
+
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error(`Expected string field: ${key}.`);
   }
 
   return value;

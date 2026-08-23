@@ -37,4 +37,21 @@ suite("Agent failure presentation", () => {
       "Provider rate limit. Model hit a provider rate limit. Retry after 3s.",
     );
   });
+
+  test("formats overloaded provider failures", () => {
+    const message = formatAgentFailureMessage(
+      {
+        source: "provider",
+        message: "Model provider is temporarily overloaded or unavailable.",
+        providerCategory: "overloaded",
+        provider: "nvidia",
+        model: "model-id",
+        statusCode: 503,
+      },
+      "fallback",
+    );
+
+    assert.match(message, /Provider temporarily overloaded/);
+    assert.match(message, /nvidia\/model-id/);
+  });
 });

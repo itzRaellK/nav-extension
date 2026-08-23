@@ -1,5 +1,6 @@
 import {
   AgentDecision,
+  AgentChangeSet,
   AgentRunMetrics,
   AgentRunResult,
   AgentWorkingSet,
@@ -20,6 +21,7 @@ export interface AgentRunHistorySnapshot {
   repository: AgentWorkingSet["git"];
   diagnostics: AgentWorkingSet["diagnostics"];
   navBrainQueries: string[];
+  changeSet?: AgentChangeSet;
   tools: AgentRunHistoryToolStep[];
   verification?: AgentVerificationReport;
   review?: AgentReviewReport;
@@ -54,6 +56,7 @@ export function buildAgentRunHistorySnapshot(
     repository: result.workingSet.git,
     diagnostics: result.workingSet.diagnostics,
     navBrainQueries: result.workingSet.navBrainQueries,
+    changeSet: result.changeSet ?? result.workingSet.changeSet,
     tools: result.steps
       .filter((step) => step.decision.type === "tool")
       .slice(-MAX_HISTORY_STEPS)

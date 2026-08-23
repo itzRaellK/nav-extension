@@ -115,8 +115,15 @@ export function buildNativeAgentMessages(
         hasWriteTool
           ? "Writing is available only through declared write tools and explicit user approval. Read the current file and use its sha256 before proposing a patch. Do not claim a change occurred unless the tool result confirms it."
           : "This runtime is read-only. Do not claim that you changed or executed anything without a corresponding tool result.",
+        hasWriteTool
+          ? "Before the first workspace.applyPatch, workspace.createFile, workspace.renameFile, or workspace.deleteFile call, you must call workspace.planChanges with a concise change set. The change set must cover every file operation you will perform. If later observations require different files or operations, call workspace.planChanges again with the revised change set before writing."
+          : undefined,
+        hasWriteTool
+          ? "When using workspace.applyPatch, the changes array must contain real file changes. For a small edit, use exact unique oldText snippets from the latest workspace.readFile result. For a broad rewrite of any file type, use one edit where oldText is the entire current file content and newText is the complete replacement content. Never call workspace.applyPatch with empty changes or empty edits."
+          : undefined,
+        "If a tool result is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
         "Avoid repeating an identical tool call. Use previous tool results to make progress.",
-      ].join("\n\n"),
+      ].filter(Boolean).join("\n\n"),
     },
     {
       role: "user",

@@ -68,6 +68,25 @@ suite("Provider capabilities", () => {
     assert.match(normalized.message, /rate limit/i);
   });
 
+  test("normalizes OpenAI-compatible overloaded providers", () => {
+    const error = Object.assign(
+      new Error('503 {"status":503,"title":"Service temporarily overloaded"}'),
+      {
+        status: 503,
+      },
+    );
+    const normalized = normalizeOpenAICompatibleError(error, {
+      provider: "nvidia",
+      model: "model-id",
+      label: "Model",
+      timeoutMs: 60_000,
+    });
+
+    assert.strictEqual(normalized.category, "overloaded");
+    assert.strictEqual(normalized.statusCode, 503);
+    assert.match(normalized.message, /temporarily overloaded/i);
+  });
+
   test("keeps unsupported native tool errors categorizable", () => {
     const error = new NativeToolCallingUnsupportedError(
       "Tool calls are unsupported.",

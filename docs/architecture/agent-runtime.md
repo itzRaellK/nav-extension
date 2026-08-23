@@ -23,6 +23,7 @@ Implemented runtime pieces:
 - `NativeAgentTurnDriver`
 - `JsonAgentTurnDriver` fallback
 - workspace read tools
+- change set planning
 - workspace write tools
 - `terminal.run`
 - `tests.run`
@@ -50,6 +51,7 @@ user task
   -> structured plan is prepared when autonomy asks for it
   -> model receives available tools
   -> model chooses one tool or final answer
+  -> runtime requires a declared change set before workspace mutations
   -> runtime validates and executes the tool
   -> observation returns to the model
   -> loop continues within limits
@@ -71,6 +73,7 @@ Read and discovery:
 
 Write:
 
+- `workspace.planChanges`
 - `workspace.createFile`
 - `workspace.applyPatch`
 - `workspace.renameFile`
@@ -89,11 +92,13 @@ Validation and repo state:
 
 - The model never receives direct filesystem, shell or VS Code API access.
 - Every tool is registered with a schema and risk level.
+- Workspace mutations must be covered by a prior `workspace.planChanges` change set.
 - Workspace writes stay inside the workspace.
 - Writes create undo actions.
 - Destructive actions require explicit approval.
 - Terminal commands are governed by `nav.agent.commands.*`.
 - Repeated identical calls are bounded.
+- Repeated invalid tool inputs are bounded.
 - Tool observations are size-limited and carry provenance.
 - Cancellation uses the same `AbortSignal` through model calls, tool waits and approval waits.
 
@@ -114,6 +119,36 @@ Settings Hub exposes default autonomy, terminal/package allowlists, unlisted com
 In `Ask` and `Plan Only`, Nav creates a structured `AgentPlan` before `AgentRuntime` starts. The plan is shown in the activity feed, preserved in the execution receipt and injected into runtime context as guidance for the model.
 
 Planner failure does not block the task unless the request was canceled. Nav falls back to a conservative plan that tells the agent to inspect files, apply focused changes, run verifier checks and review the diff.
+
+## Agent Role Strategy
+
+Agent runs can use separate models for planning, execution and review without adding new model capability checkboxes.
+
+The executor is selected from the normal `agent` route. Planner and reviewer models are selected internally from existing capabilities, preferring `review`, `reasoning`, `agent`, `coder` and then `chat`. If no better model is available, Nav falls back to the executor.
+
+When runtime preference is `Any`, planner and reviewer stay in the same runtime kind as the selected executor. This avoids a hidden local/cloud mix. If the executor is local, the supervisory passes stay local unless the user explicitly chooses cloud routing.
+
+This keeps model setup simple:
+
+- fast local models can execute file/tool loops;
+- stronger local or cloud models can plan and review;
+- the model registry remains capability based, not tied to hardcoded roles or provider names.
+
+## Change Sets
+
+Before the first `workspace.createFile`, `workspace.applyPatch`, `workspace.renameFile` or `workspace.deleteFile`, the model must call `workspace.planChanges`.
+
+A change set records:
+
+- summary of the intended software change;
+- operations by intent: create, edit, rename, delete, command or verify;
+- target paths or move pairs;
+- reason for each operation;
+- optional risk and verification notes.
+
+This is intentionally generic. It is not a frontend, backend or mobile special case. The runtime checks that each workspace mutation matches the latest declared change set. If the model tries to write without a change set, or writes outside the declared operations, Nav returns an error observation and gives the model a chance to revise the plan. If invalid tool input repeats, the run is stopped instead of looping.
+
+The latest change set is stored in the working set, run result, run history, context condenser evidence and ProjectMemory summary when useful.
 
 ## Verification
 
@@ -139,6 +174,7 @@ Concrete findings are appended to the final answer and recorded in the inspectab
 Each run can record:
 
 - files read and changed;
+- latest declared change set;
 - tool sequence;
 - commands executed;
 - approvals;
@@ -151,7 +187,7 @@ Each run can record:
 
 Completed run summaries are written to ProjectMemory when useful, so future tasks do not depend only on the current chat window.
 
-The completed activity receipt also exposes an inspectable run snapshot with tools, files, commands, repository signals, verifier report, metrics and undo availability.
+The completed activity receipt also exposes an inspectable run snapshot with change set, tools, files, commands, repository signals, verifier report, metrics and undo availability.
 
 ## E2E Evidence
 
@@ -159,6 +195,7 @@ Validated local flows:
 
 - `qwen3-coder:30b` completed a real edit flow with `workspace.readFile -> workspace.applyPatch -> final`.
 - `qwen3-coder:30b` completed the LAN CS2 landing page creation flow with `workspace.createFile` for `index.html`, `styles.css` and `script.js`, followed by `AgentVerifier`.
+- Deterministic runtime coverage now enforces `workspace.planChanges` before workspace mutation and blocks mutations outside the declared change set.
 
 Historical model matrix and timings are in [`../diagnostics/agent-model-matrix.md`](../diagnostics/agent-model-matrix.md).
 

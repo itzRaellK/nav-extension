@@ -14,12 +14,25 @@ export function renderSettingsPanelScript(): string {
             const contextSettingsForm = document.getElementById('context-settings-form');
             const contextSettingsEnabled = document.getElementById('context-settings-enabled');
             const contextSettingsModel = document.getElementById('context-settings-model');
+            const contextSettingsModelSelect = document.getElementById('context-settings-model-select');
             const contextSettingsMaxOutput = document.getElementById('context-settings-max-output');
             const contextSettingsTemperature = document.getElementById('context-settings-temperature');
             const contextSettingsKeepAlive = document.getElementById('context-settings-keep-alive');
             const contextSettingsRecentMessages = document.getElementById('context-settings-recent-messages');
             const contextSettingsMaxInput = document.getElementById('context-settings-max-input');
             const contextSettingsActiveModel = document.getElementById('context-settings-active-model');
+            const settingsAgentAutonomy = document.getElementById('settings-agent-autonomy');
+            const agentSettingsForm = document.getElementById('agent-settings-form');
+            const agentSettingsDefaultAutonomy = document.getElementById('agent-settings-default-autonomy');
+            const agentSettingsDefaultAutonomySelect = document.getElementById('agent-settings-default-autonomy-select');
+            const agentSettingsRequireApproval = document.getElementById('agent-settings-require-approval');
+            const agentSettingsTerminalCommands = document.getElementById('agent-settings-terminal-commands');
+            const agentSettingsPackageScripts = document.getElementById('agent-settings-package-scripts');
+            const agentSettingsVerifyDiff = document.getElementById('agent-settings-verify-diff');
+            const agentSettingsVerifyDiagnostics = document.getElementById('agent-settings-verify-diagnostics');
+            const agentSettingsVerifyPreview = document.getElementById('agent-settings-verify-preview');
+            const agentSettingsVerifyTests = document.getElementById('agent-settings-verify-tests');
+            const agentSettingsTestScript = document.getElementById('agent-settings-test-script');
             const settingsNavBrainEnabled = document.getElementById('settings-navbrain-enabled');
             const settingsNavBrainStatus = document.getElementById('settings-navbrain-status');
             const settingsNavItems = Array.from(document.querySelectorAll('[data-settings-section]'));
@@ -63,6 +76,97 @@ export function renderSettingsPanelScript(): string {
                         'settings-panel--active',
                         panel.getAttribute('data-settings-panel') === section
                     );
+                }
+            }
+
+            function renderSettingsSelect(root, options, selectedValue) {
+                const input = root.querySelector('input[type="hidden"]');
+                const menu = root.querySelector('.settings-select__menu');
+
+                menu.replaceChildren();
+
+                for (const item of options) {
+                    const option = document.createElement('button');
+                    option.type = 'button';
+                    option.className = 'chat-model-menu__option';
+                    option.dataset.settingsSelectValue = item.value;
+                    option.dataset.settingsSelectLabel = item.label;
+                    option.dataset.settingsSelectMeta = item.meta || '';
+                    option.setAttribute('role', 'option');
+                    option.setAttribute(
+                        'aria-selected',
+                        String(item.value === selectedValue)
+                    );
+
+                    const leadingIcon = document.createElement('span');
+                    leadingIcon.className = 'codicon ' + (
+                        item.icon || 'codicon-settings'
+                    );
+
+                    const copy = document.createElement('span');
+                    copy.className = 'chat-model-menu__copy';
+
+                    const label = document.createElement('span');
+                    label.className = 'chat-model-menu__label';
+                    label.textContent = item.label;
+                    copy.append(label);
+
+                    if (item.meta) {
+                        const meta = document.createElement('span');
+                        meta.className = 'chat-model-menu__provider';
+                        meta.textContent = item.meta;
+                        copy.append(meta);
+                    }
+
+                    const check = document.createElement('span');
+                    check.className = 'codicon codicon-check chat-model-menu__check';
+                    option.append(leadingIcon, copy, check);
+                    menu.append(option);
+                }
+
+                input.value = options.some((item) => item.value === selectedValue)
+                    ? selectedValue
+                    : options[0]?.value || '';
+                updateSettingsSelectDisplay(root);
+            }
+
+            function updateSettingsSelectDisplay(root) {
+                const input = root.querySelector('input[type="hidden"]');
+                const label = root.querySelector('.settings-select__label');
+                const meta = root.querySelector('.settings-select__meta');
+                const options = Array.from(
+                    root.querySelectorAll('[data-settings-select-value]')
+                );
+                const selected = options.find(
+                    (option) => option.dataset.settingsSelectValue === input.value
+                ) || options[0];
+
+                for (const option of options) {
+                    option.setAttribute(
+                        'aria-selected',
+                        String(option === selected)
+                    );
+                }
+
+                label.textContent = selected?.dataset.settingsSelectLabel || 'Select';
+                meta.textContent = selected?.dataset.settingsSelectMeta || '';
+                meta.hidden = !meta.textContent;
+            }
+
+            function setSettingsSelectOpen(root, open) {
+                const trigger = root.querySelector('.settings-select__trigger');
+                const menu = root.querySelector('.settings-select__menu');
+
+                root.classList.toggle('settings-select--open', open);
+                trigger.setAttribute('aria-expanded', String(open));
+                menu.hidden = !open;
+            }
+
+            function closeSettingsSelects(except) {
+                for (const root of document.querySelectorAll('.settings-select')) {
+                    if (root !== except) {
+                        setSettingsSelectOpen(root, false);
+                    }
                 }
             }
 
@@ -148,6 +252,7 @@ export function renderSettingsPanelScript(): string {
 
                 renderProviderList(data.models);
                 renderContextSettings(data.context, data.models);
+                renderAgentSettings(data.agent);
 
                 const navBrain = data.navBrain;
                 settingsNavBrainEnabled.textContent = navBrain.enabled ? 'On' : 'Off';
@@ -175,19 +280,23 @@ export function renderSettingsPanelScript(): string {
                 const contextModels = models.filter(
                     (model) => model.capabilities.includes('context')
                 );
-                const automaticOption = document.createElement('option');
-                automaticOption.value = '';
-                automaticOption.textContent = 'Automatic — first context model';
-                contextSettingsModel.replaceChildren(automaticOption);
+                const selectOptions = [{
+                    value: '',
+                    label: 'Automatic — first context model',
+                    meta: 'Route by context capability',
+                    icon: 'codicon-wand'
+                }];
 
                 for (const model of contextModels) {
-                    const option = document.createElement('option');
-                    option.value = JSON.stringify({
-                        id: model.id,
-                        provider: model.provider
+                    selectOptions.push({
+                        value: JSON.stringify({
+                            id: model.id,
+                            provider: model.provider
+                        }),
+                        label: model.label,
+                        meta: model.provider,
+                        icon: 'codicon-server-process'
                     });
-                    option.textContent = model.label + ' (' + model.provider + ')';
-                    contextSettingsModel.append(option);
                 }
 
                 const selectedValue = context.model
@@ -196,19 +305,22 @@ export function renderSettingsPanelScript(): string {
 
                 if (
                     selectedValue &&
-                    !Array.from(contextSettingsModel.options).some(
-                        (option) => option.value === selectedValue
-                    )
+                    !selectOptions.some((option) => option.value === selectedValue)
                 ) {
-                    const unavailableOption = document.createElement('option');
-                    unavailableOption.value = selectedValue;
-                    unavailableOption.textContent = context.model.id +
-                        ' (' + context.model.provider + ', unavailable)';
-                    contextSettingsModel.append(unavailableOption);
+                    selectOptions.push({
+                        value: selectedValue,
+                        label: context.model.id,
+                        meta: context.model.provider + ', unavailable',
+                        icon: 'codicon-warning'
+                    });
                 }
 
                 contextSettingsEnabled.checked = context.enabled;
-                contextSettingsModel.value = selectedValue;
+                renderSettingsSelect(
+                    contextSettingsModelSelect,
+                    selectOptions,
+                    selectedValue
+                );
                 contextSettingsMaxOutput.value = String(context.maxOutputTokens);
                 contextSettingsTemperature.value = String(context.temperature);
                 contextSettingsKeepAlive.value = context.keepAlive;
@@ -221,6 +333,70 @@ export function renderSettingsPanelScript(): string {
                     : contextModels.length
                         ? 'No available model matches the current selection.'
                         : 'Mark at least one configured model with the context capability.';
+            }
+
+            function getAgentAutonomyOptions() {
+                return [
+                    {
+                        value: 'ask',
+                        label: 'Ask',
+                        meta: 'Confirm edits before writing',
+                        icon: 'codicon-shield'
+                    },
+                    {
+                        value: 'autoEdit',
+                        label: 'Auto Edit',
+                        meta: 'Apply safe file edits automatically',
+                        icon: 'codicon-wand'
+                    },
+                    {
+                        value: 'planOnly',
+                        label: 'Plan Only',
+                        meta: 'Inspect and propose without changing files',
+                        icon: 'codicon-list-ordered'
+                    }
+                ];
+            }
+
+            function renderAgentSettings(agent) {
+                if (!agent) {
+                    return;
+                }
+
+                renderSettingsSelect(
+                    agentSettingsDefaultAutonomySelect,
+                    getAgentAutonomyOptions(),
+                    agent.defaultAutonomy || 'ask'
+                );
+                agentSettingsRequireApproval.checked =
+                    Boolean(agent.commands?.requireApprovalForUnlistedCommands);
+                agentSettingsTerminalCommands.value =
+                    (agent.commands?.autoApproveTerminalCommands || []).join('\\n');
+                agentSettingsPackageScripts.value =
+                    (agent.commands?.autoApprovePackageScripts || []).join('\\n');
+                agentSettingsVerifyDiff.checked =
+                    Boolean(agent.verifier?.includeGitDiff);
+                agentSettingsVerifyDiagnostics.checked =
+                    Boolean(agent.verifier?.includeDiagnostics);
+                agentSettingsVerifyPreview.checked =
+                    Boolean(agent.verifier?.includePreview);
+                agentSettingsVerifyTests.checked =
+                    Boolean(agent.verifier?.includeTests);
+                agentSettingsTestScript.value = agent.verifier?.testScript || '';
+                settingsAgentAutonomy.textContent = {
+                    ask: 'Ask',
+                    autoEdit: 'Auto',
+                    planOnly: 'Plan'
+                }[agent.defaultAutonomy] || 'Ask';
+            }
+
+            function readMultilineList(value) {
+                return Array.from(new Set(
+                    value
+                        .split(/\\r?\\n/)
+                        .map((item) => item.trim())
+                        .filter(Boolean)
+                ));
             }
 
             function openModelEditor(model) {
@@ -321,6 +497,31 @@ export function renderSettingsPanelScript(): string {
 
             settingsHub.addEventListener('click', (event) => {
                 const target = event.target;
+                const selectOption = target instanceof Element
+                    ? target.closest('[data-settings-select-value]')
+                    : undefined;
+
+                if (selectOption) {
+                    const root = selectOption.closest('.settings-select');
+                    const input = root.querySelector('input[type="hidden"]');
+                    input.value = selectOption.dataset.settingsSelectValue || '';
+                    updateSettingsSelectDisplay(root);
+                    setSettingsSelectOpen(root, false);
+                    return;
+                }
+
+                const selectTrigger = target instanceof Element
+                    ? target.closest('.settings-select__trigger')
+                    : undefined;
+
+                if (selectTrigger) {
+                    const root = selectTrigger.closest('.settings-select');
+                    const isOpen = root.classList.contains('settings-select--open');
+                    closeSettingsSelects(root);
+                    setSettingsSelectOpen(root, !isOpen);
+                    return;
+                }
+
                 const sectionButton = target instanceof Element
                     ? target.closest('[data-settings-section]')
                     : undefined;
@@ -364,6 +565,21 @@ export function renderSettingsPanelScript(): string {
                         }
                         : undefined
                 });
+            });
+
+            document.addEventListener('click', (event) => {
+                if (
+                    event.target instanceof Element &&
+                    !event.target.closest('.settings-select')
+                ) {
+                    closeSettingsSelects();
+                }
+            });
+
+            document.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') {
+                    closeSettingsSelects();
+                }
             });
 
             modelEditorClose.addEventListener('click', closeModelEditor);
@@ -431,6 +647,49 @@ export function renderSettingsPanelScript(): string {
                 });
             });
 
+            agentSettingsForm.addEventListener('submit', (event) => {
+                event.preventDefault();
+
+                if (
+                    !agentSettingsVerifyDiff.checked &&
+                    !agentSettingsVerifyDiagnostics.checked &&
+                    !agentSettingsVerifyPreview.checked &&
+                    !agentSettingsVerifyTests.checked
+                ) {
+                    setSettingsStatus('Enable at least one verifier check.', true);
+                    return;
+                }
+
+                const defaultAutonomy = agentSettingsDefaultAutonomy.value;
+
+                setSettingsStatus('Saving agent settings...', false);
+                vscode.postMessage({
+                    type: 'saveAgentSettings',
+                    settings: {
+                        defaultAutonomy,
+                        commands: {
+                            autoApproveTerminalCommands: readMultilineList(
+                                agentSettingsTerminalCommands.value
+                            ),
+                            autoApprovePackageScripts: readMultilineList(
+                                agentSettingsPackageScripts.value
+                            ),
+                            requireApprovalForUnlistedCommands:
+                                agentSettingsRequireApproval.checked
+                        },
+                        verifier: {
+                            includeGitDiff: agentSettingsVerifyDiff.checked,
+                            includeDiagnostics:
+                                agentSettingsVerifyDiagnostics.checked,
+                            includePreview: agentSettingsVerifyPreview.checked,
+                            includeTests: agentSettingsVerifyTests.checked,
+                            testScript:
+                                agentSettingsTestScript.value.trim() || undefined
+                        }
+                    }
+                });
+            });
+
             window.addEventListener('message', (event) => {
                 const message = event.data;
 
@@ -445,6 +704,11 @@ export function renderSettingsPanelScript(): string {
 
                 if (message.type === 'contextSettingsSaved') {
                     setSettingsStatus('Context settings saved.', false);
+                }
+
+                if (message.type === 'agentSettingsSaved') {
+                    renderAgentSettings(message.settings);
+                    setSettingsStatus('Agent settings saved.', false);
                 }
 
                 if (message.type === 'settingsError') {

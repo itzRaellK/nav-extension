@@ -41,6 +41,17 @@ export function formatAgentFailureMessage(
     ]);
   }
 
+  if (
+    failure.source === "provider" &&
+    failure.providerCategory === "overloaded"
+  ) {
+    return joinParts([
+      "Provider temporarily overloaded.",
+      formatProviderIdentity(failure),
+      failure.message,
+    ]);
+  }
+
   return failure.message || fallbackMessage;
 }
 

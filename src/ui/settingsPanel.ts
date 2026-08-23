@@ -26,6 +26,11 @@ import {
   saveContextCondenserOptions,
 } from "../core/context/contextCondenser";
 import { ContextCondenserOptions } from "../core/context/contextTypes";
+import {
+  AgentSettings,
+  getAgentSettings,
+  saveAgentSettings as saveAgentSettingsConfig,
+} from "../core/agent/agentSettings";
 
 type SettingsPanelMessage =
   | {
@@ -53,6 +58,10 @@ type SettingsPanelMessage =
   | {
       type: "saveContextSettings";
       settings: ContextCondenserOptions;
+    }
+  | {
+      type: "saveAgentSettings";
+      settings: AgentSettings;
     };
 
 type SettingsAction =
@@ -143,6 +152,39 @@ export class SettingsPanel {
 
     if (message.type === "saveContextSettings") {
       await this.saveContextSettings(message.settings);
+      return;
+    }
+
+    if (message.type === "saveAgentSettings") {
+      await this.saveAgentSettings(message.settings);
+    }
+  }
+
+  private async saveAgentSettings(settings: AgentSettings): Promise<void> {
+    try {
+      if (
+        !settings.verifier.includeGitDiff &&
+        !settings.verifier.includeDiagnostics &&
+        !settings.verifier.includePreview &&
+        !settings.verifier.includeTests
+      ) {
+        throw new Error("Enable at least one verifier check.");
+      }
+
+      await saveAgentSettingsConfig(settings);
+      await this.postSettingsData();
+      await this.panel?.webview.postMessage({
+        type: "agentSettingsSaved",
+        settings: getAgentSettings(),
+      });
+    } catch (error) {
+      await this.panel?.webview.postMessage({
+        type: "settingsError",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to save agent settings.",
+      });
     }
   }
 
@@ -366,6 +408,7 @@ export class SettingsPanel {
               }
             : undefined,
         },
+        agent: getAgentSettings(),
         navBrain: {
           enabled: navBrainOptions.enabled,
           embeddingModel: formatNavBrainEmbeddingProfile(activeEmbeddingProfile),

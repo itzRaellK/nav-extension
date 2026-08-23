@@ -36,6 +36,7 @@ export function renderChatInputScript(): string {
             const contextSettingsForm = document.getElementById('context-settings-form');
             const contextSettingsEnabled = document.getElementById('context-settings-enabled');
             const contextSettingsModel = document.getElementById('context-settings-model');
+            const contextSettingsModelSelect = document.getElementById('context-settings-model-select');
             const contextSettingsMaxOutput = document.getElementById('context-settings-max-output');
             const contextSettingsTemperature = document.getElementById('context-settings-temperature');
             const contextSettingsKeepAlive = document.getElementById('context-settings-keep-alive');
@@ -44,6 +45,7 @@ export function renderChatInputScript(): string {
             const contextSettingsActiveModel = document.getElementById('context-settings-active-model');
             const agentSettingsForm = document.getElementById('agent-settings-form');
             const agentSettingsDefaultAutonomy = document.getElementById('agent-settings-default-autonomy');
+            const agentSettingsDefaultAutonomySelect = document.getElementById('agent-settings-default-autonomy-select');
             const agentSettingsRequireApproval = document.getElementById('agent-settings-require-approval');
             const agentSettingsTerminalCommands = document.getElementById('agent-settings-terminal-commands');
             const agentSettingsPackageScripts = document.getElementById('agent-settings-package-scripts');
@@ -707,6 +709,22 @@ export function renderChatInputScript(): string {
                 }[status] || String(status || 'unknown');
             }
 
+            function getActivityRunTitle(status) {
+                return {
+                    completed: 'Trabalho concluido',
+                    failed: 'A execucao encontrou um erro',
+                    canceled: 'Trabalho interrompido'
+                }[status] || 'Nav esta trabalhando';
+            }
+
+            function getActivityRunIcon(status) {
+                return {
+                    completed: 'codicon-check',
+                    failed: 'codicon-error',
+                    canceled: 'codicon-debug-stop'
+                }[status] || 'codicon-loading codicon-modifier-spin';
+            }
+
             function appendReceiptChip(parent, text, modifier, iconName) {
                 if (!text) {
                     return;
@@ -797,7 +815,10 @@ export function renderChatInputScript(): string {
                     history.failure?.providerCategory
                         ? {
                             text: 'provider: ' + history.failure.providerCategory,
-                            modifier: history.failure.providerCategory === 'rate_limit'
+                            modifier: (
+                                history.failure.providerCategory === 'rate_limit' ||
+                                history.failure.providerCategory === 'overloaded'
+                            )
                                 ? 'warning'
                                 : 'danger',
                             icon: 'codicon-cloud'
@@ -1017,6 +1038,29 @@ export function renderChatInputScript(): string {
                     );
                 }
 
+                if (history.changeSet) {
+                    appendHistoryStatusCard(
+                        container,
+                        'Change Set',
+                        history.changeSet.risk || 'planned',
+                        history.changeSet.summary,
+                        (history.changeSet.operations || []).map((operation) =>
+                            operation.kind + ': ' + (
+                                operation.path ||
+                                (
+                                    operation.from && operation.to
+                                        ? operation.from + ' -> ' + operation.to
+                                        : ''
+                                ) ||
+                                operation.command ||
+                                operation.reason ||
+                                'operation'
+                            )
+                        ),
+                        'info'
+                    );
+                }
+
                 appendHistorySection(
                     container,
                     'Files',
@@ -1070,6 +1114,10 @@ export function renderChatInputScript(): string {
                             history.metrics.providerRetryCount !== undefined
                                 ? 'provider retries: ' +
                                     history.metrics.providerRetryCount
+                                : '',
+                            history.metrics.providerFallbackCount
+                                ? 'provider fallbacks: ' +
+                                    history.metrics.providerFallbackCount
                                 : ''
                         ]
                             .filter(Boolean)
@@ -1095,13 +1143,16 @@ export function renderChatInputScript(): string {
 
             function applyRunHistoryState(run) {
                 const failure = run.history?.failure;
+                const isTemporaryProviderFailure =
+                    failure?.providerCategory === 'rate_limit' ||
+                    failure?.providerCategory === 'overloaded';
                 run.item.classList.toggle(
                     'chat-activity--provider-failure',
                     failure?.source === 'provider'
                 );
                 run.item.classList.toggle(
                     'chat-activity--rate-limit',
-                    failure?.providerCategory === 'rate_limit'
+                    isTemporaryProviderFailure
                 );
 
                 if (failure?.providerCategory) {
@@ -1202,18 +1253,9 @@ export function renderChatInputScript(): string {
                 run.status = status;
                 run.item.className = 'chat-activity chat-activity--' + status;
                 applyRunHistoryState(run);
-                run.headerIcon.className = 'codicon chat-activity__header-icon ' + (
-                    status === 'completed'
-                        ? 'codicon-check'
-                        : status === 'canceled'
-                            ? 'codicon-debug-stop'
-                            : 'codicon-error'
-                );
-                run.title.textContent = status === 'completed'
-                    ? 'Trabalho concluído'
-                    : status === 'canceled'
-                        ? 'Trabalho interrompido'
-                        : 'A execução encontrou um erro';
+                run.headerIcon.className = 'codicon chat-activity__header-icon ' +
+                    getActivityRunIcon(status);
+                run.title.textContent = getActivityRunTitle(status);
                 run.summary.textContent = run.steps.size + ' etapa(s)';
 
                 for (const card of approvalCards.values()) {
@@ -1511,6 +1553,98 @@ export function renderChatInputScript(): string {
                 }
             }
 
+            function renderSettingsSelect(root, options, selectedValue) {
+                const input = root.querySelector('input[type="hidden"]');
+                const menu = root.querySelector('.settings-select__menu');
+
+                menu.replaceChildren();
+
+                for (const item of options) {
+                    const option = document.createElement('button');
+                    option.type = 'button';
+                    option.className = 'chat-model-menu__option';
+                    option.dataset.settingsSelectValue = item.value;
+                    option.dataset.settingsSelectLabel = item.label;
+                    option.dataset.settingsSelectMeta = item.meta || '';
+                    option.setAttribute('role', 'option');
+                    option.setAttribute(
+                        'aria-selected',
+                        String(item.value === selectedValue)
+                    );
+
+                    const leadingIcon = document.createElement('span');
+                    leadingIcon.className = 'codicon ' + (
+                        item.icon || 'codicon-settings'
+                    );
+
+                    const copy = document.createElement('span');
+                    copy.className = 'chat-model-menu__copy';
+
+                    const label = document.createElement('span');
+                    label.className = 'chat-model-menu__label';
+                    label.textContent = item.label;
+                    copy.append(label);
+
+                    if (item.meta) {
+                        const meta = document.createElement('span');
+                        meta.className = 'chat-model-menu__provider';
+                        meta.textContent = item.meta;
+                        copy.append(meta);
+                    }
+
+                    const check = document.createElement('span');
+                    check.className = 'codicon codicon-check chat-model-menu__check';
+                    option.append(leadingIcon, copy, check);
+                    menu.append(option);
+                }
+
+                const nextValue = options.some((item) => item.value === selectedValue)
+                    ? selectedValue
+                    : options[0]?.value || '';
+                input.value = nextValue;
+                updateSettingsSelectDisplay(root);
+            }
+
+            function updateSettingsSelectDisplay(root) {
+                const input = root.querySelector('input[type="hidden"]');
+                const label = root.querySelector('.settings-select__label');
+                const meta = root.querySelector('.settings-select__meta');
+                const options = Array.from(
+                    root.querySelectorAll('[data-settings-select-value]')
+                );
+                const selected = options.find(
+                    (option) => option.dataset.settingsSelectValue === input.value
+                ) || options[0];
+
+                for (const option of options) {
+                    option.setAttribute(
+                        'aria-selected',
+                        String(option === selected)
+                    );
+                }
+
+                label.textContent = selected?.dataset.settingsSelectLabel || 'Select';
+                meta.textContent = selected?.dataset.settingsSelectMeta || '';
+                meta.hidden = !meta.textContent;
+            }
+
+            function setSettingsSelectOpen(root, open) {
+                const trigger = root.querySelector('.settings-select__trigger');
+                const menu = root.querySelector('.settings-select__menu');
+
+                root.classList.toggle('settings-select--open', open);
+                trigger.setAttribute('aria-expanded', String(open));
+                menu.hidden = !open;
+            }
+
+            function closeSettingsSelects(except) {
+                for (const root of document.querySelectorAll('.settings-select')) {
+                    if (root !== except) {
+                        setSettingsSelectOpen(root, false);
+                    }
+                }
+            }
+
             function renderSettingsData(data) {
                 settingsWorkspace.textContent = data.workspace || 'No workspace';
                 settingsModelCount.textContent = String(data.models.length);
@@ -1616,19 +1750,23 @@ export function renderChatInputScript(): string {
                 const contextModels = models.filter(
                     (model) => model.capabilities.includes('context')
                 );
-                const automaticOption = document.createElement('option');
-                automaticOption.value = '';
-                automaticOption.textContent = 'Automatic — first context model';
-                contextSettingsModel.replaceChildren(automaticOption);
+                const selectOptions = [{
+                    value: '',
+                    label: 'Automatic — first context model',
+                    meta: 'Route by context capability',
+                    icon: 'codicon-wand'
+                }];
 
                 for (const model of contextModels) {
-                    const option = document.createElement('option');
-                    option.value = JSON.stringify({
-                        id: model.id,
-                        provider: model.provider
+                    selectOptions.push({
+                        value: JSON.stringify({
+                            id: model.id,
+                            provider: model.provider
+                        }),
+                        label: model.label,
+                        meta: model.provider,
+                        icon: 'codicon-server-process'
                     });
-                    option.textContent = model.label + ' (' + model.provider + ')';
-                    contextSettingsModel.append(option);
                 }
 
                 const selectedValue = context.model
@@ -1637,19 +1775,22 @@ export function renderChatInputScript(): string {
 
                 if (
                     selectedValue &&
-                    !Array.from(contextSettingsModel.options).some(
-                        (option) => option.value === selectedValue
-                    )
+                    !selectOptions.some((option) => option.value === selectedValue)
                 ) {
-                    const unavailableOption = document.createElement('option');
-                    unavailableOption.value = selectedValue;
-                    unavailableOption.textContent = context.model.id +
-                        ' (' + context.model.provider + ', unavailable)';
-                    contextSettingsModel.append(unavailableOption);
+                    selectOptions.push({
+                        value: selectedValue,
+                        label: context.model.id,
+                        meta: context.model.provider + ', unavailable',
+                        icon: 'codicon-warning'
+                    });
                 }
 
                 contextSettingsEnabled.checked = context.enabled;
-                contextSettingsModel.value = selectedValue;
+                renderSettingsSelect(
+                    contextSettingsModelSelect,
+                    selectOptions,
+                    selectedValue
+                );
                 contextSettingsMaxOutput.value = String(context.maxOutputTokens);
                 contextSettingsTemperature.value = String(context.temperature);
                 contextSettingsKeepAlive.value = context.keepAlive;
@@ -1664,6 +1805,29 @@ export function renderChatInputScript(): string {
                         : 'Mark at least one configured model with the context capability.';
             }
 
+            function getAgentAutonomyOptions() {
+                return [
+                    {
+                        value: 'ask',
+                        label: 'Ask',
+                        meta: 'Confirm edits before writing',
+                        icon: 'codicon-shield'
+                    },
+                    {
+                        value: 'autoEdit',
+                        label: 'Auto Edit',
+                        meta: 'Apply safe file edits automatically',
+                        icon: 'codicon-wand'
+                    },
+                    {
+                        value: 'planOnly',
+                        label: 'Plan Only',
+                        meta: 'Inspect and propose without changing files',
+                        icon: 'codicon-list-ordered'
+                    }
+                ];
+            }
+
             function renderAgentSettings(agent) {
                 if (!agent) {
                     return;
@@ -1674,7 +1838,11 @@ export function renderChatInputScript(): string {
                     renderAutonomyPreset();
                 }
 
-                agentSettingsDefaultAutonomy.value = agent.defaultAutonomy || 'ask';
+                renderSettingsSelect(
+                    agentSettingsDefaultAutonomySelect,
+                    getAgentAutonomyOptions(),
+                    agent.defaultAutonomy || 'ask'
+                );
                 agentSettingsRequireApproval.checked =
                     Boolean(agent.commands?.requireApprovalForUnlistedCommands);
                 agentSettingsTerminalCommands.value =
@@ -2115,12 +2283,24 @@ export function renderChatInputScript(): string {
                 if (!chatModelPicker.contains(event.target)) {
                     setModelMenuOpen(false);
                 }
+
+                if (
+                    event.target instanceof Node &&
+                    !event.target.parentElement?.closest?.('.settings-select') &&
+                    !(event.target instanceof Element && event.target.closest('.settings-select'))
+                ) {
+                    closeSettingsSelects();
+                }
             });
 
             document.addEventListener('keydown', (event) => {
                 if (event.key === 'Escape' && !chatModelMenu.hidden) {
                     setModelMenuOpen(false);
                     chatModelTrigger.focus();
+                }
+
+                if (event.key === 'Escape') {
+                    closeSettingsSelects();
                 }
             });
 
@@ -2194,6 +2374,31 @@ export function renderChatInputScript(): string {
 
             settingsHub.addEventListener('click', (event) => {
                 const target = event.target;
+                const selectOption = target instanceof Element
+                    ? target.closest('[data-settings-select-value]')
+                    : undefined;
+
+                if (selectOption) {
+                    const root = selectOption.closest('.settings-select');
+                    const input = root.querySelector('input[type="hidden"]');
+                    input.value = selectOption.dataset.settingsSelectValue || '';
+                    updateSettingsSelectDisplay(root);
+                    setSettingsSelectOpen(root, false);
+                    return;
+                }
+
+                const selectTrigger = target instanceof Element
+                    ? target.closest('.settings-select__trigger')
+                    : undefined;
+
+                if (selectTrigger) {
+                    const root = selectTrigger.closest('.settings-select');
+                    const isOpen = root.classList.contains('settings-select--open');
+                    closeSettingsSelects(root);
+                    setSettingsSelectOpen(root, !isOpen);
+                    return;
+                }
+
                 const sectionButton = target instanceof Element
                     ? target.closest('[data-settings-section]')
                     : undefined;

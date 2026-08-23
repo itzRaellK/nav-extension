@@ -7,7 +7,9 @@ import { renderChatInputScript } from "./scripts/chatInputScript";
 import { SecretStorage } from "../core/secretStorage";
 import { AIMessage, isAIProviderError } from "../providers/aiProvider";
 import {
+  AgentRoleRoutes,
   ModelIntent,
+  ModelRoute,
   ModelRouter,
   ModelRuntimePreference,
   ModelSelection,
@@ -65,8 +67,10 @@ import { executeAgentUndo } from "../core/agent/agentUndo";
 import { formatAgentFailureMessage } from "../core/agent/agentFailure";
 import {
   AgentConversationRunFailedError,
+  AgentConversationRunResult,
   AgentConversationRunner,
 } from "../core/agent/agentConversationRunner";
+import { isAgentDecisionFormatErrorMessage } from "../core/agent/jsonAgentTurnDriver";
 import {
   AgentRunHistorySnapshot,
   buildAgentRunHistorySnapshot,
@@ -109,6 +113,7 @@ import {
   ProjectMemoryStore,
 } from "../core/projectMemory/projectMemory";
 import { getProjectMemoryWorkspaceStorage } from "../core/projectMemory/projectMemoryWorkspaceStorage";
+import { getResponseLanguageInstruction } from "../core/responseLanguage";
 
 type ChatMessage = AIMessage & {
   attachments?: WorkspaceAttachment[];
@@ -190,6 +195,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private isThinking = false;
   private chatSessionId = 0;
   private currentAbortController?: AbortController;
+  private currentRunCancel?: () => Promise<void>;
   private readonly modelRouter = new ModelRouter();
   private readonly contextCondenser: ContextCondenser;
   private readonly pendingAgentApprovals = new Map<
@@ -238,6 +244,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     webview.onDidReceiveMessage((message: ChatWebviewMessage) => {
       void this.handleWebviewMessage(message);
     });
+
+    void vscode.commands.executeCommand(
+      "setContext",
+      "nav.chatBusy",
+      this.isThinking,
+    );
   }
 
   startNewChat(): void {
@@ -248,6 +260,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.translatedContextMessageCount = 0;
     this.isThinking = false;
     this.lastAgentUndoPlan = undefined;
+    void vscode.commands.executeCommand("setContext", "nav.chatBusy", false);
 
     void this.postToWebview({
       type: "showBootScreen",
@@ -265,9 +278,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   stopResponse(): void {
+    const wasThinking = this.isThinking;
+
     this.currentAbortController?.abort();
     this.currentAbortController = undefined;
     this.cancelBackgroundContextRollup();
+
+    if (!wasThinking) {
+      return;
+    }
+
+    this.chatSessionId += 1;
+    this.isThinking = false;
+    const cancelRun = this.currentRunCancel;
+    this.currentRunCancel = undefined;
+
+    void vscode.commands.executeCommand("setContext", "nav.chatBusy", false);
+    void this.postToWebview({
+      type: "setBusy",
+      isBusy: false,
+    });
+    void cancelRun?.();
   }
 
   async undoLastAgentRun(): Promise<void> {
@@ -442,6 +473,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
 
     this.isThinking = true;
+    await vscode.commands.executeCommand("setContext", "nav.chatBusy", true);
     let selectedProfile: ModelProfile | undefined;
     let agentRuntimeStarted = false;
     let activeActivity: AgentActivity | undefined;
@@ -521,6 +553,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         status,
       });
     };
+    const cancelCurrentRun = async () => {
+      await finishActivity("failed", "Interrompido pelo usuário");
+      await finishActivityRun("canceled");
+    };
+    this.currentRunCancel = cancelCurrentRun;
 
     await this.postToWebview({
       type: "activityRunStarted",
@@ -545,26 +582,41 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         abortController.signal,
       );
       const routedIntent = resolveRoutedIntent(mode, detectedIntent);
-      const route = this.modelRouter.route(
+      let routes = this.modelRouter.routes(
         routedIntent,
         configuredProfiles,
         model,
         runtimePreference,
       );
+      let route = routes[0];
       const workflow = resolveConversationWorkflow(mode, route.intent);
+      const agentRoleRoutes = workflow === "agent"
+        ? this.modelRouter.agentRoleRoutes(
+          configuredProfiles,
+          model,
+          runtimePreference,
+        )
+        : undefined;
+
+      if (agentRoleRoutes) {
+        routes = agentRoleRoutes.executorRoutes;
+        route = routes[0];
+      }
+
       selectedWorkflow = workflow;
       selectedProfile = route.profile;
-      const provider = await createAIProvider(
-        route.profile,
-        this.secretStorage,
-      );
-      tokenMetricsSupported = Boolean(provider.capabilities?.usageMetrics);
       performanceTrace.finishStage("routing");
+      const agentRoleDetail = agentRoleRoutes
+        ? formatAgentRoleRoutes(agentRoleRoutes)
+        : undefined;
+      if (agentRoleDetail) {
+        console.info(`[Nav agent roles] ${agentRoleDetail}`);
+      }
       await finishActivity(
         "completed",
         `${route.profile.label} · ${workflow}${
           mode === "auto" ? " (auto)" : ""
-        }`,
+        }${routes.length > 1 ? ` · ${routes.length - 1} fallback(s)` : ""}`,
       );
 
       const shouldRetrieve = Boolean(attachments.length) || shouldRetrieveNavBrainContext(
@@ -686,10 +738,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           ...createDiagnosticsTools(),
           ...createBrowserTools(),
         ]);
-        const agentOutput = await new AgentConversationRunner().run({
+        const agentFallbackOutput = await this.runAgentWithModelFallback({
+          routes,
+          plannerRoute: agentRoleRoutes?.plannerRoute,
+          reviewerRoute: agentRoleRoutes?.reviewerRoute,
           runId: activityRunId,
           goal: content,
-          provider,
           tools: agentTools,
           modelContext,
           recentMessages,
@@ -715,6 +769,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             });
           },
         });
+        const agentOutput = agentFallbackOutput.output;
+        selectedProfile = agentFallbackOutput.profile;
+        tokenMetricsSupported = agentFallbackOutput.tokenMetricsSupported;
         agentRunStatus = agentOutput.status;
         agentMetrics = agentOutput.metrics;
         agentFailure = agentOutput.result.failure;
@@ -737,6 +794,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         responseContent = agentOutput.responseContent;
         agentRunHistory = agentOutput.history;
       } else {
+        const provider = await createAIProvider(
+          route.profile,
+          this.secretStorage,
+        );
+        tokenMetricsSupported = Boolean(provider.capabilities?.usageMetrics);
         await startActivity(
           "inference",
           `Gerando resposta com ${route.profile.label}…`,
@@ -747,7 +809,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             messages: [
               {
                 role: "system",
-                content: this.buildSystemPrompt(route.intent, modelContext),
+                content: this.buildSystemPrompt(
+                  route.intent,
+                  modelContext,
+                  content,
+                ),
               },
               ...recentMessages,
             ],
@@ -847,8 +913,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           await finishActivityRun("canceled");
         }
         this.isThinking = false;
+        await vscode.commands.executeCommand("setContext", "nav.chatBusy", false);
         if (this.currentAbortController === abortController) {
           this.currentAbortController = undefined;
+        }
+        if (this.currentRunCancel === cancelCurrentRun) {
+          this.currentRunCancel = undefined;
         }
 
         await this.postToWebview({
@@ -897,6 +967,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             providerRetryAfterMs:
               agentFailure?.retryAfterMs ?? agentMetrics?.providerRetryAfterMs,
             providerRetryCount: agentMetrics?.providerRetryCount,
+            providerFallbackCount: agentMetrics?.providerFallbackCount,
             agentCompleted: agentRunStatus === undefined
               ? undefined
               : agentRunStatus === "completed",
@@ -1075,28 +1146,175 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     );
   }
 
+  private async runAgentWithModelFallback(options: {
+    routes: ModelRoute[];
+    plannerRoute?: ModelRoute;
+    reviewerRoute?: ModelRoute;
+    runId: string;
+    goal: string;
+    tools: AgentToolRegistry;
+    modelContext?: string;
+    recentMessages: AIMessage[];
+    autonomy: AgentAutonomyPreset;
+    signal: AbortSignal;
+    performanceTrace: ConversationPerformanceTrace;
+    verifierPolicy: ReturnType<typeof getAgentSettings>["verifier"];
+    onActivity(activity: AgentActivity): void | Promise<void>;
+    startActivity(kind: AgentActivityKind, label: string): Promise<void>;
+    finishActivity(
+      status: Extract<AgentActivityStatus, "completed" | "failed">,
+      detail?: string,
+    ): Promise<void>;
+    requestApproval(request: AgentApprovalRequest): Promise<AgentApprovalDecision>;
+    publishPlan(plan: Parameters<NonNullable<Parameters<AgentConversationRunner["run"]>[0]["publishPlan"]>>[0]): void | Promise<void>;
+  }): Promise<{
+    output: AgentConversationRunResult;
+    profile: ModelProfile;
+    tokenMetricsSupported: boolean;
+  }> {
+    let lastError: AgentConversationRunFailedError | undefined;
+    let providerFallbackCount = 0;
+
+    for (let index = 0; index < options.routes.length; index += 1) {
+      if (options.signal.aborted) {
+        throw new Error("Request canceled.");
+      }
+
+      const route = options.routes[index];
+      const provider = await createAIProvider(route.profile, this.secretStorage);
+      const plannerProvider = options.plannerRoute
+        ? await this.createRoleProvider(
+          options.plannerRoute.profile,
+          route.profile,
+          provider,
+        )
+        : provider;
+      const reviewerProvider = options.reviewerRoute
+        ? await this.createRoleProvider(
+          options.reviewerRoute.profile,
+          route.profile,
+          provider,
+        )
+        : provider;
+      const tokenMetricsSupported = Boolean(provider.capabilities?.usageMetrics);
+
+      if (index > 0) {
+        await options.startActivity(
+          "routing",
+          `Tentando fallback com ${route.profile.label}...`,
+        );
+        await options.finishActivity(
+          "completed",
+          `${route.profile.provider}/${route.profile.id}`,
+        );
+      }
+
+      try {
+        const output = await new AgentConversationRunner().run({
+          runId: index === 0
+            ? options.runId
+            : `${options.runId}-fallback-${index}`,
+          goal: options.goal,
+          provider,
+          plannerProvider,
+          reviewerProvider,
+          roleLabels: {
+            executor: route.profile.label,
+            planner: options.plannerRoute?.profile.label,
+            reviewer: options.reviewerRoute?.profile.label,
+          },
+          tools: options.tools,
+          modelContext: options.modelContext,
+          recentMessages: options.recentMessages,
+          autonomy: options.autonomy,
+          signal: options.signal,
+          performanceTrace: options.performanceTrace,
+          verifierPolicy: options.verifierPolicy,
+          onActivity: options.onActivity,
+          startActivity: options.startActivity,
+          finishActivity: options.finishActivity,
+          requestApproval: options.requestApproval,
+          publishPlan: options.publishPlan,
+        });
+
+        if (output.result.metrics) {
+          output.result.metrics.providerFallbackCount = providerFallbackCount;
+        }
+
+        return {
+          output,
+          profile: route.profile,
+          tokenMetricsSupported,
+        };
+      } catch (error) {
+        if (options.signal.aborted) {
+          throw new Error("Request canceled.");
+        }
+
+        if (!(error instanceof AgentConversationRunFailedError)) {
+          throw error;
+        }
+
+        lastError = error;
+
+        if (
+          index >= options.routes.length - 1 ||
+          !canRetryAgentRunWithAnotherModel(error.result)
+        ) {
+          throw error;
+        }
+
+        providerFallbackCount += 1;
+        await options.startActivity(
+          "routing",
+          `Fallback de modelo (${providerFallbackCount}/${options.routes.length - 1})...`,
+        );
+        await options.finishActivity(
+          "completed",
+          `${route.profile.label} falhou: ${formatAgentRetryReason(error.result)}`,
+        );
+      }
+    }
+
+    throw lastError ?? new Error("Agent model fallback failed.");
+  }
+
+  private async createRoleProvider(
+    roleProfile: ModelProfile,
+    executorProfile: ModelProfile,
+    executorProvider: Awaited<ReturnType<typeof createAIProvider>>,
+  ): Promise<Awaited<ReturnType<typeof createAIProvider>>> {
+    if (isSameModelProfile(roleProfile, executorProfile)) {
+      return executorProvider;
+    }
+
+    return createAIProvider(roleProfile, this.secretStorage);
+  }
+
   private buildSystemPrompt(
     intent: ModelIntent,
     preparedContext: string | undefined,
+    latestUserMessage: string,
   ): string {
     const basePrompt =
       "You are Nav, an AI programming assistant inside VS Code. The user is building and maintaining their own software project. Help with programming, architecture, debugging, refactoring, and implementation tasks. Be concise, practical, and specific.";
     const contextPrompt = preparedContext ? `\n\n${preparedContext}` : "";
     const datePrompt = getCurrentDatePrompt();
+    const languagePrompt = getResponseLanguageInstruction(latestUserMessage);
 
     if (intent === "agent") {
-      return `${basePrompt} ${datePrompt} Think like an agent: produce clear plans, identify required tools or file operations, and separate proposed actions from explanation.${contextPrompt}`;
+      return `${basePrompt} ${datePrompt} ${languagePrompt} Think like an agent: produce clear plans, identify required tools or file operations, and separate proposed actions from explanation.${contextPrompt}`;
     }
 
     if (intent === "coder") {
-      return `${basePrompt} ${datePrompt} Prioritize correct code, small implementation steps, and concrete file-level guidance.${contextPrompt}`;
+      return `${basePrompt} ${datePrompt} ${languagePrompt} Prioritize correct code, small implementation steps, and concrete file-level guidance.${contextPrompt}`;
     }
 
     if (intent === "review") {
-      return `${basePrompt} ${datePrompt} Review code like a senior engineer: lead with bugs, regressions, risks, and missing tests.${contextPrompt}`;
+      return `${basePrompt} ${datePrompt} ${languagePrompt} Review code like a senior engineer: lead with bugs, regressions, risks, and missing tests.${contextPrompt}`;
     }
 
-    return `${basePrompt} ${datePrompt}${contextPrompt}`;
+    return `${basePrompt} ${datePrompt} ${languagePrompt}${contextPrompt}`;
   }
 
   private async getNavBrainContext(
@@ -1603,6 +1821,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 }
 
+function formatAgentRoleRoutes(routes: AgentRoleRoutes): string {
+  const executor = routes.executorRoutes[0].profile;
+  const planner = routes.plannerRoute.profile;
+  const reviewer = routes.reviewerRoute.profile;
+  const roleParts = [
+    isSameModelProfile(planner, executor) ? undefined : `planner ${planner.label}`,
+    isSameModelProfile(reviewer, executor) ? undefined : `review ${reviewer.label}`,
+  ].filter((value): value is string => Boolean(value));
+
+  return roleParts.length ? roleParts.join(" - ") : "single-model";
+}
+
+function isSameModelProfile(left: ModelProfile, right: ModelProfile): boolean {
+  return left.id === right.id && left.provider === right.provider;
+}
+
 function getLiteralContextDetail(
   reason: ContextPreparationResult["reason"],
 ): string {
@@ -1618,4 +1852,53 @@ function getLiteralContextDetail(
     default:
       return "Usando mensagens recentes e referências diretas";
   }
+}
+
+function canRetryAgentRunWithAnotherModel(result: AgentRunResult): boolean {
+  if (hasAgentRunSideEffects(result)) {
+    return false;
+  }
+
+  if (
+    result.failure?.source === "runtime" &&
+    isAgentDecisionFormatErrorMessage(result.failure.message)
+  ) {
+    return true;
+  }
+
+  const category = result.failure?.providerCategory;
+
+  if (
+    result.failure?.source !== "provider" ||
+    (
+      category !== "rate_limit" &&
+      category !== "timeout" &&
+      category !== "network" &&
+      category !== "overloaded" &&
+      category !== "empty_response"
+    )
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function formatAgentRetryReason(result: AgentRunResult): string {
+  if (
+    result.failure?.source === "runtime" &&
+    isAgentDecisionFormatErrorMessage(result.failure.message)
+  ) {
+    return "resposta fora do contrato JSON";
+  }
+
+  return result.failure?.providerCategory ?? result.status;
+}
+
+function hasAgentRunSideEffects(result: AgentRunResult): boolean {
+  return (
+    result.workingSet.files.some((file) => file.operation !== "read") ||
+    result.workingSet.commands.length > 0 ||
+    result.undoPlan.length > 0
+  );
 }

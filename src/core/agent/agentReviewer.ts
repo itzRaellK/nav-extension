@@ -30,6 +30,7 @@ export interface AgentReviewRequest {
   result: AgentRunResult;
   verification?: AgentVerificationReport;
   signal?: AbortSignal;
+  responseLanguageInstruction?: string;
 }
 
 export async function createAgentReview(
@@ -72,9 +73,10 @@ export function buildAgentReviewMessages(
         "Review only the evidence provided. Do not invent files, tests, failures, or tool output.",
         "Look for concrete bugs, regressions, incomplete implementation, risky assumptions, and missing verification.",
         "Do not request broad refactors or nice-to-have improvements.",
+        request.responseLanguageInstruction,
         "Use this JSON shape exactly: {\"summary\":\"...\",\"findings\":[{\"severity\":\"warning\",\"title\":\"...\",\"detail\":\"...\",\"file\":\"optional/path\",\"line\":123}]}",
         `Return at most ${MAX_FINDINGS} findings. Use severity info, warning, or error.`,
-      ].join("\n"),
+      ].filter(Boolean).join("\n"),
     },
     {
       role: "user",

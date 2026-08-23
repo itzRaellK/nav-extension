@@ -20,6 +20,7 @@ export function formatAgentObservationContext(
     `Goal: ${goal}`,
     `Final response: ${result.content}`,
     formatFiles(result.workingSet.files),
+    formatChangeSet(result),
     formatCommands(result.workingSet.commands),
     formatRepositorySignals(result),
     formatToolSummary(result),
@@ -29,6 +30,27 @@ export function formatAgentObservationContext(
   return context.length > maxChars
     ? `${context.slice(0, maxChars)}\n[Agent observation truncated.]`
     : context;
+}
+
+function formatChangeSet(result: AgentRunResult): string | undefined {
+  const changeSet = result.changeSet ?? result.workingSet.changeSet;
+
+  if (!changeSet) {
+    return undefined;
+  }
+
+  return [
+    `Change set: ${changeSet.summary}`,
+    ...changeSet.operations
+      .slice(0, 12)
+      .map((operation) => `- ${operation.kind}: ${[
+        operation.path,
+        operation.from && operation.to
+          ? `${operation.from} -> ${operation.to}`
+          : undefined,
+        operation.command,
+      ].filter(Boolean).join(" ") || operation.reason}`),
+  ].join("\n");
 }
 
 function formatFiles(files: AgentWorkingSetFile[]): string | undefined {

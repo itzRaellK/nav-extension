@@ -42,6 +42,7 @@ import {
 } from "./agentVerifier";
 import { createAgentTurnDriver } from "./nativeAgentTurnDriver";
 import { getCurrentDatePrompt } from "./agentPromptTime";
+import { getResponseLanguageInstruction } from "../responseLanguage";
 
 const MAX_AGENT_CORRECTION_ATTEMPTS = 1;
 
@@ -49,6 +50,13 @@ export interface AgentConversationRunRequest {
   runId: string;
   goal: string;
   provider: AIProvider;
+  plannerProvider?: AIProvider;
+  reviewerProvider?: AIProvider;
+  roleLabels?: {
+    executor?: string;
+    planner?: string;
+    reviewer?: string;
+  };
   tools: AgentToolRegistry;
   modelContext?: string;
   recentMessages: AIMessage[];
@@ -125,6 +133,7 @@ export class AgentConversationRunner {
         request.recentMessages,
         request.autonomy,
         plan,
+        request.goal,
       ),
       signal: request.signal,
       autonomy: request.autonomy,
@@ -190,7 +199,12 @@ export class AgentConversationRunner {
   private async prepareStructuredAgentPlan(
     request: AgentConversationRunRequest,
   ): Promise<AgentPlan> {
-    await request.startActivity("planning", "Montando plano do agente...");
+    await request.startActivity(
+      "planning",
+      request.roleLabels?.planner
+        ? `Montando plano do agente com ${request.roleLabels.planner}...`
+        : "Montando plano do agente...",
+    );
 
     const plannerContext = buildPlannerContext(
       request.modelContext,
@@ -201,11 +215,14 @@ export class AgentConversationRunner {
     try {
       plan = await request.performanceTrace.measure(
         "planning",
-        () => createAgentPlan(request.provider, {
+        () => createAgentPlan(request.plannerProvider ?? request.provider, {
           goal: request.goal,
           context: plannerContext,
           autonomy: request.autonomy,
           signal: request.signal,
+          responseLanguageInstruction: getResponseLanguageInstruction(
+            request.goal,
+          ),
         }),
       );
     } catch (error) {
@@ -360,16 +377,24 @@ export class AgentConversationRunner {
       return undefined;
     }
 
-    await request.startActivity("review", "Revisando diff e riscos...");
+    await request.startActivity(
+      "review",
+      request.roleLabels?.reviewer
+        ? `Revisando diff e riscos com ${request.roleLabels.reviewer}...`
+        : "Revisando diff e riscos...",
+    );
 
     try {
       const report = await request.performanceTrace.measure(
         "review",
-        () => createAgentReview(request.provider, {
+        () => createAgentReview(request.reviewerProvider ?? request.provider, {
           goal: request.goal,
           result,
           verification: verificationReport,
           signal: request.signal,
+          responseLanguageInstruction: getResponseLanguageInstruction(
+            request.goal,
+          ),
         }),
       );
 
@@ -402,11 +427,16 @@ export function buildAgentContext(
   recentMessages: AIMessage[],
   autonomy: AgentAutonomyPreset,
   plan?: AgentPlan,
+  goal?: string,
 ): string {
   const transcript = formatRecentMessages(recentMessages);
+  const responseLanguageInstruction = getResponseLanguageInstruction(
+    goal ?? recentMessages.at(-1)?.content ?? "",
+  );
 
   return [
     buildAgentSystemPrompt(preparedContext),
+    responseLanguageInstruction,
     transcript ? `Recent conversation:\n${transcript}` : undefined,
     plan ? formatAgentPlanForContext(plan) : undefined,
     getAgentPermissionPrompt(autonomy),

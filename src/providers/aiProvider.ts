@@ -69,6 +69,7 @@ export type AIProviderErrorCategory =
   | "timeout"
   | "auth"
   | "network"
+  | "overloaded"
   | "unsupported_tools"
   | "empty_response"
   | "canceled"
@@ -219,6 +220,23 @@ export function normalizeOpenAICompatibleError(
     return createAIProviderError({
       category: "network",
       message: `${options.label} provider endpoint is not reachable.`,
+      provider: options.provider,
+      model: options.model,
+      statusCode,
+      cause: error,
+    });
+  }
+
+  if (
+    statusCode === 502 ||
+    statusCode === 503 ||
+    statusCode === 504 ||
+    /temporarily overloaded|overloaded|temporarily unavailable|service unavailable/i
+      .test(message)
+  ) {
+    return createAIProviderError({
+      category: "overloaded",
+      message: `${options.label} provider is temporarily overloaded or unavailable.`,
       provider: options.provider,
       model: options.model,
       statusCode,

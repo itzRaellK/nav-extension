@@ -5,6 +5,8 @@ import {
 import {
   AgentActivity,
   AgentActivityKind,
+  AgentChangeSet,
+  AgentChangeSetOperation,
   AgentDecision,
   AgentRunFailure,
   AgentRunMetrics,
@@ -25,6 +27,7 @@ import {
 
 const DEFAULT_MAX_STEPS = 12;
 const MAX_IDENTICAL_CONSECUTIVE_CALLS = 2;
+const MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS = 3;
 const MAX_PROVIDER_DECISION_RETRIES = 1;
 const DEFAULT_PROVIDER_RETRY_DELAY_MS = 250;
 const MAX_PROVIDER_RETRY_DELAY_MS = 1_500;
@@ -178,6 +181,44 @@ export class AgentRuntime {
           continue;
         }
 
+        const changeSetViolation = getChangeSetViolationObservation(
+          decision,
+          tool?.risk,
+          steps,
+        );
+
+        if (changeSetViolation) {
+          metrics.failedToolCalls += 1;
+          const completedAt = new Date().toISOString();
+
+          steps.push({
+            index,
+            decision,
+            observation: changeSetViolation,
+            startedAt,
+            completedAt,
+          });
+
+          await request.onActivity?.({
+            ...this.completeActivity(toolActivity, "failed"),
+            detail: this.getObservationDetail(changeSetViolation.content),
+          });
+
+          if (this.hasTooManyConsecutiveToolErrors(steps)) {
+            return buildRunResult(
+              runId,
+              "failed",
+              `Agent stopped after ${MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS} consecutive tool errors. Last error: ${changeSetViolation.content}`,
+              steps,
+              runStartedAt,
+              maxSteps,
+              metrics,
+            );
+          }
+
+          continue;
+        }
+
         let observation: AgentToolResult;
 
         try {
@@ -286,6 +327,18 @@ export class AgentRuntime {
           ),
           detail: this.getObservationDetail(observation.content),
         });
+
+        if (this.hasTooManyConsecutiveToolErrors(steps)) {
+          return buildRunResult(
+            runId,
+            "failed",
+            `Agent stopped after ${MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS} consecutive tool errors. Last error: ${observation.content}`,
+            steps,
+            runStartedAt,
+            maxSteps,
+            metrics,
+          );
+        }
       }
 
       return buildRunResult(
@@ -410,6 +463,22 @@ export class AgentRuntime {
     return `${decision.name}:${stableStringify(decision.input)}`;
   }
 
+  private hasTooManyConsecutiveToolErrors(steps: AgentStep[]): boolean {
+    let errors = 0;
+
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+      const step = steps[index];
+
+      if (step.decision.type !== "tool" || !step.observation?.isError) {
+        break;
+      }
+
+      errors += 1;
+    }
+
+    return errors >= MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS;
+  }
+
   private throwIfCanceled(signal: AbortSignal | undefined): void {
     if (signal?.aborted) {
       throw new AgentRunCanceledError();
@@ -475,6 +544,7 @@ function buildRunResult(
     steps,
     workingSet: buildWorkingSet(steps),
     undoPlan: buildUndoPlan(steps),
+    changeSet: getLatestChangeSet(steps),
     failure,
     metrics: {
       startedAt: runStartedAt.toISOString(),
@@ -531,6 +601,7 @@ function isRetryableProviderDecisionError(error: unknown): boolean {
     error.category === "rate_limit" ||
     error.category === "timeout" ||
     error.category === "network" ||
+    error.category === "overloaded" ||
     error.category === "empty_response"
   );
 }
@@ -707,6 +778,157 @@ function getAutomaticApprovalDecision(
     : undefined;
 }
 
+function getChangeSetViolationObservation(
+  decision: AgentDecision,
+  risk: AgentToolRisk | undefined,
+  steps: AgentStep[],
+): AgentToolResult | undefined {
+  if (
+    decision.type !== "tool" ||
+    !isWorkspaceMutationTool(decision.name) ||
+    !risk ||
+    (risk !== "write" && risk !== "destructive")
+  ) {
+    return undefined;
+  }
+
+  const changeSet = getLatestChangeSet(steps);
+
+  if (!changeSet) {
+    return {
+      content:
+        `Before calling ${decision.name}, call workspace.planChanges with a change set that declares the intended create/edit/rename/delete operations, reasons, risk, and verification. Then retry ${decision.name} only for operations covered by that change set.`,
+      isError: true,
+      metadata: {
+        missingChangeSet: true,
+        tool: decision.name,
+      },
+    };
+  }
+
+  const requiredOperations = getRequiredOperationsForDecision(decision);
+  const uncovered = requiredOperations.filter(
+    (operation) => !changeSet.operations.some((planned) =>
+      changeSetOperationMatches(planned, operation)
+    ),
+  );
+
+  if (!uncovered.length) {
+    return undefined;
+  }
+
+  return {
+    content:
+      `${decision.name} is outside the declared change set. Revise the plan with workspace.planChanges or change the tool input so every operation is covered. Uncovered operation(s): ${uncovered.map(formatRequiredOperation).join("; ")}.`,
+    isError: true,
+    metadata: {
+      changeSetViolation: true,
+      tool: decision.name,
+      uncovered,
+    },
+  };
+}
+
+function isWorkspaceMutationTool(name: string): boolean {
+  return (
+    name === "workspace.applyPatch" ||
+    name === "workspace.createFile" ||
+    name === "workspace.renameFile" ||
+    name === "workspace.deleteFile"
+  );
+}
+
+function getLatestChangeSet(steps: AgentStep[]): AgentChangeSet | undefined {
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index];
+    const changeSet = step.observation?.metadata?.changeSet;
+
+    if (
+      step.decision.type === "tool" &&
+      step.decision.name === "workspace.planChanges" &&
+      !step.observation?.isError &&
+      isAgentChangeSet(changeSet)
+    ) {
+      return changeSet;
+    }
+  }
+
+  return undefined;
+}
+
+function isAgentChangeSet(value: unknown): value is AgentChangeSet {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    typeof (value as AgentChangeSet).summary === "string" &&
+    Array.isArray((value as AgentChangeSet).operations)
+  );
+}
+
+function getRequiredOperationsForDecision(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+): AgentChangeSetOperation[] {
+  const input = getObjectInput(decision.input);
+
+  switch (decision.name) {
+    case "workspace.applyPatch":
+      return getObjectArray(input.changes).flatMap((change) => {
+        const path = getString(change.path);
+        return path
+          ? [{ kind: "edit" as const, path, reason: "workspace.applyPatch" }]
+          : [];
+      });
+    case "workspace.createFile":
+      return getObjectArray(input.files).flatMap((file) => {
+        const path = getString(file.path);
+        return path
+          ? [{ kind: "create" as const, path, reason: "workspace.createFile" }]
+          : [];
+      });
+    case "workspace.deleteFile":
+      return getObjectArray(input.files).flatMap((file) => {
+        const path = getString(file.path);
+        return path
+          ? [{ kind: "delete" as const, path, reason: "workspace.deleteFile" }]
+          : [];
+      });
+    case "workspace.renameFile":
+      return getObjectArray(input.files).flatMap((file) => {
+        const from = getString(file.from);
+        const to = getString(file.to);
+        return from && to
+          ? [{ kind: "rename" as const, from, to, reason: "workspace.renameFile" }]
+          : [];
+      });
+    default:
+      return [];
+  }
+}
+
+function changeSetOperationMatches(
+  planned: AgentChangeSetOperation,
+  required: AgentChangeSetOperation,
+): boolean {
+  if (planned.kind !== required.kind) {
+    return false;
+  }
+
+  if (required.kind === "rename") {
+    return planned.from === required.from && planned.to === required.to;
+  }
+
+  return planned.path === required.path;
+}
+
+function formatRequiredOperation(operation: AgentChangeSetOperation): string {
+  if (operation.kind === "rename") {
+    return `rename ${operation.from ?? "?"} -> ${operation.to ?? "?"}`;
+  }
+
+  return `${operation.kind} ${operation.path ?? "?"}`;
+}
+
 function buildWorkingSet(steps: AgentStep[]): AgentWorkingSet {
   const files = new Map<string, AgentWorkingSetFile>();
   const navBrainQueries: string[] = [];
@@ -820,6 +1042,7 @@ function buildWorkingSet(steps: AgentStep[]): AgentWorkingSet {
     git,
     diagnostics,
     commands,
+    changeSet: getLatestChangeSet(steps),
   };
 }
 
@@ -851,6 +1074,17 @@ function getString(value: unknown): string | undefined {
 function getStringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function getObjectArray(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value)
+    ? value.filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        !Array.isArray(item),
+    )
     : [];
 }
 

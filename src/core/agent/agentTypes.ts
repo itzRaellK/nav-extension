@@ -123,6 +123,30 @@ export interface AgentWorkingSetCommand {
   timedOut?: boolean;
 }
 
+export type AgentChangeSetOperationKind =
+  | "create"
+  | "edit"
+  | "rename"
+  | "delete"
+  | "command"
+  | "verify";
+
+export interface AgentChangeSetOperation {
+  kind: AgentChangeSetOperationKind;
+  path?: string;
+  from?: string;
+  to?: string;
+  command?: string;
+  reason: string;
+}
+
+export interface AgentChangeSet {
+  summary: string;
+  operations: AgentChangeSetOperation[];
+  risk?: "low" | "medium" | "high";
+  verification: string[];
+}
+
 export interface AgentWorkingSet {
   files: AgentWorkingSetFile[];
   navBrainQueries: string[];
@@ -135,6 +159,7 @@ export interface AgentWorkingSet {
     count: number;
   };
   commands: AgentWorkingSetCommand[];
+  changeSet?: AgentChangeSet;
 }
 
 export type AgentUndoAction =
@@ -187,6 +212,7 @@ export interface AgentRunResult {
   steps: AgentStep[];
   workingSet: AgentWorkingSet;
   undoPlan: AgentUndoAction[];
+  changeSet?: AgentChangeSet;
   failure?: AgentRunFailure;
   metrics?: AgentRunMetrics;
 }
@@ -219,4 +245,5 @@ export interface AgentRunMetrics {
   providerErrorStatusCode?: number;
   providerRetryAfterMs?: number;
   providerRetryCount?: number;
+  providerFallbackCount?: number;
 }

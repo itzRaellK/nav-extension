@@ -706,6 +706,10 @@ export function renderChatStyles(): string {
                 border-color: color-mix(in srgb, var(--vscode-notificationsWarningIcon-foreground, #cca700) 55%, var(--vscode-widget-border, var(--vscode-input-border)));
             }
 
+            .agent-run-history__card--info {
+                border-color: color-mix(in srgb, var(--vscode-textLink-foreground) 45%, var(--vscode-widget-border, var(--vscode-input-border)));
+            }
+
             .agent-run-history__card--danger {
                 border-color: color-mix(in srgb, var(--vscode-errorForeground) 55%, var(--vscode-widget-border, var(--vscode-input-border)));
             }
@@ -1850,7 +1854,7 @@ export function renderChatStyles(): string {
             .settings-form-grid select,
             .settings-form-grid textarea {
                 width: 100%;
-                padding: 4px 7px;
+                padding: 5px 8px;
                 border: 1px solid var(--vscode-input-border);
                 border-radius: 5px;
                 color: var(--vscode-input-foreground);
@@ -1858,6 +1862,14 @@ export function renderChatStyles(): string {
                 font: inherit;
                 font-size: 12px;
                 box-sizing: border-box;
+            }
+
+            .settings-form-grid input:focus,
+            .settings-form-grid textarea:focus,
+            .settings-select__trigger:focus-visible {
+                outline: none;
+                border-color: var(--vscode-focusBorder);
+                box-shadow: 0 0 0 1px var(--vscode-focusBorder);
             }
 
             .settings-form-grid input,
@@ -1870,6 +1882,77 @@ export function renderChatStyles(): string {
                 resize: vertical;
                 font-family: var(--vscode-editor-font-family);
                 line-height: 1.35;
+            }
+
+            .settings-select {
+                position: relative;
+                width: 100%;
+                min-width: 0;
+            }
+
+            .settings-select__trigger {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) 16px;
+                align-items: center;
+                gap: 8px;
+                width: 100%;
+                min-height: 30px;
+                padding: 4px 7px;
+                border: 1px solid var(--vscode-input-border);
+                border-radius: 5px;
+                color: var(--vscode-input-foreground);
+                background: var(--vscode-input-background);
+                font: inherit;
+                font-size: 12px;
+                text-align: left;
+                cursor: pointer;
+                box-sizing: border-box;
+            }
+
+            .settings-select__trigger:hover {
+                background: var(--vscode-list-hoverBackground);
+            }
+
+            .settings-select__copy {
+                display: flex;
+                flex-direction: column;
+                min-width: 0;
+            }
+
+            .settings-select__label,
+            .settings-select__meta {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .settings-select__label {
+                color: var(--vscode-input-foreground);
+                font-size: 12px;
+                line-height: 1.3;
+            }
+
+            .settings-select__meta {
+                margin-top: 1px;
+                color: var(--vscode-descriptionForeground);
+                font-size: 10px;
+                line-height: 1.2;
+            }
+
+            .settings-select__menu {
+                top: calc(100% + 6px);
+                bottom: auto;
+                left: 0;
+                width: min(100%, 420px);
+                max-height: min(260px, 45vh);
+            }
+
+            .settings-select--open {
+                z-index: 25;
+            }
+
+            .settings-select--open .codicon-chevron-down {
+                transform: rotate(180deg);
             }
 
             .settings-context-form {
@@ -1892,11 +1975,60 @@ export function renderChatStyles(): string {
 
             .settings-context-toggle {
                 display: flex;
+                flex-direction: row;
                 align-items: center;
                 gap: 7px;
                 color: var(--vscode-foreground);
                 font-size: 12px;
                 font-weight: 600;
+            }
+
+            .settings-context-toggle input[type="checkbox"],
+            .settings-checkbox-grid input[type="checkbox"] {
+                appearance: none;
+                display: grid;
+                place-content: center;
+                flex: 0 0 14px;
+                width: 14px;
+                height: 14px;
+                min-height: 14px;
+                margin: 0;
+                padding: 0;
+                border: 1px solid var(--vscode-checkbox-border, var(--vscode-input-border));
+                border-radius: 4px;
+                color: var(--vscode-checkbox-foreground, var(--vscode-foreground));
+                background: var(--vscode-checkbox-background, var(--vscode-input-background));
+                cursor: pointer;
+                box-sizing: border-box;
+            }
+
+            .settings-context-toggle input[type="checkbox"]::before,
+            .settings-checkbox-grid input[type="checkbox"]::before {
+                content: "";
+                width: 7px;
+                height: 4px;
+                border: 2px solid currentColor;
+                border-top: 0;
+                border-right: 0;
+                opacity: 0;
+                transform: rotate(-45deg) translateY(-1px);
+            }
+
+            .settings-context-toggle input[type="checkbox"]:checked,
+            .settings-checkbox-grid input[type="checkbox"]:checked {
+                border-color: var(--vscode-button-background);
+                background: var(--vscode-button-background);
+            }
+
+            .settings-context-toggle input[type="checkbox"]:checked::before,
+            .settings-checkbox-grid input[type="checkbox"]:checked::before {
+                opacity: 1;
+            }
+
+            .settings-context-toggle input[type="checkbox"]:focus-visible,
+            .settings-checkbox-grid input[type="checkbox"]:focus-visible {
+                outline: none;
+                box-shadow: 0 0 0 1px var(--vscode-focusBorder);
             }
 
             .settings-context-form .settings-actions {
