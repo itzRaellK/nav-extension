@@ -25,4 +25,10 @@ suite("Conversation workflow", () => {
     assert.strictEqual(resolveRoutedIntent("agent", "chat"), "agent");
     assert.strictEqual(resolveConversationWorkflow("agent", "chat"), "agent");
   });
+
+  test("shadow mode uses a read-only shadow workflow", () => {
+    assert.strictEqual(resolveRoutedIntent("shadow", "agent"), "coder");
+    assert.strictEqual(resolveRoutedIntent("shadow", "review"), "review");
+    assert.strictEqual(resolveConversationWorkflow("shadow", "agent"), "shadow");
+  });
 });

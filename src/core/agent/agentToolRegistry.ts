@@ -4,6 +4,7 @@ import {
   AgentToolDescriptor,
   AgentToolResult,
 } from "./agentTypes";
+import { normalizeToolInput } from "./toolInputNormalizer";
 
 const MAX_TOOL_OBSERVATION_CHARS = 30_000;
 
@@ -98,7 +99,12 @@ export class AgentToolRegistry {
     }
 
     try {
-      const result = await tool.execute(input, context);
+      const normalizedInput = normalizeToolInput({
+        toolName: resolvedName,
+        input,
+        tools: this.list(),
+      });
+      const result = await tool.execute(normalizedInput, context);
       const normalizedResult =
         resolvedName === name
           ? result

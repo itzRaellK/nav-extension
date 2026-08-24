@@ -70,6 +70,46 @@ suite("Ollama provider", () => {
     }
   });
 
+  test("sends the configured context window as Ollama num_ctx", async () => {
+    const originalFetch = globalThis.fetch;
+    let requestBody: Record<string, unknown> | undefined;
+
+    globalThis.fetch = (async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          message: { content: "ok" },
+          done: true,
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }) as typeof fetch;
+
+    const profile: ModelProfile = {
+      id: "qwen2.5-coder:7b",
+      label: "Qwen 2.5 Coder 7B",
+      provider: "ollama",
+      capabilities: ["agent"],
+      contextWindow: 8_192,
+      maxTokens: 2_048,
+    };
+
+    try {
+      await new OllamaProvider(profile).chat({
+        messages: [{ role: "user", content: "probe" }],
+      });
+
+      const options = requestBody?.options as Record<string, unknown>;
+      assert.strictEqual(options.num_ctx, 8_192);
+      assert.strictEqual(options.num_predict, 2_048);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("distinguishes its request timeout from user cancellation", async () => {
     const originalFetch = globalThis.fetch;
     const originalSetTimeout = globalThis.setTimeout;

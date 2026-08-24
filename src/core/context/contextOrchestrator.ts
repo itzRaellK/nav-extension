@@ -26,7 +26,9 @@ export interface ContextOrchestratorResult {
 
 export interface ContextOrchestratorHost {
   getNavBrainContext(content: string): Promise<string | undefined>;
-  getProjectMemoryContext(): Promise<string | undefined>;
+  getProjectMemoryContext(options: {
+    includeRecentTasks: boolean;
+  }): Promise<string | undefined>;
   startStage(kind: "retrieval" | "context", label: string): Promise<void>;
   finishStage(detail: string): Promise<void>;
   measure<T>(
@@ -99,10 +101,15 @@ export class ContextOrchestrator {
       );
     }
 
-    const projectMemoryContext = await this.host.measure(
-      "context",
-      () => this.host.getProjectMemoryContext(),
-    );
+    const includeRecentTasks = shouldIncludeRecentTaskMemory(request.content);
+    const shouldIncludeProjectMemory = request.intent !== "chat" ||
+      includeRecentTasks;
+    const projectMemoryContext = shouldIncludeProjectMemory
+      ? await this.host.measure(
+        "context",
+        () => this.host.getProjectMemoryContext({ includeRecentTasks }),
+      )
+      : undefined;
     throwIfCanceled(request.signal);
 
     const sources: ContextReferenceSource[] = [
@@ -144,4 +151,15 @@ function throwIfCanceled(signal: AbortSignal): void {
   if (signal.aborted) {
     throw new Error("Request canceled.");
   }
+}
+
+function shouldIncludeRecentTaskMemory(content: string): boolean {
+  const normalized = content
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+
+  return /\b(continue|continuar|retomar|resume|last|ultimo|ultima|previous|anterior|historico|history|chat passado|conversa passada|onde paramos|where were we)\b/.test(
+    normalized,
+  );
 }

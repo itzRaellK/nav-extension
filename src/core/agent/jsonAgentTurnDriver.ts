@@ -1,4 +1,9 @@
-import { AIMessage, AIProvider } from "../../providers/aiProvider";
+import {
+  AIChatResponse,
+  AIMessage,
+  AIProvider,
+  createAIProviderError,
+} from "../../providers/aiProvider";
 import {
   AgentDecision,
   AgentStep,
@@ -7,18 +12,13 @@ import {
   AgentTurnRequest,
 } from "./agentTypes";
 import { getCurrentDatePrompt } from "./agentPromptTime";
+import {
+  AGENT_DECISION_FORMAT_ERROR_MESSAGES,
+  interpretAgentTextDecision,
+} from "./agentDecisionInterpreter";
 
 const MAX_CONTEXT_CHARS = 40_000;
 const MAX_STEP_HISTORY_CHARS = 70_000;
-const AGENT_DECISION_FORMAT_ERROR_MESSAGES = new Set([
-  "Agent response does not contain a JSON object.",
-  "Agent response contains invalid JSON.",
-  "Agent decision must be a JSON object.",
-  "A final decision requires non-empty content.",
-  "A tool decision requires a tool name.",
-  "A tool decision requires an input object.",
-  'Agent decision type must be "tool" or "final".',
-]);
 
 export class JsonAgentTurnDriver implements AgentTurnDriver {
   constructor(private readonly provider: AIProvider) {}
@@ -29,9 +29,10 @@ export class JsonAgentTurnDriver implements AgentTurnDriver {
       messages,
       signal: request.signal,
     });
+    assertNonEmptyResponse(firstResponse);
 
     try {
-      return parseAgentDecision(firstResponse.content);
+      return parseAgentDecision(firstResponse.content, request.tools);
     } catch (firstError) {
       const repairMessages: AIMessage[] = [
         ...messages,
@@ -50,10 +51,22 @@ export class JsonAgentTurnDriver implements AgentTurnDriver {
         messages: repairMessages,
         signal: request.signal,
       });
+      assertNonEmptyResponse(repairedResponse);
 
-      return parseAgentDecision(repairedResponse.content);
+      return parseAgentDecision(repairedResponse.content, request.tools);
     }
   }
+}
+
+function assertNonEmptyResponse(response: AIChatResponse): void {
+  if (response.content.trim()) {
+    return;
+  }
+
+  throw createAIProviderError({
+    category: "empty_response",
+    message: "The model returned an empty response.",
+  });
 }
 
 export function buildAgentDecisionMessages(
@@ -102,74 +115,15 @@ export function buildAgentDecisionMessages(
   ];
 }
 
-export function parseAgentDecision(content: string): AgentDecision {
-  const parsed = parseJsonObject(content);
-
-  if (parsed.type === "final") {
-    if (typeof parsed.content !== "string" || !parsed.content.trim()) {
-      throw new Error("A final decision requires non-empty content.");
-    }
-
-    return {
-      type: "final",
-      content: parsed.content.trim(),
-    };
-  }
-
-  if (parsed.type === "tool") {
-    if (typeof parsed.name !== "string" || !parsed.name.trim()) {
-      throw new Error("A tool decision requires a tool name.");
-    }
-
-    if (
-      parsed.input === undefined ||
-      parsed.input === null ||
-      typeof parsed.input !== "object" ||
-      Array.isArray(parsed.input)
-    ) {
-      throw new Error("A tool decision requires an input object.");
-    }
-
-    return {
-      type: "tool",
-      name: parsed.name.trim(),
-      input: parsed.input,
-    };
-  }
-
-  throw new Error('Agent decision type must be "tool" or "final".');
+export function parseAgentDecision(
+  content: string,
+  tools: AgentToolDescriptor[] = [],
+): AgentDecision {
+  return interpretAgentTextDecision(content, tools);
 }
 
 export function isAgentDecisionFormatErrorMessage(message: string): boolean {
   return AGENT_DECISION_FORMAT_ERROR_MESSAGES.has(message);
-}
-
-function parseJsonObject(content: string): Record<string, unknown> {
-  const trimmed = content.trim();
-  const withoutFence = trimmed
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-  const firstBrace = withoutFence.indexOf("{");
-  const lastBrace = withoutFence.lastIndexOf("}");
-
-  if (firstBrace === -1 || lastBrace <= firstBrace) {
-    throw new Error("Agent response does not contain a JSON object.");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(withoutFence.slice(firstBrace, lastBrace + 1));
-  } catch {
-    throw new Error("Agent response contains invalid JSON.");
-  }
-
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Agent decision must be a JSON object.");
-  }
-
-  return parsed as Record<string, unknown>;
 }
 
 function formatToolForPrompt(tool: AgentToolDescriptor): Record<string, unknown> {

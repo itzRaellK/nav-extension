@@ -14,6 +14,7 @@ import {
   AgentRunResult,
   AgentStep,
   AgentTool,
+  AgentToolDescriptor,
   AgentToolResult,
   AgentToolRisk,
   AgentTurnDriver,
@@ -30,6 +31,7 @@ const DEFAULT_MAX_STEPS = 12;
 const MAX_IDENTICAL_CONSECUTIVE_CALLS = 2;
 const MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS = 3;
 const MAX_PROVIDER_DECISION_RETRIES = 1;
+const MAX_EMPTY_RESPONSE_DECISION_RETRIES = 2;
 const DEFAULT_PROVIDER_RETRY_DELAY_MS = 250;
 const MAX_PROVIDER_RETRY_DELAY_MS = 1_500;
 
@@ -119,6 +121,10 @@ export class AgentRuntime {
         const provenanceId = getStepProvenanceId(runId, index);
 
         if (decision.type === "final") {
+          const unappliedChangeSet = autonomy === "planOnly"
+            ? undefined
+            : getUnappliedPlanOnlyChangeSet(steps);
+
           steps.push({
             index,
             provenanceId,
@@ -126,6 +132,32 @@ export class AgentRuntime {
             startedAt,
             completedAt: new Date().toISOString(),
           });
+
+          if (unappliedChangeSet) {
+            const message = [
+              "Agent stopped after planning changes without applying them.",
+              "A workspace.planChanges observation is not a file edit.",
+              `Pending operation(s): ${unappliedChangeSet.operations
+                .filter(isExecutableChangeSetOperation)
+                .map(formatPlannedOperation)
+                .join("; ")}.`,
+              "Call the matching write, command, or verification tool before returning a completed final answer.",
+            ].join(" ");
+
+            return buildRunResult(
+              runId,
+              "failed",
+              message,
+              steps,
+              runStartedAt,
+              maxSteps,
+              metrics,
+              {
+                source: "runtime",
+                message,
+              },
+            );
+          }
 
           return buildRunResult(
             runId,
@@ -319,6 +351,12 @@ export class AgentRuntime {
           decision,
           observation,
           steps,
+        );
+        observation = addRuntimeStrategicGuidance(
+          decision,
+          observation,
+          steps,
+          this.tools.list(),
         );
         observation = withObservationProvenance(observation, provenanceId);
         if (observation.metadata?.cached === true) {
@@ -531,10 +569,9 @@ export class AgentRuntime {
         metrics.modelDecisions += 1;
         return await this.driver.decide(turnRequest);
       } catch (error) {
-        if (
-          !isRetryableProviderDecisionError(error) ||
-          retryAttempt >= MAX_PROVIDER_DECISION_RETRIES
-        ) {
+        const maxRetries = getMaxProviderDecisionRetries(error);
+
+        if (!isRetryableProviderDecisionError(error) || retryAttempt >= maxRetries) {
           throw error;
         }
 
@@ -544,7 +581,7 @@ export class AgentRuntime {
         const retryDetail = formatProviderRetryDetail(
           error,
           retryAttempt,
-          MAX_PROVIDER_DECISION_RETRIES,
+          maxRetries,
           retryDelayMs,
         );
 
@@ -556,6 +593,12 @@ export class AgentRuntime {
       }
     }
   }
+}
+
+function getMaxProviderDecisionRetries(error: unknown): number {
+  return isAIProviderError(error) && error.category === "empty_response"
+    ? MAX_EMPTY_RESPONSE_DECISION_RETRIES
+    : MAX_PROVIDER_DECISION_RETRIES;
 }
 
 function buildRunResult(
@@ -795,6 +838,81 @@ function reuseReadObservationIfUnchanged(
   return observation;
 }
 
+function addRuntimeStrategicGuidance(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  observation: AgentToolResult,
+  steps: AgentStep[],
+  tools: AgentToolDescriptor[],
+): AgentToolResult {
+  if (
+    observation.isError ||
+    !hasWorkspaceCreationTools(tools) ||
+    !isNonProductiveDiscovery(decision, observation)
+  ) {
+    return observation;
+  }
+
+  const nonProductiveDiscoveryCount =
+    getConsecutiveNonProductiveDiscoveryCount(steps) + 1;
+
+  if (nonProductiveDiscoveryCount < 2) {
+    return observation;
+  }
+
+  return {
+    ...observation,
+    content: [
+      observation.content,
+      "Runtime guidance: recent discovery tools found no matching workspace files. If the user's goal is to create new artifacts, stop searching for files that do not exist; call workspace.planChanges with the intended create operations, then call workspace.createFile with complete file contents. Continue discovery only when existing project conventions are needed.",
+    ].join("\n\n"),
+    metadata: {
+      ...(observation.metadata ?? {}),
+      runtimeGuidance: "greenfield-creation-after-empty-discovery",
+      nonProductiveDiscoveryCount,
+    },
+  };
+}
+
+function hasWorkspaceCreationTools(tools: AgentToolDescriptor[]): boolean {
+  return tools.some((tool) => tool.name === "workspace.createFile") &&
+    tools.some((tool) => tool.name === "workspace.planChanges");
+}
+
+function getConsecutiveNonProductiveDiscoveryCount(steps: AgentStep[]): number {
+  let count = 0;
+
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index];
+
+    if (
+      step.decision.type !== "tool" ||
+      !step.observation ||
+      !isNonProductiveDiscovery(step.decision, step.observation)
+    ) {
+      break;
+    }
+
+    count += 1;
+  }
+
+  return count;
+}
+
+function isNonProductiveDiscovery(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  observation: AgentToolResult,
+): boolean {
+  if (observation.isError) {
+    return false;
+  }
+
+  if (decision.name === "workspace.listFiles" || decision.name === "workspace.searchText") {
+    return observation.metadata?.count === 0;
+  }
+
+  return decision.name === "navbrain.search" && observation.metadata?.found === false;
+}
+
 function isReusableReadTool(name: string): boolean {
   return name === "workspace.readFile" || name === "workspace.readRange";
 }
@@ -957,6 +1075,12 @@ function changeSetOperationAppliesToCommand(
 }
 
 function getLatestChangeSet(steps: AgentStep[]): AgentChangeSet | undefined {
+  return getLatestChangeSetStep(steps)?.changeSet;
+}
+
+function getLatestChangeSetStep(
+  steps: AgentStep[],
+): { step: AgentStep; changeSet: AgentChangeSet } | undefined {
   for (let index = steps.length - 1; index >= 0; index -= 1) {
     const step = steps[index];
     const changeSet = step.observation?.metadata?.changeSet;
@@ -967,11 +1091,50 @@ function getLatestChangeSet(steps: AgentStep[]): AgentChangeSet | undefined {
       !step.observation?.isError &&
       isAgentChangeSet(changeSet)
     ) {
-      return changeSet;
+      return { step, changeSet };
     }
   }
 
   return undefined;
+}
+
+function getUnappliedPlanOnlyChangeSet(
+  steps: AgentStep[],
+): AgentChangeSet | undefined {
+  const latest = getLatestChangeSetStep(steps);
+
+  if (!latest || steps.at(-1) !== latest.step) {
+    return undefined;
+  }
+
+  return latest.changeSet.operations.some(isExecutableChangeSetOperation)
+    ? latest.changeSet
+    : undefined;
+}
+
+function isExecutableChangeSetOperation(
+  operation: AgentChangeSetOperation,
+): boolean {
+  return (
+    operation.kind === "create" ||
+    operation.kind === "edit" ||
+    operation.kind === "rename" ||
+    operation.kind === "delete" ||
+    operation.kind === "command" ||
+    operation.kind === "verify"
+  );
+}
+
+function formatPlannedOperation(operation: AgentChangeSetOperation): string {
+  if (operation.kind === "rename") {
+    return `rename ${operation.from ?? "?"} -> ${operation.to ?? "?"}`;
+  }
+
+  if (operation.kind === "command") {
+    return `command ${operation.command ?? "?"}`;
+  }
+
+  return `${operation.kind} ${operation.path ?? operation.kind}`;
 }
 
 function isAgentChangeSet(value: unknown): value is AgentChangeSet {

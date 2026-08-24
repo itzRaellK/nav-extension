@@ -9,6 +9,7 @@ import {
   AgentConversationRunFailedError,
   AgentConversationRunner,
   buildAgentContext,
+  selectAgentToolsForGoal,
 } from "../core/agent/agentConversationRunner";
 import { AgentToolRegistry } from "../core/agent/agentToolRegistry";
 import { AgentTool } from "../core/agent/agentTypes";
@@ -41,6 +42,28 @@ suite("Agent conversation runner", () => {
     );
 
     assert.match(context, /Brazilian Portuguese/);
+  });
+
+  test("keeps the tool surface stable for greenfield creation goals", () => {
+    const selected = selectAgentToolsForGoal(
+      new AgentToolRegistry([navBrainTool, planChangesTool, createFileTool]),
+      "Crie uma landing page com HTML, CSS e JS.",
+    );
+    const toolNames = selected.list().map((tool) => tool.name);
+
+    assert.ok(toolNames.includes("navbrain.search"));
+    assert.ok(toolNames.includes("workspace.planChanges"));
+    assert.ok(toolNames.includes("workspace.createFile"));
+  });
+
+  test("keeps NavBrain search for repository maintenance goals", () => {
+    const selected = selectAgentToolsForGoal(
+      new AgentToolRegistry([navBrainTool, planChangesTool, createFileTool]),
+      "Encontre onde o roteador atual monta a tela de processos.",
+    );
+    const toolNames = selected.list().map((tool) => tool.name);
+
+    assert.ok(toolNames.includes("navbrain.search"));
   });
 
   test("runs agent workflow outside the chat view provider", async () => {
@@ -574,6 +597,23 @@ const planChangesTool: AgentTool = {
       content: "Change set planned.",
       metadata: {
         changeSet: input,
+      },
+    };
+  },
+};
+
+const navBrainTool: AgentTool = {
+  name: "navbrain.search",
+  description: "Search NavBrain references.",
+  inputSchema: {
+    type: "object",
+  },
+  risk: "read",
+  async execute() {
+    return {
+      content: "No NavBrain references found.",
+      metadata: {
+        found: false,
       },
     };
   },

@@ -49,6 +49,7 @@ export function buildAgentPlannerMessages(
         "Create a short execution plan that the agent can follow before using write, execute, or destructive tools.",
         "Group edits by intent, not by technology: inspect relevant files, apply one coherent change set, update connected imports/usages/configuration, then verify.",
         "For multi-file work, name the expected affected files or areas when they are known from the goal/context.",
+        "For new-artifact work where requested files are known from the goal, plan creation directly instead of spending the run searching for files that should not exist yet.",
         request.responseLanguageInstruction,
         "Use this JSON shape exactly: {\"summary\":\"...\",\"steps\":[\"...\"],\"risks\":[\"...\"],\"verification\":[\"...\"]}.",
         `Keep steps between 2 and ${MAX_PLAN_STEPS}. Keep risks and verification concise.`,

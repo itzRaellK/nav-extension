@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { SecretStorage } from "../core/secretStorage";
 import {
+  getSuggestedModelProfile,
   ModelCapability,
   ModelProfile,
   SUGGESTED_MODEL_PROFILES,
@@ -455,10 +456,13 @@ async function addInstalledOllamaModel(): Promise<void> {
     return;
   }
 
+  const suggestedProfile = getInstalledOllamaSuggestedProfile(selected.label);
   const selectedCapabilities = await vscode.window.showQuickPick(
     MODEL_CAPABILITIES.map((capability) => ({
       label: capability,
-      picked: selected.label.includes("embed")
+      picked: suggestedProfile
+        ? suggestedProfile.capabilities.includes(capability)
+        : selected.label.includes("embed")
         ? capability === "embedding"
         : ["chat", "coder"].includes(capability),
     })),
@@ -472,26 +476,66 @@ async function addInstalledOllamaModel(): Promise<void> {
     return;
   }
 
+  const capabilities = selectedCapabilities.map(
+    (capability) => capability.label as ModelCapability,
+  );
+  const profile = buildInstalledOllamaModelProfile(
+    selected.label,
+    capabilities,
+    suggestedProfile,
+  );
+
   await addConfiguredModelProfile({
-    id: selected.label,
-    label: selected.label,
-    provider: "ollama",
-    capabilities: selectedCapabilities.map(
-      (capability) => capability.label as ModelCapability,
-    ),
-    status: "available",
-    timeoutMs: 180_000,
-    endpoint: "http://localhost:11434",
-    requestOptions: {
-      temperature: 0.3,
-      think: false,
-      keep_alive: "10m",
-    },
+    ...profile,
+    capabilities,
   });
 
   vscode.window.showInformationMessage(
     `Nav Ollama model added: ${selected.label}`,
   );
+}
+
+function buildInstalledOllamaModelProfile(
+  modelId: string,
+  capabilities: ModelCapability[],
+  suggestedProfile: ModelProfile | undefined,
+): UserModelProfile {
+  if (suggestedProfile?.provider === "ollama") {
+    return {
+      ...suggestedProfile,
+      id: modelId,
+      label: suggestedProfile.label,
+      capabilities,
+      status: "available",
+    };
+  }
+
+  return {
+    id: modelId,
+    label: modelId,
+    provider: "ollama",
+    capabilities,
+    status: "available",
+    timeoutMs: 180_000,
+    endpoint: "http://localhost:11434",
+    requestOptions: capabilities.includes("embedding")
+      ? undefined
+      : {
+          temperature: 0.3,
+          think: false,
+          num_ctx: 8192,
+          keep_alive: "5m",
+        },
+  };
+}
+
+function getInstalledOllamaSuggestedProfile(
+  modelId: string,
+): ModelProfile | undefined {
+  return getSuggestedModelProfile(modelId) ??
+    (modelId.endsWith(":latest")
+      ? getSuggestedModelProfile(modelId.slice(0, -":latest".length))
+      : undefined);
 }
 
 async function editModel(

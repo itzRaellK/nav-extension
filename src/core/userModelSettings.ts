@@ -1,5 +1,9 @@
 import * as vscode from "vscode";
-import { ModelCapability, ModelProfile } from "./modelRegistry";
+import {
+  getSuggestedModelProfile,
+  ModelCapability,
+  ModelProfile,
+} from "./modelRegistry";
 
 const CONFIG_SECTION = "nav";
 const MODELS_CONFIG_KEY = "models";
@@ -15,11 +19,7 @@ export function getConfiguredModelProfiles(): UserModelProfile[] {
 
   return profiles
     .filter(isUsableModelProfile)
-    .map((profile) => ({
-      ...profile,
-      status: profile.status ?? "available",
-      label: profile.label || profile.id,
-    }));
+    .map(normalizeConfiguredModelProfile);
 }
 
 export async function saveConfiguredModelProfiles(
@@ -73,4 +73,22 @@ function isUsableModelProfile(value: unknown): value is UserModelProfile {
     Array.isArray(profile.capabilities) &&
     profile.capabilities.length > 0
   );
+}
+
+export function normalizeConfiguredModelProfile(
+  profile: UserModelProfile,
+): UserModelProfile {
+  const suggested = getSuggestedModelProfile(profile.id);
+  const base = suggested?.provider === profile.provider ? suggested : undefined;
+
+  return {
+    ...base,
+    ...profile,
+    status: profile.status ?? base?.status ?? "available",
+    label: profile.label || base?.label || profile.id,
+    requestOptions: {
+      ...(base?.requestOptions ?? {}),
+      ...(profile.requestOptions ?? {}),
+    },
+  };
 }

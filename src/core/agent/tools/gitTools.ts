@@ -127,14 +127,21 @@ function createGitDiffTool(host: GitHost): AgentTool {
       const untrackedDiff = options.includeUntracked && !options.staged
         ? await getUntrackedDiff(host, options.paths, context.signal)
         : "";
-      const diff = [result.stdout, untrackedDiff]
+      const fallbackDiff = !result.stdout && result.exitCode !== 0
+        ? await getWorkspaceSnapshotDiff(host, options.paths, context.signal)
+        : "";
+      const diff = [result.stdout, untrackedDiff, fallbackDiff]
         .filter(Boolean)
         .join("\n");
       const limitedDiff = truncate(diff, MAX_DIFF_CHARS);
       const command = `git ${args.join(" ")}`;
+      const usedWorkspaceSnapshot = Boolean(fallbackDiff);
       const content = [
         `Command: ${command}`,
         `Exit code: ${result.exitCode ?? "null"}`,
+        usedWorkspaceSnapshot
+          ? "Git diff was unavailable; showing a workspace file snapshot instead."
+          : undefined,
         limitedDiff ? `DIFF:\n${limitedDiff}` : "No diff output.",
         result.stderr ? `STDERR:\n${truncate(result.stderr, MAX_OUTPUT_CHARS)}` : undefined,
       ]
@@ -143,13 +150,14 @@ function createGitDiffTool(host: GitHost): AgentTool {
 
       return {
         content,
-        isError: result.exitCode !== 0,
+        isError: result.exitCode !== 0 && !usedWorkspaceSnapshot,
         metadata: {
           exitCode: result.exitCode,
           staged: options.staged,
           paths: options.paths,
           includeUntracked: options.includeUntracked,
           diffTruncated: limitedDiff.length < diff.length,
+          workspaceSnapshotFallback: usedWorkspaceSnapshot,
         },
       };
     },
@@ -273,6 +281,32 @@ async function getUntrackedDiff(
     const text = await host.readWorkspaceFile(path, signal);
     const limitedText = truncate(text, MAX_UNTRACKED_FILE_CHARS);
     chunks.push(formatNewFileDiff(path, limitedText));
+  }
+
+  return chunks.join("\n");
+}
+
+async function getWorkspaceSnapshotDiff(
+  host: GitHost,
+  paths: string[],
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!host.readWorkspaceFile || !paths.length) {
+    return "";
+  }
+
+  const chunks: string[] = [];
+
+  for (const path of paths.slice(0, MAX_PATHS)) {
+    throwIfCanceled(signal);
+
+    try {
+      const text = await host.readWorkspaceFile(path, signal);
+      const limitedText = truncate(text, MAX_UNTRACKED_FILE_CHARS);
+      chunks.push(formatNewFileDiff(path, limitedText));
+    } catch {
+      // A missing path should not hide diffs for the other changed files.
+    }
   }
 
   return chunks.join("\n");

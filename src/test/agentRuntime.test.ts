@@ -170,6 +170,25 @@ function createMetadataTool(
   };
 }
 
+function createEmptyDiscoveryTool(name: "workspace.listFiles" | "workspace.searchText"): AgentTool {
+  return {
+    name,
+    description: `Empty discovery fixture for ${name}.`,
+    risk: "read",
+    inputSchema: {
+      type: "object",
+    },
+    execute: async () => ({
+      content: name === "workspace.listFiles"
+        ? "No workspace files matched."
+        : "No matches found for: index.html",
+      metadata: {
+        count: 0,
+      },
+    }),
+  };
+}
+
 suite("Agent runtime", () => {
   test("registers the camelCase workspace tool names used by the runtime", () => {
     const registry = new AgentToolRegistry(createWorkspaceReadTools());
@@ -235,6 +254,116 @@ suite("Agent runtime", () => {
     ]);
   });
 
+  test("normalizes tool input against the schema before execution", async () => {
+    const executions: unknown[] = [];
+    const registry = new AgentToolRegistry([
+      {
+        name: "workspace.createFile",
+        description: "Create files.",
+        risk: "read",
+        inputSchema: {
+          type: "object",
+          required: ["files"],
+          properties: {
+            files: {
+              type: "array",
+              items: { type: "object" },
+            },
+          },
+          additionalProperties: false,
+        },
+        execute: async (input) => {
+          executions.push(input);
+          return { content: "created" };
+        },
+      },
+    ]);
+
+    await registry.execute(
+      "workspace.createFile",
+      [{ path: "index.html", content: "\\<!DOCTYPE html>" }],
+      { runId: "normalize" },
+    );
+
+    assert.deepStrictEqual(executions, [{
+      files: [{ path: "index.html", content: "<!DOCTYPE html>" }],
+    }]);
+  });
+
+  test("retries empty model decisions before failing the run", async () => {
+    let attempts = 0;
+    const driver: AgentTurnDriver = {
+      decide: async () => {
+        attempts += 1;
+
+        if (attempts <= 2) {
+          throw createAIProviderError({
+            category: "empty_response",
+            message: "Local model returned empty output.",
+            retryAfterMs: 0,
+          });
+        }
+
+        return {
+          type: "final",
+          content: "Recovered.",
+        };
+      },
+    };
+    const runtime = new AgentRuntime(driver, new AgentToolRegistry());
+    const result = await runtime.run({
+      runId: "empty-retry",
+      goal: "Recover from empty response",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.content, "Recovered.");
+    assert.strictEqual(result.metrics?.providerRetryCount, 2);
+    assert.strictEqual(result.metrics?.modelDecisions, 3);
+  });
+
+  test("adds greenfield guidance after repeated empty discovery", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.listFiles",
+        input: {},
+      },
+      {
+        type: "tool",
+        name: "workspace.searchText",
+        input: { query: "index.html" },
+      },
+      {
+        type: "final",
+        content: "Ready to create files.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        createEmptyDiscoveryTool("workspace.listFiles"),
+        createEmptyDiscoveryTool("workspace.searchText"),
+        createMetadataTool("workspace.planChanges", {}),
+        createMetadataTool("workspace.createFile", {}),
+      ]),
+    );
+    const result = await runtime.run({
+      runId: "greenfield-guidance",
+      goal: "Create new files in an empty workspace",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(
+      result.steps[1].observation?.content ?? "",
+      /Runtime guidance: recent discovery tools found no matching workspace files/,
+    );
+    assert.strictEqual(
+      result.steps[1].observation?.metadata?.runtimeGuidance,
+      "greenfield-creation-after-empty-discovery",
+    );
+  });
+
   test("parses strict, fenced and surrounding agent decisions", () => {
     assert.deepStrictEqual(
       parseAgentDecision(
@@ -249,6 +378,53 @@ suite("Agent runtime", () => {
     assert.deepStrictEqual(
       parseAgentDecision('Decision: {"type":"final","content":"Done"}'),
       { type: "final", content: "Done" },
+    );
+    assert.deepStrictEqual(
+      parseAgentDecision(
+        '{"name":"workspace.createFile","arguments":{"files":[{"path":"index.html","content":"\\<!DOCTYPE html>\\n\\<html lang=\\"pt-BR\\">\\n\\</html>"}]}}',
+      ),
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: {
+          files: [{
+            path: "index.html",
+            content: '<!DOCTYPE html>\n<html lang="pt-BR">\n</html>',
+          }],
+        },
+      },
+    );
+    assert.deepStrictEqual(
+      parseAgentDecision(
+        '{"type":"tool","name":"workspace.createFile","input":"{\\"files\\":[{\\"path\\":\\"index.html\\",\\"content\\":\\"\\\\<!DOCTYPE html>\\"}]}"}',
+      ),
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: {
+          files: [{
+            path: "index.html",
+            content: "<!DOCTYPE html>",
+          }],
+        },
+      },
+    );
+    assert.deepStrictEqual(
+      parseAgentDecision(
+        '{"name":"workspace.createFile","arguments":[{"path":"index.html","content":"\\<!DOCTYPE html>\\n\\<html lang=\\"pt-BR\\">\\n\\</html>","overwrite":false}]}',
+        createWorkspaceWriteTools(),
+      ),
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: {
+          files: [{
+            path: "index.html",
+            content: '<!DOCTYPE html>\n<html lang="pt-BR">\n</html>',
+            overwrite: false,
+          }],
+        },
+      },
     );
     assert.throws(
       () => parseAgentDecision('{"type":"tool","name":"x"}'),
@@ -857,7 +1033,34 @@ suite("Agent runtime", () => {
     if (decision.type === "tool") {
       assert.strictEqual(decision.name, "workspace.echo");
       assert.deepStrictEqual(decision.input, { path: "src/router.ts" });
-      assert.match(decision.callId ?? "", /^compat-tool-/);
+    }
+  });
+
+  test("wraps textual array arguments using the matching tool schema", async () => {
+    const provider = new NativeQueuedProvider([
+      {
+        content:
+          '{"name":"workspace.createFile","arguments":[{"path":"index.html","content":"\\<!DOCTYPE html>","overwrite":false}]}',
+      },
+    ]);
+    const decision = await new NativeAgentTurnDriver(provider).decide({
+      runId: "compat-array-arguments",
+      goal: "Create a page",
+      tools: createWorkspaceWriteTools(),
+      steps: [],
+    });
+
+    assert.strictEqual(decision.type, "tool");
+
+    if (decision.type === "tool") {
+      assert.strictEqual(decision.name, "workspace.createFile");
+      assert.deepStrictEqual(decision.input, {
+        files: [{
+          path: "index.html",
+          content: "<!DOCTYPE html>",
+          overwrite: false,
+        }],
+      });
     }
   });
 
@@ -1651,6 +1854,54 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.changeSet?.summary, "Create the requested file.");
     assert.strictEqual(result.workingSet.changeSet?.operations[0].path, "created.txt");
     assert.strictEqual(created.get("created.txt"), "hello\n");
+  });
+
+  test("fails when a run finalizes immediately after planning unapplied changes", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Create a simple landing page.",
+          operations: [
+            {
+              kind: "create",
+              path: "index.html",
+              reason: "User requested a landing page.",
+            },
+            {
+              kind: "create",
+              path: "styles.css",
+              reason: "User requested styling.",
+            },
+            {
+              kind: "create",
+              path: "script.js",
+              reason: "User requested JavaScript.",
+            },
+          ],
+        },
+      },
+      {
+        type: "final",
+        content: "Created the landing page files.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry(createWorkspaceWriteTools()),
+    );
+
+    const result = await runtime.run({
+      goal: "Create a landing page",
+      autonomy: "autoEdit",
+    });
+
+    assert.strictEqual(result.status, "failed");
+    assert.match(result.content, /planning changes without applying them/);
+    assert.match(result.content, /create index\.html/);
+    assert.deepStrictEqual(result.workingSet.files, []);
+    assert.strictEqual(result.changeSet?.summary, "Create a simple landing page.");
   });
 
   test("blocks workspace mutations outside the declared change set", async () => {
@@ -2557,6 +2808,40 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.isError, true);
     assert.strictEqual(result.metadata?.exitCode, 128);
     assert.match(result.content, /fatal: not a git repository/);
+  });
+
+  test("falls back to workspace snapshots when git diff is unavailable", async () => {
+    const diffTool = createGitTools({
+      run: async () => ({
+        exitCode: 129,
+        stdout: "",
+        stderr: "warning: Limiting comparison with pathspecs is only supported if both paths are directories.",
+      }),
+      readWorkspaceFile: async (filePath) => {
+        if (filePath === "index.html") {
+          return "<!doctype html>\n<title>LAN</title>\n";
+        }
+
+        if (filePath === "styles.css") {
+          return "body { color: white; }\n";
+        }
+
+        throw new Error(`Unexpected file: ${filePath}`);
+      },
+    }).find((tool) => tool.name === "git.diff");
+
+    assert.ok(diffTool);
+    const result = await diffTool.execute({
+      includeUntracked: true,
+      paths: ["index.html", "styles.css"],
+    }, { runId: "git" });
+
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(result.metadata?.workspaceSnapshotFallback, true);
+    assert.match(result.content, /Git diff was unavailable/);
+    assert.match(result.content, /diff --git a\/index\.html b\/index\.html/);
+    assert.match(result.content, /\+<title>LAN<\/title>/);
+    assert.match(result.content, /diff --git a\/styles\.css b\/styles\.css/);
   });
 
   test("reads VS Code diagnostics through the host", async () => {

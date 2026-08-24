@@ -114,6 +114,11 @@ import {
 } from "../core/projectMemory/projectMemory";
 import { getProjectMemoryWorkspaceStorage } from "../core/projectMemory/projectMemoryWorkspaceStorage";
 import { getResponseLanguageInstruction } from "../core/responseLanguage";
+import { ShadowDocumentProvider } from "../core/shadow/shadowDocumentProvider";
+import {
+  createShadowCodeDraft,
+  ShadowCodeDraft,
+} from "../core/shadow/shadowRunner";
 
 type ChatMessage = AIMessage & {
   attachments?: WorkspaceAttachment[];
@@ -131,6 +136,9 @@ type ChatWebviewMessage =
       model?: ModelSelection;
       runtimePreference?: ModelRuntimePreference;
       attachments?: WorkspaceAttachment[];
+    }
+  | {
+      type: "stopResponse";
     }
   | {
       type: "pickWorkspaceItems";
@@ -216,6 +224,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly extensionUri: vscode.Uri,
     private readonly secretStorage: SecretStorage,
     private readonly globalStorageUri: vscode.Uri,
+    private readonly shadowDocuments: ShadowDocumentProvider,
   ) {
     this.contextCondenser = new ContextCondenser(secretStorage);
   }
@@ -279,19 +288,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   stopResponse(): void {
     const wasThinking = this.isThinking;
+    const cancelRun = this.currentRunCancel;
 
     this.currentAbortController?.abort();
     this.currentAbortController = undefined;
+    this.currentRunCancel = undefined;
     this.cancelBackgroundContextRollup();
+    this.denyPendingAgentApprovals();
 
     if (!wasThinking) {
+      void this.postToWebview({
+        type: "setBusy",
+        isBusy: false,
+      });
       return;
     }
 
     this.chatSessionId += 1;
     this.isThinking = false;
-    const cancelRun = this.currentRunCancel;
-    this.currentRunCancel = undefined;
 
     void vscode.commands.executeCommand("setContext", "nav.chatBusy", false);
     void this.postToWebview({
@@ -394,6 +408,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       );
     }
 
+    if (message.type === "stopResponse") {
+      this.stopResponse();
+      return;
+    }
+
     if (message.type === "pickWorkspaceItems") {
       await this.pickWorkspaceItems();
     }
@@ -458,6 +477,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       return;
     }
 
+    const effectiveMode = shouldForceShadowMode(content) ? "shadow" : mode;
     const sessionId = this.chatSessionId;
     const userMessage: ChatMessage = {
       role: "user",
@@ -483,7 +503,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const performanceTrace = new ConversationPerformanceTrace(activityRunId);
     let performanceStatus: "completed" | "failed" | "canceled" = "canceled";
     let completedSuccessfully = false;
-    let selectedWorkflow: "chat" | "agent" | undefined;
+    let selectedWorkflow: "chat" | "agent" | "shadow" | undefined;
     let contextStrategy: ContextPreparationResult["strategy"] = "literal";
     let contextReason: ContextPreparationResult["reason"] | undefined;
     let contextCacheHit = false;
@@ -512,6 +532,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
 
+      if (activityRunFinished) {
+        return;
+      }
+
       if (!activeActivity || activeActivity.status !== "running") {
         return;
       }
@@ -533,6 +557,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       force = false,
     ) => {
       if (!force && !isCurrentRun()) {
+        return;
+      }
+
+      if (activityRunFinished) {
         return;
       }
 
@@ -595,11 +623,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const detectedIntent = await this.orchestrateIntent(
         content,
         configuredProfiles,
-        mode,
+        effectiveMode,
         runtimePreference,
         abortController.signal,
       );
-      const routedIntent = resolveRoutedIntent(mode, detectedIntent);
+      const routedIntent = resolveRoutedIntent(effectiveMode, detectedIntent);
       let routes = this.modelRouter.routes(
         routedIntent,
         configuredProfiles,
@@ -607,7 +635,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         runtimePreference,
       );
       let route = routes[0];
-      const workflow = resolveConversationWorkflow(mode, route.intent);
+      const workflow = resolveConversationWorkflow(effectiveMode, route.intent);
       const agentRoleRoutes = workflow === "agent"
         ? this.modelRouter.agentRoleRoutes(
           configuredProfiles,
@@ -633,13 +661,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await finishActivity(
         "completed",
         `${route.profile.label} · ${workflow}${
-          mode === "auto" ? " (auto)" : ""
+          effectiveMode === "auto" ? " (auto)" : ""
         }${routes.length > 1 ? ` · ${routes.length - 1} fallback(s)` : ""}`,
       );
 
       const contextBundle = await new ContextOrchestrator({
         getNavBrainContext: (query) => this.getNavBrainContext(query),
-        getProjectMemoryContext: () => this.getProjectMemoryContext(),
+        getProjectMemoryContext: (options) =>
+          this.getProjectMemoryContext(options),
         startStage: startActivity,
         finishStage: (detail) => finishActivity("completed", detail),
         measure: (stage, task) => performanceTrace.measure(stage, task),
@@ -647,7 +676,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         content,
         intent: route.intent,
         attachments,
-        includeRepoMap: workflow === "agent",
+        includeRepoMap: workflow === "agent" || workflow === "shadow",
         signal: abortController.signal,
       });
       navBrainRequested = contextBundle.navBrainRequested;
@@ -728,7 +757,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           performanceTrace,
           verifierPolicy: agentSettings.verifier,
           onActivity: async (activity) => {
-            if (!isCurrentRun()) {
+            if (!isCurrentRun() || activityRunFinished) {
               return;
             }
 
@@ -742,7 +771,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           requestApproval: (request) =>
             this.requestAgentApproval(request, abortController.signal),
           publishPlan: async (plan) => {
-            if (!isCurrentRun()) {
+            if (!isCurrentRun() || activityRunFinished) {
               return;
             }
 
@@ -777,6 +806,33 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         );
         responseContent = agentOutput.responseContent;
         agentRunHistory = agentOutput.history;
+      } else if (workflow === "shadow") {
+        const provider = await createAIProvider(
+          route.profile,
+          this.secretStorage,
+        );
+        tokenMetricsSupported = Boolean(provider.capabilities?.usageMetrics);
+        await startActivity(
+          "inference",
+          `Gerando Shadow com ${route.profile.label}...`,
+        );
+        const shadowStartedAt = Date.now();
+        const draft = await performanceTrace.measure(
+          "inference",
+          () => createShadowCodeDraft(provider, {
+            goal: content,
+            modelContext,
+            recentMessages,
+            signal: abortController.signal,
+          }),
+        );
+        const shadowDurationMs = Date.now() - shadowStartedAt;
+        await finishActivity(
+          "completed",
+          `${draft.files.length} arquivo(s) shadow em ${formatDurationMs(shadowDurationMs)}`,
+        );
+        await this.shadowDocuments.openDraft(draft, activityRunId);
+        responseContent = formatShadowResponse(draft, shadowDurationMs);
       } else {
         const provider = await createAIProvider(
           route.profile,
@@ -1016,6 +1072,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     resolve(decision === "approved" ? "approved" : "denied");
+  }
+
+  private denyPendingAgentApprovals(): void {
+    for (const resolve of [...this.pendingAgentApprovals.values()]) {
+      resolve("denied");
+    }
   }
 
   private async postChatControlsData(): Promise<void> {
@@ -1280,7 +1342,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     latestUserMessage: string,
   ): string {
     const basePrompt =
-      "You are Nav, an AI programming assistant inside VS Code. The user is building and maintaining their own software project. Help with programming, architecture, debugging, refactoring, and implementation tasks. Be concise, practical, and specific.";
+      "You are Nav, an AI programming assistant inside VS Code. The user is building and maintaining their own software project. Help with programming, architecture, debugging, refactoring, and implementation tasks. Be concise, practical, and specific. Shadow Mode/modo shadow is this extension's read-only draft mode, not browser Shadow DOM unless the user explicitly says Shadow DOM. Prefer the least surprising canonical form for the requested artifact and do not add demo behavior, styles, scripts, frameworks, or extra files unless the user asks for them or they are necessary.";
     const contextPrompt = preparedContext ? `\n\n${preparedContext}` : "";
     const datePrompt = getCurrentDatePrompt();
     const languagePrompt = getResponseLanguageInstruction(latestUserMessage);
@@ -1319,7 +1381,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async getProjectMemoryContext(): Promise<string | undefined> {
+  private async getProjectMemoryContext(options: {
+    includeRecentTasks: boolean;
+  }): Promise<string | undefined> {
     try {
       const workspaceStorage = getProjectMemoryWorkspaceStorage(
         this.globalStorageUri,
@@ -1328,7 +1392,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         workspaceStorage.storageUri,
       ).load();
 
-      return formatProjectMemoryContext(memory);
+      return formatProjectMemoryContext(memory, undefined, {
+        includeTasks: options.includeRecentTasks,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error.";
       console.warn(`Project memory fallback: ${message}`);
@@ -1884,5 +1950,40 @@ function hasAgentRunSideEffects(result: AgentRunResult): boolean {
     result.workingSet.files.some((file) => file.operation !== "read") ||
     result.workingSet.commands.length > 0 ||
     result.undoPlan.length > 0
+  );
+}
+
+function formatShadowResponse(
+  draft: ShadowCodeDraft,
+  durationMs: number,
+): string {
+  const files = draft.files
+    .map((file) => `- ${file.path}`)
+    .join("\n");
+
+  return [
+    `Shadow pronto em ${formatDurationMs(durationMs)}.`,
+    draft.summary,
+    "Abri o codigo em aba Shadow read-only. Nada foi aplicado no workspace.",
+    files ? `Arquivos shadow:\n${files}` : undefined,
+  ].filter((value): value is string => Boolean(value)).join("\n\n");
+}
+
+function formatDurationMs(durationMs: number): string {
+  if (durationMs < 1_000) {
+    return `${durationMs}ms`;
+  }
+
+  return `${(durationMs / 1_000).toFixed(1)}s`;
+}
+
+function shouldForceShadowMode(content: string): boolean {
+  const normalized = content
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+
+  return /\b(?:modo\s+shadow|shadow\s+mode|no\s+shadow|em\s+shadow)\b/.test(
+    normalized,
   );
 }

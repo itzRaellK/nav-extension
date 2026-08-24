@@ -69,6 +69,10 @@ const CATEGORY_LABELS: Record<ProjectMemoryCategory, string> = {
   task: "Recent Tasks",
 };
 
+export interface ProjectMemoryContextOptions {
+  includeTasks?: boolean;
+}
+
 export class ProjectMemoryStore {
   constructor(
     private readonly storageUri: vscode.Uri,
@@ -147,8 +151,12 @@ export class ProjectMemoryStore {
 export function formatProjectMemoryContext(
   snapshot: ProjectMemorySnapshot,
   maxChars = MAX_CONTEXT_CHARS,
+  options: ProjectMemoryContextOptions = {},
 ): string | undefined {
-  const entries = snapshot.entries.filter((entry) => entry.text.trim());
+  const includeTasks = options.includeTasks ?? true;
+  const entries = snapshot.entries.filter((entry) =>
+    entry.text.trim() && (includeTasks || entry.category !== "task")
+  );
 
   if (!entries.length) {
     return undefined;
@@ -171,6 +179,10 @@ export function formatProjectMemoryContext(
         .map((entry) => `- ${entry.text.replace(/\s+/g, " ").trim()}`)
         .join("\n")}`,
     );
+  }
+
+  if (sections.length === 1) {
+    return undefined;
   }
 
   const context = sections.join("\n\n");

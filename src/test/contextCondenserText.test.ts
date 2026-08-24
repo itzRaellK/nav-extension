@@ -32,6 +32,10 @@ import { renderChatActivityDock } from "../ui/components/chatActivityDock";
 import { renderChatStyles } from "../ui/styles/chatStyles";
 import { ModelRouter } from "../core/modelRouter";
 import { classifyWorkspaceItem } from "../core/workspaceAttachments";
+import {
+  normalizeConfiguredModelProfile,
+  UserModelProfile,
+} from "../core/userModelSettings";
 
 suite("Context condenser text", () => {
   test("preserves the configured number of recent messages", () => {
@@ -238,7 +242,8 @@ suite("Context condenser text", () => {
     assert.deepStrictEqual(gemma.requestOptions, {
       temperature: 0.2,
       think: false,
-      keep_alive: "10m",
+      num_ctx: 4096,
+      keep_alive: "2m",
     });
   });
 
@@ -255,12 +260,37 @@ suite("Context condenser text", () => {
     assert.ok(coder.capabilities.includes("coder"));
     assert.ok(!coder.capabilities.includes("agent"));
     assert.ok(!coder.capabilities.includes("tool-use"));
+    assert.strictEqual(coder.contextWindow, 8_192);
+    assert.strictEqual(coder.maxTokens, 2_048);
+    assert.strictEqual(coder.requestOptions?.num_ctx, 8_192);
+    assert.strictEqual(coder.requestOptions?.keep_alive, "5m");
     assert.match(coder.notes ?? "", /unreliable tool-use/);
     assert.ok(planner.capabilities.includes("agent"));
     assert.ok(planner.capabilities.includes("review"));
     assert.ok(planner.capabilities.includes("reasoning"));
     assert.ok(planner.capabilities.includes("context"));
     assert.match(planner.notes ?? "", /experimental lightweight agent/);
+  });
+
+  test("merges new suggested request options into saved local profiles", () => {
+    const savedProfile: UserModelProfile = {
+      id: "qwen2.5-coder:7b",
+      label: "Qwen 2.5 Coder 7B",
+      provider: "ollama",
+      capabilities: ["chat", "coder", "agent", "review", "reasoning"],
+      contextWindow: 32_768,
+      maxTokens: 4_096,
+      requestOptions: {
+        temperature: 0.4,
+        keep_alive: "10m",
+      },
+    };
+
+    const normalized = normalizeConfiguredModelProfile(savedProfile);
+
+    assert.strictEqual(normalized.requestOptions?.num_ctx, 8_192);
+    assert.strictEqual(normalized.requestOptions?.temperature, 0.4);
+    assert.strictEqual(normalized.requestOptions?.keep_alive, "10m");
   });
 
   test("applies context-only Ollama generation options", () => {
@@ -371,6 +401,8 @@ suite("Context condenser text", () => {
     assert.match(script, /chat-activity--rate-limit/);
     assert.match(script, /Diff preview truncated to 120 lines/);
     assert.match(script, /Read-only planning with no file edits or command execution/);
+    assert.match(script, /shadow: 'Shadow'/);
+    assert.match(script, /codicon-open-preview/);
 
     assert.match(styles, /chat-activity-receipt__chip/);
     assert.match(styles, /chat-activity-receipt__undo/);
@@ -380,6 +412,7 @@ suite("Context condenser text", () => {
     assert.match(styles, /@media \(max-width: 340px\)/);
     assert.match(styles, /#chat-mode-label/);
     assert.match(styles, /chat-input__model-current/);
+    assert.match(styles, /data-mode="shadow"/);
   });
 
   test("routes to the exact explicitly selected response model", () => {

@@ -4,6 +4,7 @@ import {
   providerSupports,
   AIToolCall,
   NativeToolCallingUnsupportedError,
+  isAIProviderError,
 } from "../../providers/aiProvider";
 import {
   AgentDecision,
@@ -13,9 +14,13 @@ import {
 } from "./agentTypes";
 import {
   JsonAgentTurnDriver,
-  parseAgentDecision,
 } from "./jsonAgentTurnDriver";
 import { getCurrentDatePrompt } from "./agentPromptTime";
+import {
+  interpretAgentTextDecisionOrFinal,
+  interpretNativeAgentResponse,
+  interpretNativeToolCall,
+} from "./agentDecisionInterpreter";
 
 const MAX_CONTEXT_CHARS = 40_000;
 const MAX_OBSERVATION_CHARS = 30_000;
@@ -35,12 +40,7 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
     const pendingToolCall = this.pendingToolCalls.shift();
 
     if (pendingToolCall) {
-      return {
-        type: "tool",
-        name: pendingToolCall.name,
-        input: pendingToolCall.input,
-        callId: pendingToolCall.id,
-      };
+      return interpretNativeToolCall(pendingToolCall, request.tools);
     }
 
     if (this.fallbackOnly || !providerSupports(this.provider, "nativeTools")) {
@@ -60,30 +60,16 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
         signal: request.signal,
       });
 
-      const toolCall = response.toolCalls?.[0];
-
-      if (toolCall) {
-        this.pendingToolCalls.push(...(response.toolCalls ?? []).slice(1));
-        return {
-          type: "tool",
-          name: toolCall.name,
-          input: toolCall.input,
-          callId: toolCall.id,
-        };
-      }
-
-      const content = response.content.trim();
-
-      if (!content) {
-        throw new Error(
-          "The model returned neither a native tool call nor a final response.",
-        );
-      }
-
-      return parseTextDecisionOrFinal(content);
+      const interpreted = interpretNativeAgentResponse(response, request.tools);
+      this.pendingToolCalls.push(...interpreted.pendingToolCalls);
+      return interpreted.decision;
     } catch (error) {
       if (error instanceof NativeToolCallingUnsupportedError) {
         this.fallbackOnly = true;
+        return this.fallback.decide(request);
+      }
+
+      if (isAIProviderError(error) && error.category === "empty_response") {
         return this.fallback.decide(request);
       }
 
@@ -180,84 +166,6 @@ function appendNativeStep(
       ),
     });
   }
-}
-
-function parseTextDecisionOrFinal(content: string): AgentDecision {
-  try {
-    return parseAgentDecision(content);
-  } catch {
-    const compatibilityToolCall = parseTextToolCall(content);
-
-    if (compatibilityToolCall) {
-      return compatibilityToolCall;
-    }
-  }
-
-  return {
-    type: "final",
-    content,
-  };
-}
-
-function parseTextToolCall(content: string): AgentDecision | undefined {
-  const trimmed = content
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-  const firstBrace = trimmed.indexOf("{");
-  const lastBrace = trimmed.lastIndexOf("}");
-
-  if (firstBrace === -1 || lastBrace <= firstBrace) {
-    return undefined;
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
-  } catch {
-    return undefined;
-  }
-
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return undefined;
-  }
-
-  const record = parsed as Record<string, unknown>;
-  const functionRecord =
-    record.function &&
-    typeof record.function === "object" &&
-    !Array.isArray(record.function)
-      ? (record.function as Record<string, unknown>)
-      : record;
-  const name = functionRecord.name;
-  let input = functionRecord.arguments ?? functionRecord.input;
-
-  if (typeof input === "string") {
-    try {
-      input = JSON.parse(input);
-    } catch {
-      return undefined;
-    }
-  }
-
-  if (
-    typeof name !== "string" ||
-    !name.trim() ||
-    !input ||
-    typeof input !== "object" ||
-    Array.isArray(input)
-  ) {
-    return undefined;
-  }
-
-  return {
-    type: "tool",
-    name: name.trim(),
-    input,
-    callId: `compat-tool-${Date.now()}`,
-  };
 }
 
 function getObjectInput(input: unknown): Record<string, unknown> {

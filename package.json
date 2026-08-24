@@ -447,11 +447,6 @@
           "group": "navigation@1"
         },
         {
-          "command": "nav.stopResponse",
-          "when": "view == nav.chatView",
-          "group": "navigation@2"
-        },
-        {
           "command": "nav.undoLastAgentRun",
           "when": "view == nav.chatView",
           "group": "navigation@3"
@@ -480,6 +475,7 @@
     "lint": "eslint src",
     "test": "vscode-test",
     "test:agent:e2e": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs",
+    "test:agent:smoke": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-smoke.mjs",
     "test:agent:e2e:cloud": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs"
   },
   "devDependencies": {

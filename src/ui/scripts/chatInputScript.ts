@@ -68,7 +68,7 @@ export function renderChatInputScript(): string {
             let activeSettingsSection = 'models';
             let chatAttachments = [];
             const persistedComposerState = vscode.getState() || {};
-            const chatModes = ['auto', 'chat', 'agent'];
+            const chatModes = ['auto', 'chat', 'agent', 'shadow'];
             const runtimePreferences = ['any', 'cloud', 'local'];
             const autonomyPresets = ['ask', 'autoEdit', 'planOnly'];
             let chatMode = chatModes.includes(persistedComposerState.chatMode)
@@ -90,6 +90,7 @@ export function renderChatInputScript(): string {
                 persistedComposerState.selectedChatModel || '';
             let configuredChatModels = [];
             const activityRuns = new Map();
+            const finishedActivityRunIds = new Set();
             const approvalCards = new Map();
 
             function resizeTextarea() {
@@ -247,20 +248,69 @@ export function renderChatInputScript(): string {
                 container.append(paragraph);
             }
 
+            async function copyTextToClipboard(text) {
+                if (navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(text);
+                    return;
+                }
+
+                const copyBuffer = document.createElement('textarea');
+                copyBuffer.value = text;
+                copyBuffer.setAttribute('readonly', '');
+                copyBuffer.style.position = 'fixed';
+                copyBuffer.style.left = '-9999px';
+                copyBuffer.style.top = '0';
+                document.body.append(copyBuffer);
+                copyBuffer.select();
+                document.execCommand('copy');
+                copyBuffer.remove();
+            }
+
             function appendCodeBlock(container, codeLines, language) {
                 const wrapper = document.createElement('div');
                 wrapper.className = 'message-code-block';
 
-                if (language) {
-                    const header = document.createElement('div');
-                    header.className = 'message-code-block__header';
-                    header.textContent = language;
-                    wrapper.append(header);
-                }
+                const codeText = codeLines.join('\\n');
+                const header = document.createElement('div');
+                header.className = 'message-code-block__header';
+
+                const label = document.createElement('span');
+                label.className = 'message-code-block__language';
+                label.textContent = language || 'code';
+
+                const copyButton = document.createElement('button');
+                copyButton.type = 'button';
+                copyButton.className = 'message-code-block__copy';
+                copyButton.title = 'Copy code';
+                copyButton.setAttribute('aria-label', 'Copy code');
+
+                const copyIcon = document.createElement('span');
+                copyIcon.className = 'codicon codicon-copy';
+                copyButton.append(copyIcon);
+
+                copyButton.addEventListener('click', async (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+
+                    try {
+                        await copyTextToClipboard(codeText);
+                        copyIcon.className = 'codicon codicon-check';
+                        copyButton.title = 'Copied';
+                        window.setTimeout(() => {
+                            copyIcon.className = 'codicon codicon-copy';
+                            copyButton.title = 'Copy code';
+                        }, 1200);
+                    } catch {
+                        copyButton.title = 'Copy failed';
+                    }
+                });
+
+                header.append(label, copyButton);
+                wrapper.append(header);
 
                 const pre = document.createElement('pre');
                 const code = document.createElement('code');
-                code.textContent = codeLines.join('\\n');
+                code.textContent = codeText;
 
                 pre.append(code);
                 wrapper.append(pre);
@@ -477,6 +527,10 @@ export function renderChatInputScript(): string {
             }
 
             function ensureActivityRun(runId, label) {
+                if (finishedActivityRunIds.has(runId)) {
+                    return undefined;
+                }
+
                 const existing = activityRuns.get(runId);
 
                 if (existing) {
@@ -619,6 +673,10 @@ export function renderChatInputScript(): string {
 
             function setAgentPlan(runId, plan) {
                 const run = ensureActivityRun(runId);
+                if (!run) {
+                    return;
+                }
+
                 run.plan = plan;
 
                 if (run.planCard) {
@@ -647,11 +705,19 @@ export function renderChatInputScript(): string {
                     return 'codicon-key';
                 }
 
+                if (status === 'canceled') {
+                    return 'codicon-debug-stop';
+                }
+
                 return 'codicon-loading codicon-modifier-spin';
             }
 
             function updateActivity(activity) {
                 const run = ensureActivityRun(activity.runId);
+                if (!run) {
+                    return;
+                }
+
                 let step = run.steps.get(activity.id);
 
                 if (!step) {
@@ -671,10 +737,11 @@ export function renderChatInputScript(): string {
                     row.append(icon, copy);
                     run.body.append(row);
 
-                    step = { row, icon, label, detail };
+                    step = { row, icon, label, detail, status: undefined };
                     run.steps.set(activity.id, step);
                 }
 
+                step.status = activity.status;
                 step.row.className = 'chat-activity__step chat-activity__step--' + activity.status;
                 step.icon.className = 'codicon ' + getActivityStatusIcon(activity.status) + ' chat-activity__step-icon';
                 step.label.textContent = activity.label;
@@ -1130,8 +1197,17 @@ export function renderChatInputScript(): string {
 
             function setAgentRunHistory(runId, history) {
                 const run = ensureActivityRun(runId);
+                if (!run) {
+                    return;
+                }
+
                 run.history = history;
                 applyRunHistoryState(run);
+
+                if (run.status === 'running' && isTerminalRunStatus(history.status)) {
+                    finishActivityRun(runId, normalizeActivityRunStatus(history.status));
+                    return;
+                }
 
                 if (run.status === 'failed' && !run.historyCard) {
                     run.historyCard = renderAgentRunHistory(history);
@@ -1140,6 +1216,18 @@ export function renderChatInputScript(): string {
                     run.body.hidden = false;
                     run.item.classList.remove('chat-activity--collapsed');
                 }
+            }
+
+            function isTerminalRunStatus(status) {
+                return ['completed', 'failed', 'canceled', 'max_steps'].includes(status);
+            }
+
+            function normalizeActivityRunStatus(status) {
+                return status === 'completed'
+                    ? 'completed'
+                    : status === 'canceled'
+                        ? 'canceled'
+                        : 'failed';
             }
 
             function applyRunHistoryState(run) {
@@ -1245,12 +1333,18 @@ export function renderChatInputScript(): string {
             }
 
             function finishActivityRun(runId, status) {
+                finishedActivityRunIds.add(runId);
                 const run = activityRuns.get(runId);
 
                 if (!run) {
                     return;
                 }
 
+                if (run.status !== 'running') {
+                    return;
+                }
+
+                settleOpenActivitySteps(run, status);
                 run.status = status;
                 run.item.className = 'chat-activity chat-activity--' + status;
                 applyRunHistoryState(run);
@@ -1275,29 +1369,59 @@ export function renderChatInputScript(): string {
                     run.body.hidden = true;
                     run.item.classList.add('chat-activity--collapsed');
 
-                    window.setTimeout(() => {
-                        run.item.classList.add('chat-activity--leaving');
-                    }, 900);
-                    window.setTimeout(() => {
-                        if (activityDock.contains(run.item)) {
-                            activityDock.hidden = true;
-                            activityDock.replaceChildren();
-                        }
-                        activityRuns.delete(runId);
-                    }, 1250);
+                    dismissActivityRun(runId, run, 900);
                 }
 
                 if (status === 'canceled') {
-                    window.setTimeout(() => {
-                        if (activityDock.contains(run.item)) {
-                            activityDock.hidden = true;
-                            activityDock.replaceChildren();
-                        }
-                        activityRuns.delete(runId);
-                    }, 1250);
+                    dismissActivityRun(runId, run, 900);
                 }
 
                 scrollToBottom();
+            }
+
+            function settleOpenActivitySteps(run, runStatus) {
+                const stepStatus = runStatus === 'completed'
+                    ? 'completed'
+                    : runStatus === 'canceled'
+                        ? 'canceled'
+                        : 'failed';
+                const fallbackDetail = runStatus === 'completed'
+                    ? 'Concluido ao finalizar a execucao.'
+                    : runStatus === 'canceled'
+                        ? 'Interrompido.'
+                        : 'Finalizado com erro.';
+
+                for (const step of run.steps.values()) {
+                    if (
+                        step.status &&
+                        step.status !== 'running' &&
+                        step.status !== 'waiting'
+                    ) {
+                        continue;
+                    }
+
+                    step.status = stepStatus;
+                    step.row.className = 'chat-activity__step chat-activity__step--' + stepStatus;
+                    step.icon.className = 'codicon ' + getActivityStatusIcon(stepStatus) + ' chat-activity__step-icon';
+
+                    if (!step.detail.textContent) {
+                        step.detail.textContent = fallbackDetail;
+                        step.detail.hidden = false;
+                    }
+                }
+            }
+
+            function dismissActivityRun(runId, run, delayMs) {
+                window.setTimeout(() => {
+                    run.item.classList.add('chat-activity--leaving');
+                }, delayMs);
+                window.setTimeout(() => {
+                    if (activityDock.contains(run.item)) {
+                        activityDock.hidden = true;
+                        activityDock.replaceChildren();
+                    }
+                    activityRuns.delete(runId);
+                }, delayMs + 350);
             }
 
             function extractApprovalFiles(details) {
@@ -1484,6 +1608,7 @@ export function renderChatInputScript(): string {
                 activityDock.replaceChildren();
                 activityDock.hidden = true;
                 activityRuns.clear();
+                finishedActivityRunIds.clear();
                 approvalCards.clear();
 
                 for (const message of messages) {
@@ -1496,7 +1621,8 @@ export function renderChatInputScript(): string {
 
             function setBusy(isBusy, statusText) {
                 currentBusy = isBusy;
-                sendButton.disabled = isBusy;
+                sendButton.disabled = false;
+                renderSendButtonState();
                 const hasActiveActivity = Array.from(activityRuns.values()).some(
                     (run) => run.status === 'running'
                 );
@@ -1506,7 +1632,17 @@ export function renderChatInputScript(): string {
                     currentStatusText = statusText || 'Nav is thinking...';
                     statusElement.hidden = hasActiveActivity;
                     statusElement.textContent = currentStatusText;
-                } else if (!statusElement.classList.contains('chat-status--error')) {
+                } else {
+                    retireStrandedActivityRuns(
+                        currentStatusIsError
+                            ? 'failed'
+                            : currentStatusText === 'Stopping...'
+                                ? 'canceled'
+                                : 'completed'
+                    );
+                }
+
+                if (!isBusy && !statusElement.classList.contains('chat-status--error')) {
                     currentStatusText = '';
                     statusElement.hidden = true;
                     statusElement.textContent = '';
@@ -1514,6 +1650,30 @@ export function renderChatInputScript(): string {
 
                 if (!isBusy) {
                     textarea.focus();
+                }
+            }
+
+            function retireStrandedActivityRuns(status) {
+                for (const [runId, run] of Array.from(activityRuns.entries())) {
+                    if (run.status === 'running') {
+                        finishActivityRun(runId, status);
+                    }
+                }
+            }
+
+            function renderSendButtonState() {
+                const icon = sendButton.querySelector('.codicon');
+
+                sendButton.classList.toggle('chat-input__send--stop', currentBusy);
+                sendButton.title = currentBusy ? 'Stop response' : 'Send message with Enter';
+                sendButton.setAttribute(
+                    'aria-label',
+                    currentBusy ? 'Stop response' : 'Send message'
+                );
+
+                if (icon) {
+                    icon.className = 'codicon ' +
+                        (currentBusy ? 'codicon-debug-stop' : 'codicon-arrow-up');
                 }
             }
 
@@ -2036,12 +2196,14 @@ export function renderChatInputScript(): string {
                 const labels = {
                     auto: 'Auto',
                     chat: 'Chat',
-                    agent: 'Agent'
+                    agent: 'Agent',
+                    shadow: 'Shadow'
                 };
                 const icons = {
                     auto: 'codicon-wand',
                     chat: 'codicon-comment-discussion',
-                    agent: 'codicon-tools'
+                    agent: 'codicon-tools',
+                    shadow: 'codicon-open-preview'
                 };
                 chatModeToggle.dataset.mode = chatMode;
                 chatModeToggle.setAttribute(
@@ -2509,6 +2671,16 @@ export function renderChatInputScript(): string {
             });
 
             sendButton.addEventListener('click', () => {
+                if (currentBusy) {
+                    vscode.postMessage({
+                        type: 'stopResponse'
+                    });
+                    currentStatusText = 'Stopping...';
+                    statusElement.hidden = false;
+                    statusElement.textContent = currentStatusText;
+                    return;
+                }
+
                 const message = textarea.value.trim();
 
                 if (!message && !chatAttachments.length) {
@@ -2542,6 +2714,8 @@ export function renderChatInputScript(): string {
                 resizeTextarea();
                 clearStatusState();
             });
+
+            renderSendButtonState();
 
             textarea.addEventListener('keydown', (event) => {
                 if (event.isComposing) {

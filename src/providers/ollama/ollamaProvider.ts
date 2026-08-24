@@ -143,7 +143,12 @@ export class OllamaProvider implements AIProvider {
       }
 
       if (!content && !toolCalls.length) {
-        throw new Error(`${this.modelProfile.label} returned an empty response.`);
+        throw createAIProviderError({
+          category: "empty_response",
+          message: `${this.modelProfile.label} returned an empty response.`,
+          provider: "ollama",
+          model: this.modelProfile.id,
+        });
       }
 
       return {
@@ -171,12 +176,15 @@ export class OllamaProvider implements AIProvider {
       keep_alive: keepAlive = "10m",
       ...options
     } = (this.modelProfile.requestOptions ?? {}) as OllamaRequestOptions;
+    const numCtx = getPositiveInteger(options.num_ctx) ??
+      getPositiveInteger(this.modelProfile.contextWindow);
 
     return {
       think,
       keepAlive,
       options: {
         ...options,
+        num_ctx: numCtx,
         num_predict:
           options.num_predict ?? this.modelProfile.maxTokens ?? undefined,
       },
@@ -258,6 +266,12 @@ export class OllamaProvider implements AIProvider {
       cause: error,
     });
   }
+}
+
+function getPositiveInteger(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : undefined;
 }
 
 function toOllamaMessage(message: AIMessage): Record<string, unknown> {

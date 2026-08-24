@@ -1,7 +1,7 @@
 import { ModelIntent } from "./modelRouter";
 
-export type ComposerMode = "auto" | "chat" | "agent";
-export type ConversationWorkflow = "chat" | "agent";
+export type ComposerMode = "auto" | "chat" | "agent" | "shadow";
+export type ConversationWorkflow = "chat" | "agent" | "shadow";
 
 const AUTO_WORKFLOW_BY_INTENT: Record<
   ModelIntent,
@@ -21,6 +21,10 @@ export function resolveConversationWorkflow(
     return "agent";
   }
 
+  if (requestedMode === "shadow") {
+    return "shadow";
+  }
+
   if (requestedMode === "chat") {
     return "chat";
   }
@@ -34,6 +38,10 @@ export function resolveRoutedIntent(
 ): ModelIntent {
   if (requestedMode === "agent") {
     return "agent";
+  }
+
+  if (requestedMode === "shadow") {
+    return detectedIntent === "review" ? "review" : "coder";
   }
 
   if (requestedMode === "chat" && detectedIntent === "agent") {

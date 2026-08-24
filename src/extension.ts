@@ -16,15 +16,19 @@ import { ModelProfile } from "./core/modelRegistry";
 import { createAIProvider } from "./providers/providerFactory";
 import { AIChatRequest } from "./providers/aiProvider";
 import { resolveProviderApiKey } from "./core/providerApiKeys";
+import { ShadowDocumentProvider } from "./core/shadow/shadowDocumentProvider";
 
 export function activate(context: vscode.ExtensionContext) {
   console.log("Nav is now active!");
 
   const secretStorage = new SecretStorage(context.secrets);
+  const shadowDocumentProvider = new ShadowDocumentProvider();
+  shadowDocumentProvider.register(context);
   const chatViewProvider = new ChatViewProvider(
     context.extensionUri,
     secretStorage,
     context.globalStorageUri,
+    shadowDocumentProvider,
   );
   const settingsPanel = new SettingsPanel(
     context.extensionUri,

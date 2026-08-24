@@ -146,6 +146,36 @@ suite("Project memory", () => {
     assert.match(context ?? "", /Verification: passed \(tests\.run:passed\)/);
   });
 
+  test("can omit recent task memory from prompt context", async () => {
+    const store = createMemoryStore();
+
+    await store.addEntry({
+      category: "decision",
+      text: "Keep generated task history out of fresh chats by default.",
+    });
+    await store.recordAgentRun({
+      goal: "Create a CS2 landing page",
+      result: createAgentResult("agent-task", {
+        content: "Created landing page files.",
+        files: [
+          {
+            path: "index.html",
+            operation: "created",
+          },
+        ],
+      }),
+      autonomy: "autoEdit",
+    });
+
+    const context = formatProjectMemoryContext(await store.load(), undefined, {
+      includeTasks: false,
+    });
+
+    assert.match(context ?? "", /Keep generated task history/);
+    assert.doesNotMatch(context ?? "", /CS2 landing page/);
+    assert.doesNotMatch(context ?? "", /Recent Tasks/);
+  });
+
   test("does not record failed agent runs", async () => {
     const store = createMemoryStore();
     const result = createAgentResult("agent-2", {

@@ -154,6 +154,8 @@ export function renderChatStyles(): string {
                 padding: 12px 10px 18px;
                 overflow-y: auto;
                 box-sizing: border-box;
+                user-select: text;
+                -webkit-user-select: text;
             }
 
             .chat-messages--empty {
@@ -189,6 +191,8 @@ export function renderChatStyles(): string {
                 overflow-wrap: anywhere;
                 line-height: 1.45;
                 box-sizing: border-box;
+                user-select: text;
+                -webkit-user-select: text;
             }
 
             .chat-message__content p,
@@ -262,9 +266,15 @@ export function renderChatStyles(): string {
                 border: 1px solid var(--vscode-input-border);
                 border-radius: 8px;
                 background: var(--vscode-textCodeBlock-background);
+                user-select: text;
+                -webkit-user-select: text;
             }
 
             .message-code-block__header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
                 padding: 6px 9px;
                 border-bottom: 1px solid var(--vscode-input-border);
                 color: var(--vscode-descriptionForeground);
@@ -272,10 +282,41 @@ export function renderChatStyles(): string {
                 line-height: 1;
             }
 
+            .message-code-block__language {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .message-code-block__copy {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 22px;
+                height: 22px;
+                padding: 0;
+                border: 0;
+                border-radius: 5px;
+                color: var(--vscode-descriptionForeground);
+                background: transparent;
+                cursor: pointer;
+                flex: none;
+                user-select: none;
+                -webkit-user-select: none;
+            }
+
+            .message-code-block__copy:hover {
+                color: var(--vscode-foreground);
+                background: var(--vscode-toolbar-hoverBackground);
+            }
+
             .message-code-block pre {
                 margin: 0;
                 padding: 10px;
                 overflow-x: auto;
+                user-select: text;
+                -webkit-user-select: text;
             }
 
             .message-code-block code {
@@ -284,6 +325,8 @@ export function renderChatStyles(): string {
                 font-size: var(--vscode-editor-font-size);
                 line-height: 1.45;
                 white-space: pre;
+                user-select: text;
+                -webkit-user-select: text;
             }
 
             .chat-message--user .chat-message__content {
@@ -1142,6 +1185,11 @@ export function renderChatStyles(): string {
                 background: var(--vscode-button-background);
             }
 
+            .chat-input__mode-toggle[data-mode="shadow"] {
+                color: var(--vscode-button-secondaryForeground);
+                background: var(--vscode-button-secondaryBackground);
+            }
+
             .chat-input__runtime-toggle[data-runtime="cloud"] {
                 color: var(--vscode-button-foreground);
                 background: var(--vscode-button-secondaryBackground);
@@ -1326,6 +1374,15 @@ export function renderChatStyles(): string {
 
             .chat-input__send:hover {
                 background: var(--vscode-button-hoverBackground);
+            }
+
+            .chat-input__send--stop {
+                color: var(--vscode-button-foreground);
+                background: var(--vscode-errorForeground, #f14c4c);
+            }
+
+            .chat-input__send--stop:hover {
+                background: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 82%, white);
             }
 
             @media (max-width: 340px) {

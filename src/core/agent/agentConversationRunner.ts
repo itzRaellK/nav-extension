@@ -112,46 +112,52 @@ export class AgentConversationRunner {
     request: AgentConversationRunRequest,
   ): Promise<AgentConversationRunResult> {
     throwIfCanceled(request.signal);
-    const explorationContext = await this.prepareReadOnlyExploration(request);
+    const effectiveRequest = {
+      ...request,
+      tools: selectAgentToolsForGoal(request.tools, request.goal),
+    };
+    const explorationContext = await this.prepareReadOnlyExploration(
+      effectiveRequest,
+    );
     const modelContext = [
-      request.modelContext,
+      effectiveRequest.modelContext,
       explorationContext,
     ].filter((value): value is string => Boolean(value)).join("\n\n") ||
       undefined;
-    const plan = shouldCreateStructuredAgentPlan(request.autonomy)
-      ? await this.prepareStructuredAgentPlan(request, modelContext)
+    const plan = shouldCreateStructuredAgentPlan(effectiveRequest.autonomy)
+      ? await this.prepareStructuredAgentPlan(effectiveRequest, modelContext)
       : undefined;
-    throwIfCanceled(request.signal);
+    throwIfCanceled(effectiveRequest.signal);
 
-    await request.startActivity(
+    await effectiveRequest.startActivity(
       "inference",
       "Iniciando modo agente...",
     );
-    await request.finishActivity("completed", "Tools do workspace carregadas");
+    await effectiveRequest.finishActivity("completed", "Tools do workspace carregadas");
 
     const runtime = new AgentRuntime(
-      createAgentTurnDriver(request.provider),
-      request.tools,
+      createAgentTurnDriver(effectiveRequest.provider),
+      effectiveRequest.tools,
     );
 
-    request.performanceTrace.start("agent");
+    effectiveRequest.performanceTrace.start("agent");
     let result = await runtime.run({
-      runId: request.runId,
-      goal: request.goal,
+      runId: effectiveRequest.runId,
+      goal: effectiveRequest.goal,
       context: buildAgentContext(
         modelContext,
-        request.recentMessages,
-        request.autonomy,
+        effectiveRequest.recentMessages,
+        effectiveRequest.autonomy,
         plan,
-        request.goal,
+        effectiveRequest.goal,
       ),
-      signal: request.signal,
-      autonomy: request.autonomy,
-      onActivity: request.onActivity,
-      requestApproval: request.requestApproval,
+      signal: effectiveRequest.signal,
+      autonomy: effectiveRequest.autonomy,
+      onActivity: effectiveRequest.onActivity,
+      requestApproval: effectiveRequest.requestApproval,
     });
-    request.performanceTrace.finishStage("agent");
-    throwIfCanceled(request.signal);
+    effectiveRequest.performanceTrace.finishStage("agent");
+    throwIfCanceled(effectiveRequest.signal);
 
     if (result.status === "canceled") {
       throw new Error("Request canceled.");
@@ -161,15 +167,15 @@ export class AgentConversationRunner {
       throw new AgentConversationRunFailedError(result);
     }
 
-    let verification = await this.verifyAgentRun(result, request);
-    throwIfCanceled(request.signal);
+    let verification = await this.verifyAgentRun(result, effectiveRequest);
+    throwIfCanceled(effectiveRequest.signal);
 
     if (verification?.status === "failed") {
       const correction = await this.correctAgentRun(
         result,
         verification,
         runtime,
-        request,
+        effectiveRequest,
       );
 
       if (correction) {
@@ -177,14 +183,14 @@ export class AgentConversationRunner {
         verification = correction.verificationReport;
       }
     }
-    throwIfCanceled(request.signal);
+    throwIfCanceled(effectiveRequest.signal);
 
     const review = await this.reviewAgentRun(
       result,
       verification,
-      request,
+      effectiveRequest,
     );
-    throwIfCanceled(request.signal);
+    throwIfCanceled(effectiveRequest.signal);
 
     const responseContent = formatAgentResponseWithReview(
       formatAgentResponseWithVerification(result.content, verification),
@@ -195,11 +201,11 @@ export class AgentConversationRunner {
       result,
       responseContent,
       observationContext: formatAgentObservationContext(
-        request.goal,
+        effectiveRequest.goal,
         result,
       ),
       history: buildAgentRunHistorySnapshot(
-        request.goal,
+        effectiveRequest.goal,
         result,
         verification,
         review,
@@ -499,6 +505,13 @@ export class AgentConversationRunner {
   }
 }
 
+export function selectAgentToolsForGoal(
+  tools: AgentToolRegistry,
+  _goal: string,
+): AgentToolRegistry {
+  return tools;
+}
+
 function throwIfCanceled(signal: AbortSignal): void {
   if (signal.aborted) {
     throw new Error("Request canceled.");
@@ -535,7 +548,7 @@ export function buildAgentSystemPrompt(
     "You are Nav, an AI programming assistant inside VS Code. The user is building and maintaining their own software project. Help with programming, architecture, debugging, refactoring, and implementation tasks. Be concise, practical, and specific.";
   const contextPrompt = preparedContext ? `\n\n${preparedContext}` : "";
 
-  return `${basePrompt} ${getCurrentDatePrompt()} Think like an agent: produce clear plans, identify required tools or file operations, and separate proposed actions from explanation.${contextPrompt}`;
+  return `${basePrompt} ${getCurrentDatePrompt()} Think like an agent: produce clear plans, identify required tools or file operations, and separate proposed actions from explanation. For new-artifact tasks in an empty or irrelevant workspace, do not keep searching for files that do not exist; declare the intended change set and create the requested files with complete content.${contextPrompt}`;
 }
 
 function buildPlannerContext(

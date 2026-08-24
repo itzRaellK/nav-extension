@@ -4,6 +4,7 @@ import {
   AIProvider,
   AIChatRequest,
   AIChatResponse,
+  createAIProviderError,
   NativeToolCallingUnsupportedError,
   normalizeOpenAICompatibleError,
 } from "../aiProvider";
@@ -92,7 +93,12 @@ export class OpenAICompatibleProvider implements AIProvider {
     }
 
     if (!response.content && !response.toolCalls?.length) {
-      throw new Error(`${this.modelProfile.label} returned an empty response.`);
+      throw createAIProviderError({
+        category: "empty_response",
+        message: `${this.modelProfile.label} returned an empty response.`,
+        provider: this.modelProfile.provider,
+        model: this.modelProfile.id,
+      });
     }
 
     return response;
