@@ -13,7 +13,7 @@ This file owns context sources, condensation rules, NavBrain's role and ProjectM
 
 ## Current State
 
-The context pipeline is functional and provider-agnostic. It combines recent messages, optional condensed context, workspace attachments, NavBrain references, agent observations and ProjectMemory.
+The context pipeline is functional and provider-agnostic. It combines recent messages, optional condensed context, workspace attachments, NavBrain references, RepoMap evidence, agent observations and ProjectMemory.
 
 The system avoids unnecessary work:
 
@@ -28,6 +28,7 @@ The system avoids unnecessary work:
 ```text
 recent user/assistant messages
 previous TranslatedContext
+RepoMap
 workspace attachments
 NavBrain references
 agent tool observations
@@ -43,6 +44,7 @@ The recent user messages and latest instructions remain literal. Condensed conte
 message
   -> intent and workflow
   -> collect literal recent messages
+  -> build cheap RepoMap evidence for agent runs
   -> collect explicit attachments
   -> retrieve NavBrain references when useful
   -> include ProjectMemory facts when useful
@@ -74,6 +76,8 @@ It is skipped when:
 - the literal recent messages fit inside `recentMessageCount`.
 
 When the conversation grows, a background rollup can run while idle. Rollups are fingerprinted and cached so identical inputs are not recomputed.
+
+Repository evidence is labeled with stable provenance IDs such as `ctx.repoMap.v1`. Conversation messages sent to the condenser also carry stable `msg.N` provenance IDs. After condensation, Nav validates structured `references` against the repository source IDs that were actually supplied and drops unsupported source IDs before the condensed context reaches the next model.
 
 ## NavBrain
 
@@ -126,8 +130,7 @@ It should stay curated and factual. It is not a dump of the whole conversation.
 
 ## Open Work
 
-- Extract a dedicated `ContextOrchestrator` from `ChatViewProvider`.
-- Add stronger IDs/provenance for messages, references and tool observations.
-- Validate condensed references against actual source IDs.
+- Continue moving any remaining source-specific context gathering out of `ChatViewProvider` as `ContextOrchestrator` grows.
+- Extend provenance from source/message IDs to richer per-observation citation edges in persisted run history.
 - Improve persisted conversation/history support.
 - Add aggregate p50/p95 and TTFT diagnostics for context stages.

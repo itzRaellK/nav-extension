@@ -26,6 +26,7 @@ export function renderSettingsPanelScript(): string {
             const agentSettingsDefaultAutonomy = document.getElementById('agent-settings-default-autonomy');
             const agentSettingsDefaultAutonomySelect = document.getElementById('agent-settings-default-autonomy-select');
             const agentSettingsRequireApproval = document.getElementById('agent-settings-require-approval');
+            const agentSettingsVscodeLmTools = document.getElementById('agent-settings-vscode-lm-tools');
             const agentSettingsTerminalCommands = document.getElementById('agent-settings-terminal-commands');
             const agentSettingsPackageScripts = document.getElementById('agent-settings-package-scripts');
             const agentSettingsVerifyDiff = document.getElementById('agent-settings-verify-diff');
@@ -35,6 +36,7 @@ export function renderSettingsPanelScript(): string {
             const agentSettingsTestScript = document.getElementById('agent-settings-test-script');
             const settingsNavBrainEnabled = document.getElementById('settings-navbrain-enabled');
             const settingsNavBrainStatus = document.getElementById('settings-navbrain-status');
+            const settingsToolContracts = document.getElementById('settings-tool-contracts');
             const settingsNavItems = Array.from(document.querySelectorAll('[data-settings-section]'));
             const settingsPanels = Array.from(document.querySelectorAll('[data-settings-panel]'));
             const modelEditorModal = document.getElementById('model-editor-modal');
@@ -251,6 +253,7 @@ export function renderSettingsPanelScript(): string {
                 }
 
                 renderProviderList(data.models);
+                renderToolContracts(data.agentToolContracts || []);
                 renderContextSettings(data.context, data.models);
                 renderAgentSettings(data.agent);
 
@@ -370,6 +373,8 @@ export function renderSettingsPanelScript(): string {
                 );
                 agentSettingsRequireApproval.checked =
                     Boolean(agent.commands?.requireApprovalForUnlistedCommands);
+                agentSettingsVscodeLmTools.checked =
+                    Boolean(agent.enableVscodeLmTools);
                 agentSettingsTerminalCommands.value =
                     (agent.commands?.autoApproveTerminalCommands || []).join('\\n');
                 agentSettingsPackageScripts.value =
@@ -488,6 +493,66 @@ export function renderSettingsPanelScript(): string {
 
                     item.append(title, meta);
                     settingsProviderList.append(item);
+                }
+            }
+
+            function renderToolContracts(contracts) {
+                settingsToolContracts.replaceChildren();
+
+                if (!contracts.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'settings-empty';
+                    empty.textContent = 'No agent tool contracts available.';
+                    settingsToolContracts.append(empty);
+                    return;
+                }
+
+                for (const tool of contracts) {
+                    const item = document.createElement('article');
+                    item.className = 'settings-model settings-model--compact';
+
+                    const main = document.createElement('div');
+                    main.className = 'settings-model__main';
+
+                    const header = document.createElement('div');
+                    header.className = 'settings-model__header';
+
+                    const title = document.createElement('strong');
+                    title.textContent = tool.name;
+                    header.append(title);
+
+                    const meta = document.createElement('div');
+                    meta.className = 'settings-meta';
+                    meta.textContent = [
+                        'risk ' + tool.risk,
+                        tool.approvalPolicy ? 'approval ' + tool.approvalPolicy : undefined,
+                        tool.requiresChangeSet ? 'requires change set' : undefined,
+                        tool.observationKind
+                    ].filter(Boolean).join(' - ');
+
+                    const tags = document.createElement('div');
+                    tags.className = 'settings-tags';
+
+                    for (const value of [
+                        tool.effects?.files ? 'files:' + tool.effects.files : undefined,
+                        tool.effects?.command ? 'command' : undefined,
+                        tool.effects?.verification ? 'verification' : undefined,
+                        tool.effects?.network ? 'network' : undefined,
+                        tool.effects?.packageInstall &&
+                            tool.effects.packageInstall !== 'none'
+                            ? 'packages:' + tool.effects.packageInstall
+                            : undefined,
+                        tool.concurrency,
+                        tool.idempotent ? 'idempotent' : undefined
+                    ].filter(Boolean)) {
+                        const tag = document.createElement('span');
+                        tag.textContent = value;
+                        tags.append(tag);
+                    }
+
+                    main.append(header, meta, tags);
+                    item.append(main);
+                    settingsToolContracts.append(item);
                 }
             }
 
@@ -667,6 +732,7 @@ export function renderSettingsPanelScript(): string {
                     type: 'saveAgentSettings',
                     settings: {
                         defaultAutonomy,
+                        enableVscodeLmTools: agentSettingsVscodeLmTools.checked,
                         commands: {
                             autoApproveTerminalCommands: readMultilineList(
                                 agentSettingsTerminalCommands.value

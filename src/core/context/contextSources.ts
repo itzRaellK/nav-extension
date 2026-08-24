@@ -1,18 +1,22 @@
 import { ContextPreparationResult } from "./contextTypes";
+import { TranslatedContextReference } from "./contextTypes";
 
 export type ContextReferenceSourceId =
+  | "repoMap"
   | "attachments"
   | "navBrain"
   | "projectMemory";
 
 export interface ContextReferenceSource {
   id: ContextReferenceSourceId;
+  provenanceId?: string;
   label: string;
   content?: string;
 }
 
 export interface ContextSourceDiagnostic {
   id: ContextReferenceSourceId;
+  provenanceId?: string;
   label: string;
   included: boolean;
   chars: number;
@@ -42,7 +46,9 @@ export function buildRepositoryReferenceBlock(
 
     return [
       [
-        `[Context Source: ${source.label}]`,
+        source.provenanceId
+          ? `[Context Source: ${source.label}; id=${source.provenanceId}]`
+          : `[Context Source: ${source.label}]`,
         content,
       ].join("\n"),
     ];
@@ -59,6 +65,7 @@ export function getContextSourceDiagnostics(
 
     return {
       id: source.id,
+      provenanceId: source.provenanceId,
       label: source.label,
       included: Boolean(content),
       chars: content?.length ?? 0,
@@ -105,4 +112,73 @@ export function formatContextCompositionDiagnostic(
     diagnostic.condenser ? `condenser=${diagnostic.condenser}` : undefined,
     `sources=${sources}`,
   ].filter(Boolean).join(" ");
+}
+
+export function getContextSourceProvenanceIds(
+  sources: ContextReferenceSource[],
+): string[] {
+  return sources
+    .map((source) => source.provenanceId)
+    .filter((value): value is string => Boolean(value));
+}
+
+export function getRepositoryReferenceProvenanceIds(
+  repositoryReferences: string | undefined,
+): string[] {
+  if (!repositoryReferences?.trim()) {
+    return [];
+  }
+
+  return [
+    ...repositoryReferences.matchAll(
+      /\[Context Source:[^\]]*\bid=([a-zA-Z0-9_.:-]+)[^\]]*\]/g,
+    ),
+  ].map((match) => match[1]);
+}
+
+export function validateTranslatedContextReferences(
+  references: TranslatedContextReference[],
+  knownProvenanceIds: string[],
+): {
+  valid: boolean;
+  unknownIds: string[];
+} {
+  if (!knownProvenanceIds.length) {
+    return {
+      valid: true,
+      unknownIds: [],
+    };
+  }
+
+  const known = new Set(knownProvenanceIds);
+  const unknownIds = [
+    ...new Set(
+      references
+        .map((reference) => reference.sourceId)
+        .filter((sourceId) => sourceId && !known.has(sourceId)),
+    ),
+  ];
+
+  return {
+    valid: unknownIds.length === 0,
+    unknownIds,
+  };
+}
+
+export function validateContextSourceReferences(
+  text: string,
+  knownProvenanceIds: string[],
+): {
+  valid: boolean;
+  unknownIds: string[];
+} {
+  const known = new Set(knownProvenanceIds);
+  const referenced = [...text.matchAll(/\b(?:id|sourceId|provenanceId)=([a-zA-Z0-9_.:-]+)/g)]
+    .map((match) => match[1]);
+  const unknownIds = [...new Set(referenced.filter((id) => !known.has(id)))];
+
+  return {
+    valid: unknownIds.length === 0,
+    unknownIds,
+  };
 }

@@ -44,6 +44,8 @@ Current response routing handles `chat`, `coder`, `agent` and `review`. `context
 
 | Model | Runtime | Result | Notes |
 | --- | --- | --- | --- |
+| `qwen2.5-coder:3b` | Ollama local | Failed agent E2E | Failed the simple edit and multifile scenarios by returning JSON tool calls as final text or stopping after repeated planning. Keep as `chat`/`coder`, not `agent`, unless future prompts/drivers improve it. |
+| `qwen3:4b-instruct` | Ollama local | Partial / experimental | Passed simple edit E2E with `workspace.readFile -> workspace.planChanges -> workspace.applyPatch` in 154.9s. Failed multifile E2E and the landing scenario did not finish in practical time before interruption. |
 | `qwen2.5-coder:7b` | Ollama local | Passed | Completed read, SHA check, approval, patch and final response. |
 | `qwen3-coder:30b` | Ollama local | Passed | Completed real edit E2E and LAN CS2 landing page creation E2E. |
 | `llama3.1:8b` | Ollama local | Failed | Repeated patch calls; runtime loop protection contained it. |
@@ -74,8 +76,8 @@ This is the current intended model lineup by environment. It combines measured e
 | Model | Provider | Endpoint | Capabilities | Role |
 | --- | --- | --- | --- | --- |
 | `gemma4:e2b` | `ollama` | `http://localhost:11434` | `context` | Context condenser. |
-| `qwen3.5:4b` | `ollama` | `http://localhost:11434` | `chat`, `reasoning`, `vision` | General assistant, chat and vision-oriented reasoning. |
-| `qwen2.5-coder:7b` | `ollama` | `http://localhost:11434` | `coder`, `agent`, `review`, `reasoning`, `tool-use` | Code, repository agent and review. |
+| `qwen2.5-coder:3b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Low-budget code suggestions; not reliable enough for agent tool loops in current E2E. |
+| `qwen3:4b-instruct` | `ollama` | `http://localhost:11434` | `chat`, `agent`, `review`, `reasoning`, `tool-use`, `context` | Experimental lightweight agent/planner. Use for small edits with tight timeouts, not larger multifile tasks yet. |
 | `nomic-embed-text` | `ollama` | `http://localhost:11434` | `embedding` | NavBrain semantic embeddings. |
 
 ### NVIDIA Cloud

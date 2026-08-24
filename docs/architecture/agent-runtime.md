@@ -270,21 +270,20 @@ Practical extraction for the current Nav project:
 
 - Preserve the current foundation: `AgentConversationRunner` owns planning, runtime execution, verification, correction, review, response formatting and run history; `AgentRuntime` owns model decisions, tool execution, step limits, cancellation, loop prevention, change set enforcement, working set collection and retryable provider decision failures.
 - Treat the next runtime jump as stronger internal contracts, not more autonomy. The model should keep choosing the next action, while the runtime validates, executes, records and explains it.
-- Evolve the tool contract before adding more tool families. `AgentToolDescriptor` currently exposes name, description, input schema and risk; the next useful shape should add metadata for effects, change set requirements, approval policy, idempotency, timeout, concurrency and observation kind.
-- Extract a dedicated `ContextOrchestrator` before increasing agent complexity. It should gather recent messages, workspace attachments, NavBrain references, ProjectMemory, agent observations, repository signals and condensed context as separately labeled evidence sources with stable provenance IDs.
-- Add a lightweight repo map before adding subagents. The model should receive a cheap map of scripts, entry points, important files, module relationships and conventions before it decides which concrete files to read.
-- Extend change set enforcement to commands and verification when useful. `command` and `verify` operations already exist in `AgentChangeSetOperation`; `terminal.run` and `tests.run` can optionally check the declared operations so command execution stays inspectable without becoming brittle.
-- Route MCP through `AgentToolRegistry`. MCP tools and resources should become regular agent tools with schemas, risk metadata, approval handling, bounded observations and provenance, instead of entering the runtime through a special path.
-- Defer subagents until the single-agent loop is fast, recoverable and observable. A future explore agent should be read-only, bounded by `maxSteps`, and return findings rather than directly mutating files.
+- `AgentToolDescriptor` now carries Tool Contract v2 metadata: effects, change set requirements, approval policy, idempotency, timeout, concurrency and observation kind. `AgentToolRegistry.list()` exposes this metadata to the turn driver.
+- `ContextOrchestrator` now gathers workspace attachments, NavBrain references, ProjectMemory and RepoMap evidence as separately labeled context sources with stable provenance IDs.
+- RepoMap now provides a cheap map of scripts, likely entrypoints, module import/export signals and important source/test/config/docs files before agent execution, reducing random file discovery for larger tasks.
+- Change set enforcement now covers declared command and verification operations. When `workspace.planChanges` declares concrete `command` or `verify` commands, `terminal.run` and `tests.run` must match before execution.
+- MCP now has an adapter path through `AgentToolRegistry`, so MCP tools can become regular agent tools with schemas, risk metadata, approval handling, bounded observations and provenance instead of entering the runtime through a special path.
+- VS Code Language Model tools can also be exposed through the same registry when `nav.agent.enableVscodeLmTools` is enabled. The adapter filters likely external/MCP tools, infers conservative risk from tags, asks before non-read calls and invokes them through `vscode.lm.invokeTool`.
+- The first subagent is a bounded read-only explorer. It is opt-in for real chat agent runs, uses a filtered read-only registry, returns findings as context and cannot mutate files or run commands.
+- Tool observations and steps now carry stable provenance IDs that can flow into context condensation and run history. Context source IDs are validated after condensation, so unsupported model-returned source references are dropped before reaching the next agent turn.
 
-Recommended extraction order:
+Remaining extraction order:
 
-1. Extract `ContextOrchestrator`.
-2. Expand `AgentToolDescriptor` into a richer tool contract.
-3. Add a simple `RepoMap` context source.
-4. Enforce declared `command` and `verify` operations for validation tools.
-5. Add an MCP tool adapter through the normal registry.
-6. Add a bounded read-only explore subagent only after the above is stable.
+1. Wire first-party MCP server definition/provider management if Nav needs to publish its own MCP servers, not only consume VS Code LM/MCP tools.
+2. Extend condenser provenance from source-level validation to richer per-observation citations when run history starts storing citation edges.
+3. Add richer RepoMap relationship extraction only where it measurably improves agent runs.
 
 ## Open Work
 

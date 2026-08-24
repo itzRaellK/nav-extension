@@ -43,6 +43,7 @@ import {
 import { createAgentTurnDriver } from "./nativeAgentTurnDriver";
 import { getCurrentDatePrompt } from "./agentPromptTime";
 import { getResponseLanguageInstruction } from "../responseLanguage";
+import { createAgentExploration } from "./agentExplorer";
 
 const MAX_AGENT_CORRECTION_ATTEMPTS = 1;
 
@@ -85,6 +86,7 @@ export interface AgentConversationRunRequest {
     request: AgentApprovalRequest,
   ): Promise<AgentApprovalDecision>;
   publishPlan?(plan: AgentPlan): void | Promise<void>;
+  enableReadOnlyExploration?: boolean;
 }
 
 export interface AgentConversationRunResult {
@@ -109,9 +111,17 @@ export class AgentConversationRunner {
   async run(
     request: AgentConversationRunRequest,
   ): Promise<AgentConversationRunResult> {
+    throwIfCanceled(request.signal);
+    const explorationContext = await this.prepareReadOnlyExploration(request);
+    const modelContext = [
+      request.modelContext,
+      explorationContext,
+    ].filter((value): value is string => Boolean(value)).join("\n\n") ||
+      undefined;
     const plan = shouldCreateStructuredAgentPlan(request.autonomy)
-      ? await this.prepareStructuredAgentPlan(request)
+      ? await this.prepareStructuredAgentPlan(request, modelContext)
       : undefined;
+    throwIfCanceled(request.signal);
 
     await request.startActivity(
       "inference",
@@ -129,7 +139,7 @@ export class AgentConversationRunner {
       runId: request.runId,
       goal: request.goal,
       context: buildAgentContext(
-        request.modelContext,
+        modelContext,
         request.recentMessages,
         request.autonomy,
         plan,
@@ -141,6 +151,7 @@ export class AgentConversationRunner {
       requestApproval: request.requestApproval,
     });
     request.performanceTrace.finishStage("agent");
+    throwIfCanceled(request.signal);
 
     if (result.status === "canceled") {
       throw new Error("Request canceled.");
@@ -151,6 +162,7 @@ export class AgentConversationRunner {
     }
 
     let verification = await this.verifyAgentRun(result, request);
+    throwIfCanceled(request.signal);
 
     if (verification?.status === "failed") {
       const correction = await this.correctAgentRun(
@@ -165,12 +177,15 @@ export class AgentConversationRunner {
         verification = correction.verificationReport;
       }
     }
+    throwIfCanceled(request.signal);
 
     const review = await this.reviewAgentRun(
       result,
       verification,
       request,
     );
+    throwIfCanceled(request.signal);
+
     const responseContent = formatAgentResponseWithReview(
       formatAgentResponseWithVerification(result.content, verification),
       review,
@@ -196,9 +211,62 @@ export class AgentConversationRunner {
     };
   }
 
+  private async prepareReadOnlyExploration(
+    request: AgentConversationRunRequest,
+  ): Promise<string | undefined> {
+    if (!request.enableReadOnlyExploration) {
+      return undefined;
+    }
+
+    throwIfCanceled(request.signal);
+    await request.startActivity(
+      "retrieval",
+      request.roleLabels?.planner
+        ? `Explorando contexto com ${request.roleLabels.planner}...`
+        : "Explorando contexto do repositório...",
+    );
+
+    try {
+      const exploration = await createAgentExploration({
+        runId: request.runId,
+        goal: request.goal,
+        provider: request.plannerProvider ?? request.provider,
+        tools: request.tools,
+        context: request.modelContext,
+        autonomy: request.autonomy,
+        signal: request.signal,
+        performanceTrace: request.performanceTrace,
+        onActivity: request.onActivity,
+      });
+
+      await request.finishActivity(
+        "completed",
+        exploration
+          ? "Exploração read-only concluída"
+          : "Nenhuma ferramenta read-only de exploração disponível",
+      );
+      return exploration?.context;
+    } catch (error) {
+      if (request.signal.aborted) {
+        throw new Error("Request canceled.");
+      }
+
+      const message = error instanceof Error
+        ? error.message
+        : "Read-only exploration failed.";
+      await request.finishActivity(
+        "failed",
+        `Exploração read-only ignorada: ${message}`,
+      );
+      return undefined;
+    }
+  }
+
   private async prepareStructuredAgentPlan(
     request: AgentConversationRunRequest,
+    modelContext?: string,
   ): Promise<AgentPlan> {
+    throwIfCanceled(request.signal);
     await request.startActivity(
       "planning",
       request.roleLabels?.planner
@@ -207,7 +275,7 @@ export class AgentConversationRunner {
     );
 
     const plannerContext = buildPlannerContext(
-      request.modelContext,
+      modelContext,
       request.recentMessages,
     );
     let plan: AgentPlan;
@@ -238,6 +306,7 @@ export class AgentConversationRunner {
     }
 
     await request.publishPlan?.(plan);
+    throwIfCanceled(request.signal);
     await request.finishActivity(
       "completed",
       `${plan.steps.length} planned step(s)`,
@@ -266,6 +335,7 @@ export class AgentConversationRunner {
       currentReport.status === "failed";
       attempt += 1
     ) {
+      throwIfCanceled(request.signal);
       await request.startActivity(
         "validation",
         `Corrigindo falhas de validação (${attempt}/${MAX_AGENT_CORRECTION_ATTEMPTS})...`,
@@ -292,6 +362,7 @@ export class AgentConversationRunner {
           requestApproval: request.requestApproval,
         }),
       );
+      throwIfCanceled(request.signal);
 
       if (correctionResult.status === "canceled") {
         throw new Error("Request canceled.");
@@ -308,10 +379,12 @@ export class AgentConversationRunner {
       }
 
       await request.finishActivity("completed", "Correção aplicada; verificando de novo");
+      throwIfCanceled(request.signal);
       currentReport = await this.verifyAgentRun(
         currentResult,
         request,
       ) ?? currentReport;
+      throwIfCanceled(request.signal);
     }
 
     return currentResult === result
@@ -326,6 +399,7 @@ export class AgentConversationRunner {
     result: AgentRunResult,
     request: AgentConversationRunRequest,
   ): Promise<AgentVerificationReport | undefined> {
+    throwIfCanceled(request.signal);
     if (!result.workingSet.files.some((file) => file.operation !== "read")) {
       return undefined;
     }
@@ -346,6 +420,7 @@ export class AgentConversationRunner {
           requestApproval: request.requestApproval,
         }),
       );
+      throwIfCanceled(request.signal);
 
       await request.finishActivity(
         report.status === "failed" ? "failed" : "completed",
@@ -373,6 +448,7 @@ export class AgentConversationRunner {
     verificationReport: AgentVerificationReport | undefined,
     request: AgentConversationRunRequest,
   ): Promise<AgentReviewReport | undefined> {
+    throwIfCanceled(request.signal);
     if (!shouldRunAgentReview(result, verificationReport)) {
       return undefined;
     }
@@ -397,6 +473,7 @@ export class AgentConversationRunner {
           ),
         }),
       );
+      throwIfCanceled(request.signal);
 
       await request.finishActivity(
         "completed",
@@ -419,6 +496,12 @@ export class AgentConversationRunner {
       await request.finishActivity("failed", skipped.summary);
       return skipped;
     }
+  }
+}
+
+function throwIfCanceled(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw new Error("Request canceled.");
   }
 }
 

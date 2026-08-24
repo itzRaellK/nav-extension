@@ -387,6 +387,81 @@ suite("Agent conversation runner", () => {
     assert.strictEqual(result.result.workingSet.files.length, 0);
   });
 
+  test("honors cancellation after verification tool output", async () => {
+    const abortController = new AbortController();
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          summary: "Create the requested file.",
+          steps: ["Declare the file", "Create the file"],
+          risks: [],
+          verification: ["Read git diff"],
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create the requested file.",
+            operations: [
+              {
+                kind: "create",
+                path: "created.txt",
+                reason: "User asked for a file.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.createFile",
+          input: {
+            path: "created.txt",
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Created the file.",
+        }),
+      },
+    ]);
+
+    await assert.rejects(
+      () => new AgentConversationRunner().run({
+        runId: "runner-cancel-after-verification",
+        goal: "Create a file",
+        provider,
+        tools: new AgentToolRegistry([
+          planChangesTool,
+          createFileTool,
+          createCancelingDiffTool(abortController),
+        ]),
+        recentMessages: [{ role: "user", content: "Create a file" }],
+        autonomy: "autoEdit",
+        signal: abortController.signal,
+        performanceTrace: new ConversationPerformanceTrace(
+          "runner-cancel-after-verification",
+        ),
+        verifierPolicy: {
+          includeGitDiff: true,
+          includeDiagnostics: false,
+          includePreview: false,
+          includeTests: false,
+        },
+        onActivity: async () => undefined,
+        startActivity: async () => undefined,
+        finishActivity: async () => undefined,
+        requestApproval: async () => "approved",
+      }),
+      /Request canceled\./,
+    );
+  });
+
   test("preserves failed agent result when provider rate limits", async () => {
     const provider = new QueueProvider([
       createAIProviderError({
@@ -537,6 +612,26 @@ const approvalWriteTool: AgentTool = {
     };
   },
 };
+
+function createCancelingDiffTool(
+  abortController: AbortController,
+): AgentTool {
+  return {
+    name: "git.diff",
+    description: "Read diff and cancel.",
+    inputSchema: {
+      type: "object",
+    },
+    risk: "read",
+    async execute() {
+      abortController.abort();
+
+      return {
+        content: "DIFF:\n+created",
+      };
+    },
+  };
+}
 
 function createVerificationTools(testPasses: boolean[]): AgentTool[] {
   let testIndex = 0;

@@ -30,6 +30,13 @@ function createDiagnosticsGetTool(host: DiagnosticsHost): AgentTool {
     description:
       "Read current VS Code diagnostics for the workspace, optionally filtered to a file and severity. Use this after edits or terminal validation to find TypeScript, lint, and language errors.",
     risk: "read",
+    effects: {
+      verification: true,
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    concurrency: "parallel",
+    observationKind: "diagnostics",
     inputSchema: {
       type: "object",
       properties: {

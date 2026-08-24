@@ -28,7 +28,6 @@ import {
 } from "../core/navBrain/navBrainEmbeddingProfiles";
 import { NavBrainStore } from "../core/navBrain/navBrainStore";
 import { getNavBrainWorkspaceStorage } from "../core/navBrain/navBrainWorkspaceStorage";
-import { shouldRetrieveNavBrainContext } from "../core/navBrain/navBrainIntent";
 import {
   ContextCondenser,
   formatTranslatedContext,
@@ -43,12 +42,11 @@ import {
 } from "../core/context/contextTypes";
 import {
   buildContextCompositionDiagnostic,
-  buildRepositoryReferenceBlock,
   ContextCompositionDiagnostic,
   formatContextCompositionDiagnostic,
 } from "../core/context/contextSources";
+import { ContextOrchestrator } from "../core/context/contextOrchestrator";
 import {
-  buildWorkspaceAttachmentContext,
   resolveWorkspaceAttachments,
   WorkspaceAttachment,
 } from "../core/workspaceAttachments";
@@ -83,6 +81,7 @@ import {
   getAgentSettings,
   saveAgentSettings as saveAgentSettingsConfig,
 } from "../core/agent/agentSettings";
+import { getCoreAgentToolContracts } from "../core/agent/agentToolContracts";
 import { getCurrentDatePrompt } from "../core/agent/agentPromptTime";
 import { createBrowserTools } from "../core/agent/tools/browserTools";
 import { createDiagnosticsTools } from "../core/agent/tools/diagnosticsTools";
@@ -93,6 +92,7 @@ import {
 } from "../core/agent/tools/navBrainTools";
 import { createTerminalTools } from "../core/agent/tools/terminalTools";
 import { createTestTools } from "../core/agent/tools/testTools";
+import { createVscodeLanguageModelTools } from "../core/agent/tools/vscodeLanguageModelToolAdapter";
 import { createWorkspaceReadTools } from "../core/agent/tools/workspaceReadTools";
 import {
   createVsCodeWorkspacePatchHost,
@@ -499,11 +499,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     let reviewReport: AgentReviewReport | undefined;
     const abortController = new AbortController();
     this.currentAbortController = abortController;
+    const isCurrentRun = () =>
+      sessionId === this.chatSessionId &&
+      this.currentAbortController === abortController;
 
     const finishActivity = async (
       status: Extract<AgentActivityStatus, "completed" | "failed">,
       detail?: string,
+      force = false,
     ) => {
+      if (!force && !isCurrentRun()) {
+        return;
+      }
+
       if (!activeActivity || activeActivity.status !== "running") {
         return;
       }
@@ -522,7 +530,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const startActivity = async (
       kind: AgentActivityKind,
       label: string,
+      force = false,
     ) => {
+      if (!force && !isCurrentRun()) {
+        return;
+      }
+
       await finishActivity("completed");
       activitySequence += 1;
       activeActivity = {
@@ -540,7 +553,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     };
     const finishActivityRun = async (
       status: "completed" | "failed" | "canceled",
+      force = false,
     ) => {
+      if (!force && !isCurrentRun()) {
+        return;
+      }
+
       if (activityRunFinished) {
         return;
       }
@@ -554,8 +572,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       });
     };
     const cancelCurrentRun = async () => {
-      await finishActivity("failed", "Interrompido pelo usuário");
-      await finishActivityRun("canceled");
+      await finishActivity("failed", "Interrompido pelo usuário", true);
+      await finishActivityRun("canceled", true);
     };
     this.currentRunCancel = cancelCurrentRun;
 
@@ -619,68 +637,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }${routes.length > 1 ? ` · ${routes.length - 1} fallback(s)` : ""}`,
       );
 
-      const shouldRetrieve = Boolean(attachments.length) || shouldRetrieveNavBrainContext(
+      const contextBundle = await new ContextOrchestrator({
+        getNavBrainContext: (query) => this.getNavBrainContext(query),
+        getProjectMemoryContext: () => this.getProjectMemoryContext(),
+        startStage: startActivity,
+        finishStage: (detail) => finishActivity("completed", detail),
+        measure: (stage, task) => performanceTrace.measure(stage, task),
+      }).prepare({
         content,
-        route.intent,
-      );
-      navBrainRequested = shouldRetrieve;
-      let navBrainContext: string | undefined;
-
-      if (shouldRetrieve) {
-        await startActivity(
-          "retrieval",
-          "Buscando referências no NavBrain…",
-        );
-        navBrainContext = await performanceTrace.measure(
-          "retrieval",
-          () => this.getNavBrainContext(content),
-        );
-        await finishActivity(
-          "completed",
-          navBrainContext
-            ? "Referências relacionadas encontradas"
-            : "Nenhuma referência adicional encontrada",
-        );
-      }
-
-      let attachmentContext: string | undefined;
-
-      if (attachments.length) {
-        await startActivity(
-          "context",
-          `Lendo ${attachments.length} item(ns) anexado(s)…`,
-        );
-        attachmentContext = await performanceTrace.measure(
-          "attachments",
-          () => buildWorkspaceAttachmentContext(attachments),
-        );
-        await finishActivity(
-          "completed",
-          `${attachments.length} item(ns) validado(s) no workspace`,
-        );
-      }
-
-      const projectMemoryContext = await this.getProjectMemoryContext();
-      const repositoryReferenceSources = [
-        {
-          id: "attachments" as const,
-          label: "Workspace Attachments",
-          content: attachmentContext,
-        },
-        {
-          id: "navBrain" as const,
-          label: "NavBrain References",
-          content: navBrainContext,
-        },
-        {
-          id: "projectMemory" as const,
-          label: "ProjectMemory",
-          content: projectMemoryContext,
-        },
-      ];
-      const repositoryReferences = buildRepositoryReferenceBlock(
-        repositoryReferenceSources,
-      );
+        intent: route.intent,
+        attachments,
+        includeRepoMap: workflow === "agent",
+        signal: abortController.signal,
+      });
+      navBrainRequested = contextBundle.navBrainRequested;
+      const repositoryReferenceSources = contextBundle.sources;
+      const repositoryReferences = contextBundle.repositoryReferences;
       await startActivity("context", "Preparando o contexto da conversa…");
       const contextPreparation = await performanceTrace.measure(
         "context",
@@ -726,6 +698,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
       if (workflow === "agent") {
         agentRuntimeStarted = true;
+        const agentSettings = getAgentSettings();
         const agentTools = new AgentToolRegistry([
           ...createNavBrainTools(
             createVsCodeNavBrainReferenceHost(this.globalStorageUri),
@@ -737,6 +710,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           ...createGitTools(),
           ...createDiagnosticsTools(),
           ...createBrowserTools(),
+          ...(agentSettings.enableVscodeLmTools
+            ? createVscodeLanguageModelTools()
+            : []),
         ]);
         const agentFallbackOutput = await this.runAgentWithModelFallback({
           routes,
@@ -750,8 +726,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           autonomy,
           signal: abortController.signal,
           performanceTrace,
-          verifierPolicy: getAgentSettings().verifier,
+          verifierPolicy: agentSettings.verifier,
           onActivity: async (activity) => {
+            if (!isCurrentRun()) {
+              return;
+            }
+
             await this.postToWebview({
               type: "activityUpdate",
               activity,
@@ -762,6 +742,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           requestApproval: (request) =>
             this.requestAgentApproval(request, abortController.signal),
           publishPlan: async (plan) => {
+            if (!isCurrentRun()) {
+              return;
+            }
+
             await this.postToWebview({
               type: "agentPlanReady",
               runId: activityRunId,
@@ -883,8 +867,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const message = formatAgentFailureMessage(agentFailure, rawMessage);
 
       if (rawMessage === "Request canceled.") {
-        await finishActivity("failed", "Interrompido pelo usuário");
-        await finishActivityRun("canceled");
+        await finishActivity("failed", "Interrompido pelo usuário", true);
+        await finishActivityRun("canceled", true);
         return;
       }
 
@@ -1046,9 +1030,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         capabilities: model.capabilities,
         status: model.status ?? "available",
       })),
-      agent: {
-        defaultAutonomy: agentSettings.defaultAutonomy,
-      },
+      agent: agentSettings,
     });
   }
 
@@ -1235,6 +1217,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           finishActivity: options.finishActivity,
           requestApproval: options.requestApproval,
           publishPlan: options.publishPlan,
+          enableReadOnlyExploration: true,
         });
 
         if (output.result.metrics) {
@@ -1630,6 +1613,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             : undefined,
         },
         agent: agentSettings,
+        agentToolContracts: getCoreAgentToolContracts(),
         navBrain: {
           enabled: navBrainOptions.enabled,
           embeddingModel: formatNavBrainEmbeddingProfile(activeEmbeddingProfile),

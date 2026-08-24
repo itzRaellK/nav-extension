@@ -15,6 +15,7 @@ export interface AgentVerifierPolicy {
 
 export interface AgentSettings {
   defaultAutonomy: AgentAutonomyPreset;
+  enableVscodeLmTools: boolean;
   commands: AgentCommandPolicy;
   verifier: AgentVerifierPolicy;
 }
@@ -36,6 +37,7 @@ export function getAgentSettings(): AgentSettings {
     defaultAutonomy: normalizeAutonomy(
       agentConfig.get<AgentAutonomyPreset>("defaultAutonomy", "ask"),
     ),
+    enableVscodeLmTools: agentConfig.get("enableVscodeLmTools", false),
     commands: getAgentCommandPolicy(),
     verifier: {
       includeGitDiff: verifierConfig.get(
@@ -75,6 +77,11 @@ export async function saveAgentSettings(
   await agentConfig.update(
     "defaultAutonomy",
     normalized.defaultAutonomy,
+    target,
+  );
+  await agentConfig.update(
+    "enableVscodeLmTools",
+    normalized.enableVscodeLmTools,
     target,
   );
   await commandConfig.update(
@@ -118,6 +125,7 @@ export async function saveAgentSettings(
 function normalizeAgentSettings(settings: AgentSettings): AgentSettings {
   return {
     defaultAutonomy: normalizeAutonomy(settings.defaultAutonomy),
+    enableVscodeLmTools: Boolean(settings.enableVscodeLmTools),
     commands: {
       autoApproveTerminalCommands: normalizeStringList(
         settings.commands.autoApproveTerminalCommands,

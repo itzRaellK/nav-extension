@@ -50,6 +50,11 @@ import {
   createTestTools,
   TestRunRequest,
 } from "../core/agent/tools/testTools";
+import {
+  createMcpTools,
+  getMcpAgentToolName,
+} from "../core/agent/tools/mcpToolAdapter";
+import { createVscodeLanguageModelTool } from "../core/agent/tools/vscodeLanguageModelToolAdapter";
 import { executeAgentUndo } from "../core/agent/agentUndo";
 
 class QueuedProvider implements AIProvider {
@@ -893,6 +898,11 @@ suite("Agent runtime", () => {
     assert.ok((result.metrics?.durationMs ?? -1) >= 0);
     assert.deepStrictEqual(executions, [{ value: "router" }]);
     assert.strictEqual(result.steps.length, 2);
+    assert.strictEqual(result.steps[0].provenanceId, `${result.runId}.step.0`);
+    assert.strictEqual(
+      result.steps[0].observation?.metadata?.provenanceId,
+      `${result.runId}.step.0`,
+    );
     assert.strictEqual(
       driver.requests[1].steps[0].observation?.content,
       'Observed {"value":"router"}',
@@ -1109,6 +1119,93 @@ suite("Agent runtime", () => {
       () => registry.register({ ...tool, name: "Invalid Tool" }),
       /Invalid agent tool name/,
     );
+  });
+
+  test("exposes tool contract v2 metadata in descriptors", () => {
+    const registry = new AgentToolRegistry([
+      ...createWorkspaceWriteTools(),
+      ...createTerminalTools(),
+      ...createTestTools({
+        getScripts: async () => ({}),
+        runScript: async () => {
+          throw new Error("not used");
+        },
+      }),
+    ]);
+    const descriptors = registry.list();
+    const createFile = descriptors.find((tool) => tool.name === "workspace.createFile");
+    const terminalRun = descriptors.find((tool) => tool.name === "terminal.run");
+    const testsRun = descriptors.find((tool) => tool.name === "tests.run");
+
+    assert.strictEqual(createFile?.requiresChangeSet, true);
+    assert.strictEqual(createFile?.effects?.workspaceMutation, true);
+    assert.strictEqual(createFile?.approvalPolicy, "ask");
+    assert.strictEqual(terminalRun?.effects?.command, true);
+    assert.strictEqual(terminalRun?.effects?.packageInstall, "possible");
+    assert.strictEqual(testsRun?.effects?.verification, true);
+    assert.strictEqual(testsRun?.observationKind, "stdout");
+  });
+
+  test("adapts MCP tools through the normal agent tool registry", async () => {
+    const [tool] = createMcpTools([
+      {
+        serverId: "docs-server",
+        name: "lookup_symbol",
+        description: "Lookup docs.",
+        risk: "read",
+        inputSchema: {
+          type: "object",
+        },
+      },
+    ], {
+      callTool: async (request) => ({
+        content: `MCP ${request.serverId}/${request.toolName}`,
+        metadata: {
+          query: (request.input as { query?: string }).query,
+        },
+      }),
+    });
+    const registry = new AgentToolRegistry([tool]);
+    const result = await registry.execute(
+      getMcpAgentToolName({
+        serverId: "docs-server",
+        name: "lookup_symbol",
+      }),
+      { query: "AgentRuntime" },
+      { runId: "mcp" },
+    );
+
+    assert.strictEqual(result.isError, undefined);
+    assert.match(result.content, /MCP docs-server\/lookup_symbol/);
+    assert.strictEqual(result.metadata?.mcpTool, true);
+    assert.strictEqual(result.metadata?.serverId, "docs-server");
+  });
+
+  test("describes VS Code language model tools with the agent tool contract", () => {
+    const readTool = createVscodeLanguageModelTool({
+      name: "mcp.docs.lookup",
+      description: "Lookup docs.",
+      inputSchema: {
+        type: "object",
+      },
+      tags: ["mcp", "read"],
+    });
+    const unknownTool = createVscodeLanguageModelTool({
+      name: "extension.sideEffect",
+      description: "May run external work.",
+      inputSchema: undefined,
+      tags: [],
+    });
+
+    assert.strictEqual(readTool.name, "vscode.lm.mcp-docs-lookup");
+    assert.strictEqual(readTool.risk, "read");
+    assert.strictEqual(readTool.approvalPolicy, "auto");
+    assert.strictEqual(readTool.concurrency, "parallel");
+    assert.strictEqual(readTool.observationKind, "metadata");
+
+    assert.strictEqual(unknownTool.risk, "execute");
+    assert.strictEqual(unknownTool.approvalPolicy, "ask");
+    assert.strictEqual(unknownTool.idempotent, false);
   });
 
   test("normalizes safe workspace paths and rejects traversal or absolute paths", () => {
@@ -1613,6 +1710,178 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.steps[1].observation?.isError, true);
     assert.match(result.steps[1].observation?.content ?? "", /outside the declared change set/);
     assert.strictEqual(result.changeSet?.operations[0].path, "src/app.ts");
+  });
+
+  test("blocks terminal commands outside declared command operations", async () => {
+    let executed = false;
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Run the declared validation command.",
+          operations: [
+            {
+              kind: "command",
+              command: "npm run check-types",
+              reason: "Validate TypeScript after edits.",
+            },
+          ],
+        },
+      },
+      {
+        type: "tool",
+        name: "terminal.run",
+        input: {
+          command: "node",
+          args: ["scripts/unplanned.js"],
+        },
+      },
+      {
+        type: "final",
+        content: "Reported the blocked command.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        ...createWorkspaceWriteTools(),
+        ...createTerminalTools(
+          {
+            run: async () => {
+              executed = true;
+              throw new Error("terminal command should be blocked");
+            },
+          },
+          REQUIRE_COMMAND_APPROVAL,
+        ),
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Run validation",
+      autonomy: "autoEdit",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(executed, false);
+    assert.strictEqual(result.steps[1].observation?.isError, true);
+    assert.match(result.steps[1].observation?.content ?? "", /declared command/);
+  });
+
+  test("allows terminal commands matching declared command operations", async () => {
+    let executed: TerminalRunRequest | undefined;
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Run the declared validation command.",
+          operations: [
+            {
+              kind: "command",
+              command: "npm run check-types",
+              reason: "Validate TypeScript after edits.",
+            },
+          ],
+        },
+      },
+      {
+        type: "tool",
+        name: "terminal.run",
+        input: {
+          command: "npm",
+          args: ["run", "check-types"],
+        },
+      },
+      {
+        type: "final",
+        content: "Validation ran.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        ...createWorkspaceWriteTools(),
+        ...createTerminalTools({
+          run: async (request) => {
+            executed = request;
+            return {
+              exitCode: 0,
+              stdout: "ok\n",
+              stderr: "",
+              timedOut: false,
+            };
+          },
+        }),
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Run validation",
+      autonomy: "autoEdit",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(executed?.command, "npm");
+    assert.strictEqual(result.steps[1].observation?.isError, false);
+  });
+
+  test("blocks tests outside declared verification operations", async () => {
+    let executed = false;
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Run the declared test script.",
+          operations: [
+            {
+              kind: "verify",
+              command: "npm test",
+              reason: "Validate the change.",
+            },
+          ],
+        },
+      },
+      {
+        type: "tool",
+        name: "tests.run",
+        input: {
+          script: "lint",
+        },
+      },
+      {
+        type: "final",
+        content: "Reported the blocked verification.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        ...createWorkspaceWriteTools(),
+        ...createTestTools({
+          getScripts: async () => ({
+            lint: "eslint src",
+            test: "vscode-test",
+          }),
+          runScript: async () => {
+            executed = true;
+            throw new Error("test script should be blocked");
+          },
+        }),
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Run verification",
+      autonomy: "autoEdit",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(executed, false);
+    assert.strictEqual(result.steps[1].observation?.isError, true);
+    assert.match(result.steps[1].observation?.content ?? "", /declared command/);
   });
 
   test("asks the model to reread when patch sha is stale", async () => {

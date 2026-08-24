@@ -44,6 +44,14 @@ function createBrowserPreviewTool(host: BrowserPreviewHost): AgentTool {
     description:
       "Preview a workspace HTML file through Nav's VS Code webview and check that local linked CSS/JS/image assets exist. Use this after creating or editing static frontend pages.",
     risk: "read",
+    effects: {
+      files: "read",
+      verification: true,
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    concurrency: "exclusive",
+    observationKind: "preview",
     inputSchema: {
       type: "object",
       required: ["path"],

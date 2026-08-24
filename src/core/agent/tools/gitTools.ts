@@ -35,6 +35,14 @@ function createGitStatusTool(host: GitHost): AgentTool {
     description:
       "Read the current Git working tree status. Use this after edits to see changed, staged, deleted, renamed, and untracked files.",
     risk: "read",
+    effects: {
+      files: "read",
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    concurrency: "parallel",
+    observationKind: "metadata",
     inputSchema: {
       type: "object",
       properties: {},
@@ -67,6 +75,14 @@ function createGitDiffTool(host: GitHost): AgentTool {
     description:
       "Read Git diff for changed files. For newly created untracked files, set includeUntracked to true so their content is included as a synthetic diff.",
     risk: "read",
+    effects: {
+      files: "read",
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    concurrency: "parallel",
+    observationKind: "diff",
     inputSchema: {
       type: "object",
       properties: {

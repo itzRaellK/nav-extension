@@ -14,6 +14,10 @@ import {
   buildContextCompositionDiagnostic,
   buildRepositoryReferenceBlock,
   formatContextCompositionDiagnostic,
+  getContextSourceProvenanceIds,
+  getRepositoryReferenceProvenanceIds,
+  validateContextSourceReferences,
+  validateTranslatedContextReferences,
 } from "../core/context/contextSources";
 import { ContextCondenserOptions } from "../core/context/contextTypes";
 import {
@@ -59,12 +63,30 @@ suite("Context condenser text", () => {
     assert.match(request[0].content, /do not answer the user/i);
     assert.match(request[1].content, /Update the router/);
     assert.match(request[1].content, /modelRouter\.ts/);
+
+    const payload = JSON.parse(request[1].content) as {
+      conversation: Array<{ sequence: number; provenanceId: string }>;
+    };
+    assert.deepStrictEqual(
+      payload.conversation.map((message) => [message.sequence, message.provenanceId]),
+      [
+        [0, "msg.0"],
+        [1, "msg.1"],
+      ],
+    );
   });
 
   test("labels repository context sources and reports composition", () => {
     const sources = [
       {
+        id: "repoMap" as const,
+        provenanceId: "ctx.repoMap.v1",
+        label: "RepoMap",
+        content: "Repository map\nsource files:\n- src/extension.ts",
+      },
+      {
         id: "attachments" as const,
+        provenanceId: "ctx.attachments.v1",
         label: "Workspace Attachments",
         content: "src/extension.ts",
       },
@@ -92,12 +114,14 @@ suite("Context condenser text", () => {
       },
     });
 
-    assert.match(references ?? "", /\[Context Source: Workspace Attachments\]/);
+    assert.match(references ?? "", /\[Context Source: RepoMap; id=ctx\.repoMap\.v1\]/);
+    assert.match(references ?? "", /\[Context Source: Workspace Attachments; id=ctx\.attachments\.v1\]/);
     assert.match(references ?? "", /\[Context Source: ProjectMemory\]/);
     assert.doesNotMatch(references ?? "", /\[Context Source: NavBrain/);
     assert.deepStrictEqual(
       diagnostic.sources.map((source) => [source.id, source.included]),
       [
+        ["repoMap", true],
         ["attachments", true],
         ["navBrain", false],
         ["projectMemory", true],
@@ -105,7 +129,38 @@ suite("Context condenser text", () => {
     );
     assert.match(
       formatContextCompositionDiagnostic(diagnostic),
-      /sources=attachments:\d+,navBrain:skipped,projectMemory:\d+/,
+      /sources=repoMap:\d+,attachments:\d+,navBrain:skipped,projectMemory:\d+/,
+    );
+    assert.deepStrictEqual(
+      getContextSourceProvenanceIds(sources),
+      ["ctx.repoMap.v1", "ctx.attachments.v1"],
+    );
+    assert.deepStrictEqual(
+      validateContextSourceReferences(
+        "Used id=ctx.repoMap.v1 and provenanceId=ctx.missing.v1",
+        getContextSourceProvenanceIds(sources),
+      ),
+      {
+        valid: false,
+        unknownIds: ["ctx.missing.v1"],
+      },
+    );
+    assert.deepStrictEqual(
+      getRepositoryReferenceProvenanceIds(references),
+      ["ctx.repoMap.v1", "ctx.attachments.v1"],
+    );
+    assert.deepStrictEqual(
+      validateTranslatedContextReferences(
+        [
+          { sourceId: "ctx.repoMap.v1", summary: "Repository map" },
+          { sourceId: "ctx.missing.v1", summary: "Unsupported" },
+        ],
+        getRepositoryReferenceProvenanceIds(references),
+      ),
+      {
+        valid: false,
+        unknownIds: ["ctx.missing.v1"],
+      },
     );
   });
 
@@ -187,6 +242,27 @@ suite("Context condenser text", () => {
     });
   });
 
+  test("suggests compact local Qwen profiles with conservative agent routing", () => {
+    const coder = SUGGESTED_MODEL_PROFILES.find(
+      (profile) => profile.id === "qwen2.5-coder:3b",
+    );
+    const planner = SUGGESTED_MODEL_PROFILES.find(
+      (profile) => profile.id === "qwen3:4b-instruct",
+    );
+
+    assert.ok(coder);
+    assert.ok(planner);
+    assert.ok(coder.capabilities.includes("coder"));
+    assert.ok(!coder.capabilities.includes("agent"));
+    assert.ok(!coder.capabilities.includes("tool-use"));
+    assert.match(coder.notes ?? "", /unreliable tool-use/);
+    assert.ok(planner.capabilities.includes("agent"));
+    assert.ok(planner.capabilities.includes("review"));
+    assert.ok(planner.capabilities.includes("reasoning"));
+    assert.ok(planner.capabilities.includes("context"));
+    assert.match(planner.notes ?? "", /experimental lightweight agent/);
+  });
+
   test("applies context-only Ollama generation options", () => {
     const profile: ModelProfile = {
       id: "qwen2.5-coder:7b",
@@ -234,10 +310,12 @@ suite("Context condenser text", () => {
 
     assert.match(html, /data-settings-panel="agent"/);
     assert.match(html, /id="agent-settings-default-autonomy"/);
+    assert.match(html, /id="agent-settings-vscode-lm-tools"/);
     assert.match(html, /id="agent-settings-terminal-commands"/);
     assert.match(html, /id="agent-settings-package-scripts"/);
     assert.match(html, /id="agent-settings-verify-preview"/);
     assert.match(html, /id="agent-settings-verify-tests"/);
+    assert.match(html, /id="settings-tool-contracts"/);
   });
 
   test("renders generic provider key controls", () => {

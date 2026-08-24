@@ -119,6 +119,13 @@ function createPlanChangesTool(): AgentTool {
     description:
       "Declare the intended repository change set before using write or destructive tools. Use this for any project type. Group operations by intent: create, edit, rename, delete, command, verify. After planning, execute only changes that match this declared change set unless new observations require a revised workspace.planChanges call.",
     risk: "read",
+    effects: {
+      files: "none",
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    concurrency: "parallel",
+    observationKind: "plan",
     inputSchema: {
       type: "object",
       required: ["summary", "operations"],
@@ -194,6 +201,15 @@ function createApplyPatchTool(host: WorkspacePatchHost): AgentTool {
     description:
       "Apply exact text replacements to existing workspace files after explicit user approval. Read each file first and pass its sha256 metadata as expectedSha256. For small changes, replace unique surrounding snippets. For broad restructures in any project type, use one edit whose oldText is the full current file content and whose newText is the complete replacement content.",
     risk: "write",
+    effects: {
+      files: "write",
+      workspaceMutation: true,
+    },
+    requiresChangeSet: true,
+    approvalPolicy: "ask",
+    idempotent: false,
+    concurrency: "exclusive",
+    observationKind: "workspace-change",
     inputSchema: {
       type: "object",
       required: ["changes"],
@@ -303,6 +319,15 @@ function createCreateFileTool(host: WorkspacePatchHost): AgentTool {
     description:
       "Create one or more UTF-8 text files inside the workspace after explicit user approval. Use overwrite only when the user clearly asked to replace existing files.",
     risk: "write",
+    effects: {
+      files: "write",
+      workspaceMutation: true,
+    },
+    requiresChangeSet: true,
+    approvalPolicy: "ask",
+    idempotent: false,
+    concurrency: "exclusive",
+    observationKind: "workspace-change",
     inputSchema: {
       type: "object",
       required: ["files"],
@@ -412,6 +437,15 @@ function createRenameFileTool(host: WorkspacePatchHost): AgentTool {
     description:
       "Rename or move one or more existing workspace files after explicit user approval. Does not overwrite existing target files. Pass expectedSha256 when the source file was read first.",
     risk: "write",
+    effects: {
+      files: "rename",
+      workspaceMutation: true,
+    },
+    requiresChangeSet: true,
+    approvalPolicy: "ask",
+    idempotent: false,
+    concurrency: "exclusive",
+    observationKind: "workspace-change",
     inputSchema: {
       type: "object",
       required: ["files"],
@@ -501,6 +535,15 @@ function createDeleteFileTool(host: WorkspacePatchHost): AgentTool {
     description:
       "Delete one or more existing workspace text files after explicit destructive user approval. Pass expectedSha256 when the file was read first.",
     risk: "destructive",
+    effects: {
+      files: "delete",
+      workspaceMutation: true,
+    },
+    requiresChangeSet: true,
+    approvalPolicy: "destructive",
+    idempotent: false,
+    concurrency: "exclusive",
+    observationKind: "workspace-change",
     inputSchema: {
       type: "object",
       required: ["files"],

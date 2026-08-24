@@ -8,6 +8,27 @@ export type AgentRunStatus =
 
 export type AgentToolRisk = "read" | "write" | "execute" | "destructive";
 export type AgentAutonomyPreset = "ask" | "autoEdit" | "planOnly";
+export type AgentToolApprovalPolicy = "auto" | "ask" | "destructive";
+export type AgentToolConcurrency = "parallel" | "exclusive";
+export type AgentToolObservationKind =
+  | "metadata"
+  | "file-list"
+  | "file-snapshot"
+  | "workspace-change"
+  | "diff"
+  | "diagnostics"
+  | "stdout"
+  | "preview"
+  | "plan";
+
+export interface AgentToolEffects {
+  files?: "none" | "read" | "write" | "delete" | "rename";
+  workspaceMutation?: boolean;
+  command?: boolean;
+  verification?: boolean;
+  network?: boolean;
+  packageInstall?: "none" | "possible" | "always";
+}
 
 export type AgentActivityKind =
   | "routing"
@@ -43,6 +64,13 @@ export interface AgentToolDescriptor {
   description: string;
   inputSchema: Record<string, unknown>;
   risk: AgentToolRisk;
+  effects?: AgentToolEffects;
+  requiresChangeSet?: boolean;
+  approvalPolicy?: AgentToolApprovalPolicy;
+  idempotent?: boolean;
+  timeoutMs?: number;
+  concurrency?: AgentToolConcurrency;
+  observationKind?: AgentToolObservationKind;
 }
 
 export interface AgentToolContext {
@@ -100,6 +128,7 @@ export type AgentDecision =
 
 export interface AgentStep {
   index: number;
+  provenanceId?: string;
   decision: AgentDecision;
   observation?: AgentToolResult;
   startedAt: string;

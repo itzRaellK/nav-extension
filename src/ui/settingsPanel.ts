@@ -31,6 +31,7 @@ import {
   getAgentSettings,
   saveAgentSettings as saveAgentSettingsConfig,
 } from "../core/agent/agentSettings";
+import { getCoreAgentToolContracts } from "../core/agent/agentToolContracts";
 
 type SettingsPanelMessage =
   | {
@@ -409,6 +410,7 @@ export class SettingsPanel {
             : undefined,
         },
         agent: getAgentSettings(),
+        agentToolContracts: getCoreAgentToolContracts(),
         navBrain: {
           enabled: navBrainOptions.enabled,
           embeddingModel: formatNavBrainEmbeddingProfile(activeEmbeddingProfile),

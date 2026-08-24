@@ -33,6 +33,13 @@ function createNavBrainSearchTool(host: NavBrainReferenceHost): AgentTool {
     description:
       "Search NavBrain's indexed workspace references for files, symbols, and related snippets. Use this to discover likely files before reading them with workspace.readFile.",
     risk: "read",
+    effects: {
+      files: "read",
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    concurrency: "parallel",
+    observationKind: "file-list",
     inputSchema: {
       type: "object",
       required: ["query"],

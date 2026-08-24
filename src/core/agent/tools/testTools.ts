@@ -51,6 +51,16 @@ function createTestsRunTool(
     description:
       "Run a validation script from package.json after explicit user approval. Prefer this over terminal.run for test, lint, typecheck, and build scripts.",
     risk: "execute",
+    effects: {
+      command: true,
+      verification: true,
+      packageInstall: "none",
+    },
+    approvalPolicy: "ask",
+    idempotent: false,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    concurrency: "exclusive",
+    observationKind: "stdout",
     inputSchema: {
       type: "object",
       properties: {

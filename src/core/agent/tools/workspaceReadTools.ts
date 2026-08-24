@@ -27,6 +27,13 @@ function createListFilesTool(): AgentTool {
     description:
       "List files in the open workspace. Use query to narrow results by a path fragment.",
     risk: "read",
+    effects: {
+      files: "read",
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    concurrency: "parallel",
+    observationKind: "file-list",
     inputSchema: {
       type: "object",
       properties: {
@@ -98,6 +105,13 @@ function createSearchTextTool(): AgentTool {
     description:
       "Search literal text in supported source, documentation and configuration files in the workspace.",
     risk: "read",
+    effects: {
+      files: "read",
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    concurrency: "parallel",
+    observationKind: "file-list",
     inputSchema: {
       type: "object",
       required: ["query"],
@@ -217,6 +231,13 @@ function createReadFileTool(): AgentTool {
     description:
       "Read a UTF-8 text file inside the workspace. Returns numbered lines and truncates large observations.",
     risk: "read",
+    effects: {
+      files: "read",
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    concurrency: "parallel",
+    observationKind: "file-snapshot",
     inputSchema: {
       type: "object",
       required: ["path"],
@@ -281,6 +302,13 @@ function createReadRangeTool(): AgentTool {
     description:
       "Read an inclusive line range from a UTF-8 text file inside the workspace.",
     risk: "read",
+    effects: {
+      files: "read",
+    },
+    approvalPolicy: "auto",
+    idempotent: true,
+    concurrency: "parallel",
+    observationKind: "file-snapshot",
     inputSchema: {
       type: "object",
       required: ["path", "startLine", "endLine"],

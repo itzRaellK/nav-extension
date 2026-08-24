@@ -13,6 +13,7 @@ import {
   AgentRunRequest,
   AgentRunResult,
   AgentStep,
+  AgentTool,
   AgentToolResult,
   AgentToolRisk,
   AgentTurnDriver,
@@ -115,9 +116,12 @@ export class AgentRuntime {
           decision = this.normalizeToolDecision(decision);
         }
 
+        const provenanceId = getStepProvenanceId(runId, index);
+
         if (decision.type === "final") {
           steps.push({
             index,
+            provenanceId,
             decision,
             startedAt,
             completedAt: new Date().toISOString(),
@@ -172,8 +176,12 @@ export class AgentRuntime {
 
           steps.push({
             index,
+            provenanceId,
             decision,
-            observation: blockedObservation,
+            observation: withObservationProvenance(
+              blockedObservation,
+              provenanceId,
+            ),
             startedAt,
             completedAt,
           });
@@ -187,7 +195,7 @@ export class AgentRuntime {
 
         const changeSetViolation = getChangeSetViolationObservation(
           decision,
-          tool?.risk,
+          tool,
           steps,
         );
 
@@ -197,8 +205,12 @@ export class AgentRuntime {
 
           steps.push({
             index,
+            provenanceId,
             decision,
-            observation: changeSetViolation,
+            observation: withObservationProvenance(
+              changeSetViolation,
+              provenanceId,
+            ),
             startedAt,
             completedAt,
           });
@@ -308,6 +320,7 @@ export class AgentRuntime {
           observation,
           steps,
         );
+        observation = withObservationProvenance(observation, provenanceId);
         if (observation.metadata?.cached === true) {
           metrics.reusedReadObservations += 1;
         }
@@ -318,6 +331,7 @@ export class AgentRuntime {
 
         steps.push({
           index,
+          provenanceId,
           decision,
           observation,
           startedAt,
@@ -575,6 +589,23 @@ function buildRunResult(
   };
 }
 
+function getStepProvenanceId(runId: string, index: number): string {
+  return `${runId}.step.${index}`;
+}
+
+function withObservationProvenance(
+  observation: AgentToolResult,
+  provenanceId: string,
+): AgentToolResult {
+  return {
+    ...observation,
+    metadata: {
+      ...(observation.metadata ?? {}),
+      provenanceId,
+    },
+  };
+}
+
 function getRunFailure(error: unknown): AgentRunFailure {
   if (isAIProviderError(error)) {
     return getProviderFailure(error);
@@ -799,16 +830,15 @@ function getAutomaticApprovalDecision(
 
 function getChangeSetViolationObservation(
   decision: AgentDecision,
-  risk: AgentToolRisk | undefined,
+  tool: AgentTool | undefined,
   steps: AgentStep[],
 ): AgentToolResult | undefined {
-  if (
-    decision.type !== "tool" ||
-    !isWorkspaceMutationTool(decision.name) ||
-    !risk ||
-    (risk !== "write" && risk !== "destructive")
-  ) {
+  if (decision.type !== "tool") {
     return undefined;
+  }
+
+  if (!isChangeSetBoundWorkspaceMutation(decision.name, tool)) {
+    return getDeclaredCommandViolationObservation(decision, tool, steps);
   }
 
   const changeSet = getLatestChangeSet(steps);
@@ -848,6 +878,64 @@ function getChangeSetViolationObservation(
   };
 }
 
+function getDeclaredCommandViolationObservation(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  tool: AgentTool | undefined,
+  steps: AgentStep[],
+): AgentToolResult | undefined {
+  if (!tool?.effects?.command) {
+    return undefined;
+  }
+
+  const changeSet = getLatestChangeSet(steps);
+
+  if (!changeSet) {
+    return undefined;
+  }
+
+  const plannedCommands = changeSet.operations
+    .filter((operation) => changeSetOperationAppliesToCommand(operation, decision.name))
+    .map((operation) => operation.command)
+    .filter((command): command is string => Boolean(command?.trim()));
+
+  if (!plannedCommands.length) {
+    return undefined;
+  }
+
+  const actualCommands = getCommandVariantsForDecision(decision);
+
+  if (
+    plannedCommands.some((planned) =>
+      actualCommands.some((actual) => commandsMatch(planned, actual))
+    )
+  ) {
+    return undefined;
+  }
+
+  return {
+    content:
+      `${decision.name} is outside the declared command/verification change set. Declared command(s): ${plannedCommands.join(", ")}. Requested command: ${actualCommands[0] ?? decision.name}. Revise workspace.planChanges or run the declared command.`,
+    isError: true,
+    metadata: {
+      changeSetViolation: true,
+      tool: decision.name,
+      declaredCommands: plannedCommands,
+      requestedCommands: actualCommands,
+    },
+  };
+}
+
+function isChangeSetBoundWorkspaceMutation(
+  name: string,
+  tool: AgentTool | undefined,
+): boolean {
+  return Boolean(
+    tool &&
+      (tool.risk === "write" || tool.risk === "destructive") &&
+      (tool.requiresChangeSet || isWorkspaceMutationTool(name)),
+  );
+}
+
 function isWorkspaceMutationTool(name: string): boolean {
   return (
     name === "workspace.applyPatch" ||
@@ -855,6 +943,17 @@ function isWorkspaceMutationTool(name: string): boolean {
     name === "workspace.renameFile" ||
     name === "workspace.deleteFile"
   );
+}
+
+function changeSetOperationAppliesToCommand(
+  operation: AgentChangeSetOperation,
+  toolName: string,
+): boolean {
+  if (toolName === "tests.run") {
+    return operation.kind === "verify" || operation.kind === "command";
+  }
+
+  return toolName === "terminal.run" && operation.kind === "command";
 }
 
 function getLatestChangeSet(steps: AgentStep[]): AgentChangeSet | undefined {
@@ -923,6 +1022,48 @@ function getRequiredOperationsForDecision(
     default:
       return [];
   }
+}
+
+function getCommandVariantsForDecision(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+): string[] {
+  const input = getObjectInput(decision.input);
+
+  if (decision.name === "terminal.run") {
+    const command = getString(input.command);
+    const args = getStringArray(input.args);
+    return command
+      ? [renderCommand(command, args), command, decision.name]
+      : [decision.name];
+  }
+
+  if (decision.name === "tests.run") {
+    const script = getString(input.script);
+
+    if (!script) {
+      return [decision.name];
+    }
+
+    return [
+      script === "test" ? "npm test" : `npm run ${script}`,
+      script,
+      decision.name,
+    ];
+  }
+
+  return [decision.name];
+}
+
+function renderCommand(command: string, args: string[]): string {
+  return [command, ...args].join(" ").trim();
+}
+
+function commandsMatch(left: string, right: string): boolean {
+  return normalizeCommand(left) === normalizeCommand(right);
+}
+
+function normalizeCommand(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 function changeSetOperationMatches(

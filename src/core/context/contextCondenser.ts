@@ -18,6 +18,10 @@ import {
 } from "./contextTypes";
 import { decideContextCondensation } from "./contextCondenserPolicy";
 import { createContextCondenserFingerprint } from "./contextCondenserCache";
+import {
+  getRepositoryReferenceProvenanceIds,
+  validateTranslatedContextReferences,
+} from "./contextSources";
 
 const DEFAULT_CONDENSER_MAX_TOKENS = 2_048;
 const DEFAULT_CONDENSER_TEMPERATURE = 0.2;
@@ -103,8 +107,12 @@ export class ContextCondenser {
       signal: input.signal,
     });
 
+    const translatedContext = sanitizeTranslatedContextReferences(
+      parseTranslatedContext(response.content),
+      input.repositoryReferences,
+    );
     const preparedContext: PreparedContext = {
-      translatedContext: parseTranslatedContext(response.content),
+      translatedContext,
       recentMessages: selectRecentMessages(
         input.messages,
         options.recentMessageCount,
@@ -235,6 +243,34 @@ export function formatTranslatedContext(
     JSON.stringify(context, null, 2),
     "Use recent literal messages as the authority for user instructions. Use repository reference ids to verify details when tools become available.",
   ].join("\n");
+}
+
+function sanitizeTranslatedContextReferences(
+  context: PreparedContext["translatedContext"],
+  repositoryReferences: string | undefined,
+): PreparedContext["translatedContext"] {
+  const knownProvenanceIds = getRepositoryReferenceProvenanceIds(repositoryReferences);
+  const validation = validateTranslatedContextReferences(
+    context.references,
+    knownProvenanceIds,
+  );
+
+  if (validation.valid) {
+    return context;
+  }
+
+  const unknownIds = new Set(validation.unknownIds);
+
+  return {
+    ...context,
+    references: context.references.filter(
+      (reference) => !unknownIds.has(reference.sourceId),
+    ),
+    openQuestions: [
+      ...context.openQuestions,
+      `Dropped unsupported context reference id(s): ${validation.unknownIds.join(", ")}.`,
+    ],
+  };
 }
 
 function normalizePositiveInteger(value: number, fallback: number): number {

@@ -94,13 +94,16 @@ function formatRepositorySignals(result: AgentRunResult): string | undefined {
 }
 
 function formatToolSummary(result: AgentRunResult): string | undefined {
-  const toolNames = result.steps
-    .map((step) => step.decision)
-    .filter((decision) => decision.type === "tool")
-    .map((decision) => decision.name);
+  const tools = result.steps
+    .filter((step) => step.decision.type === "tool")
+    .map((step) =>
+      `${step.decision.type === "tool" ? step.decision.name : "final"}${
+        step.provenanceId ? ` [${step.provenanceId}]` : ""
+      }`
+    );
 
-  return toolNames.length
-    ? `Tool sequence: ${toolNames.join(" -> ")}`
+  return tools.length
+    ? `Tool sequence: ${tools.join(" -> ")}`
     : undefined;
 }
 

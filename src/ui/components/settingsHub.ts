@@ -247,6 +247,14 @@ export function renderSettingsHub(): string {
                           Ask for unlisted commands
                         </label>
 
+                        <label class="settings-context-toggle">
+                          <input
+                            id="agent-settings-vscode-lm-tools"
+                            type="checkbox"
+                          />
+                          Expose VS Code LM tools
+                        </label>
+
                         <label>
                           Terminal allowlist
                           <textarea
@@ -463,6 +471,11 @@ export function renderSettingsHub(): string {
                         Refresh
                       </button>
                     </div>
+
+                    <div
+                      id="settings-tool-contracts"
+                      class="settings-list"
+                    ></div>
                   </section>
                 </div>
               </div>

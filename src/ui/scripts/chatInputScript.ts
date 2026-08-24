@@ -47,6 +47,7 @@ export function renderChatInputScript(): string {
             const agentSettingsDefaultAutonomy = document.getElementById('agent-settings-default-autonomy');
             const agentSettingsDefaultAutonomySelect = document.getElementById('agent-settings-default-autonomy-select');
             const agentSettingsRequireApproval = document.getElementById('agent-settings-require-approval');
+            const agentSettingsVscodeLmTools = document.getElementById('agent-settings-vscode-lm-tools');
             const agentSettingsTerminalCommands = document.getElementById('agent-settings-terminal-commands');
             const agentSettingsPackageScripts = document.getElementById('agent-settings-package-scripts');
             const agentSettingsVerifyDiff = document.getElementById('agent-settings-verify-diff');
@@ -1845,6 +1846,8 @@ export function renderChatInputScript(): string {
                 );
                 agentSettingsRequireApproval.checked =
                     Boolean(agent.commands?.requireApprovalForUnlistedCommands);
+                agentSettingsVscodeLmTools.checked =
+                    Boolean(agent.enableVscodeLmTools);
                 agentSettingsTerminalCommands.value =
                     (agent.commands?.autoApproveTerminalCommands || []).join('\\n');
                 agentSettingsPackageScripts.value =
@@ -2481,6 +2484,7 @@ export function renderChatInputScript(): string {
                     type: 'saveAgentSettings',
                     settings: {
                         defaultAutonomy,
+                        enableVscodeLmTools: agentSettingsVscodeLmTools.checked,
                         commands: {
                             autoApproveTerminalCommands: readMultilineList(
                                 agentSettingsTerminalCommands.value

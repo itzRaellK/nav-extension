@@ -264,6 +264,11 @@
           "default": "ask",
           "markdownDescription": "Default autonomy preset used by the agent composer."
         },
+        "nav.agent.enableVscodeLmTools": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Expose external VS Code Language Model tools, including MCP-backed tools when available, through Nav's agent tool registry. Disabled by default so only Nav's native tools are available unless explicitly enabled."
+        },
         "nav.agent.commands.autoApprovePackageScripts": {
           "type": "array",
           "default": [

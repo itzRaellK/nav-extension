@@ -30,6 +30,10 @@ export class AgentToolRegistry {
     return this.tools.get(this.resolveName(name));
   }
 
+  filter(predicate: (tool: AgentTool) => boolean): AgentToolRegistry {
+    return new AgentToolRegistry([...this.tools.values()].filter(predicate));
+  }
+
   resolveName(name: string): string {
     if (this.tools.has(name)) {
       return name;
@@ -44,11 +48,30 @@ export class AgentToolRegistry {
 
   list(): AgentToolDescriptor[] {
     return [...this.tools.values()].map(
-      ({ name, description, inputSchema, risk }) => ({
+      ({
         name,
         description,
         inputSchema,
         risk,
+        effects,
+        requiresChangeSet,
+        approvalPolicy,
+        idempotent,
+        timeoutMs,
+        concurrency,
+        observationKind,
+      }) => ({
+        name,
+        description,
+        inputSchema,
+        risk,
+        effects,
+        requiresChangeSet,
+        approvalPolicy,
+        idempotent,
+        timeoutMs,
+        concurrency,
+        observationKind,
       }),
     );
   }

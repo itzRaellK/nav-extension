@@ -50,6 +50,15 @@ function createTerminalRunTool(
     description:
       "Run a non-interactive terminal command in the workspace after explicit user approval. Provide command and args separately; do not use shell syntax, pipes, redirection, or chained commands.",
     risk: "execute",
+    effects: {
+      command: true,
+      packageInstall: "possible",
+    },
+    approvalPolicy: "ask",
+    idempotent: false,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    concurrency: "exclusive",
+    observationKind: "stdout",
     inputSchema: {
       type: "object",
       required: ["command"],

@@ -78,6 +78,7 @@ export class AgentVerifier {
     const changedPaths = getChangedPaths(result);
     const steps: AgentVerificationStep[] = [];
 
+    throwIfCanceled(resolvedOptions.signal);
     if (resolvedOptions.includeGitDiff) {
       steps.push(
         await this.runStep("git.diff", {
@@ -87,6 +88,7 @@ export class AgentVerifier {
       );
     }
 
+    throwIfCanceled(resolvedOptions.signal);
     if (resolvedOptions.includeDiagnostics) {
       steps.push(
         await this.runStep("diagnostics.get", {
@@ -96,8 +98,10 @@ export class AgentVerifier {
       );
     }
 
+    throwIfCanceled(resolvedOptions.signal);
     if (resolvedOptions.includePreview) {
       for (const path of changedPaths.filter(isHtmlPath)) {
+        throwIfCanceled(resolvedOptions.signal);
         steps.push(
           await this.runStep("browser.preview", {
             path,
@@ -107,6 +111,7 @@ export class AgentVerifier {
       }
     }
 
+    throwIfCanceled(resolvedOptions.signal);
     if (resolvedOptions.includeTests) {
       steps.push(
         await this.runStep("tests.run", {
@@ -115,6 +120,7 @@ export class AgentVerifier {
         }, context),
       );
     }
+    throwIfCanceled(resolvedOptions.signal);
 
     const status = summarizeStatus(steps);
 
@@ -131,6 +137,8 @@ export class AgentVerifier {
     input: Record<string, unknown>,
     context: AgentToolContext,
   ): Promise<AgentVerificationStep> {
+    throwIfCanceled(context.signal);
+
     if (!this.tools.get(tool)) {
       return {
         tool,
@@ -142,6 +150,7 @@ export class AgentVerifier {
 
     const sanitizedInput = removeUndefined(input);
     const observation = await this.tools.execute(tool, sanitizedInput, context);
+    throwIfCanceled(context.signal);
 
     return {
       tool,
@@ -150,6 +159,12 @@ export class AgentVerifier {
       content: observation.content,
       metadata: observation.metadata,
     };
+  }
+}
+
+function throwIfCanceled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    throw new Error("Request canceled.");
   }
 }
 
