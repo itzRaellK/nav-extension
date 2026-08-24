@@ -243,7 +243,7 @@ suite("Context condenser text", () => {
       temperature: 0.2,
       think: false,
       num_ctx: 4096,
-      keep_alive: "2m",
+      keep_alive: "0",
     });
   });
 
@@ -269,6 +269,9 @@ suite("Context condenser text", () => {
     assert.ok(planner.capabilities.includes("review"));
     assert.ok(planner.capabilities.includes("reasoning"));
     assert.ok(planner.capabilities.includes("context"));
+    assert.strictEqual(planner.contextWindow, 8_192);
+    assert.strictEqual(planner.maxTokens, 2_048);
+    assert.strictEqual(planner.requestOptions?.num_ctx, 8_192);
     assert.match(planner.notes ?? "", /experimental lightweight agent/);
   });
 

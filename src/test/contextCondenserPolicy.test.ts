@@ -45,6 +45,37 @@ suite("Context condenser policy", () => {
     assert.strictEqual(decision.reason, "repository-evidence");
   });
 
+  test("can defer repository-only condensation for a bounded agent prompt", () => {
+    const decision = decideContextCondensation(
+      {
+        messages: [{ role: "user", content: "Inspect the current project" }],
+        repositoryReferences: "Repository map: src/extension.ts",
+      },
+      6,
+      { ignoreRepositoryEvidence: true },
+    );
+
+    assert.strictEqual(decision.shouldCondense, false);
+    assert.strictEqual(decision.reason, "literal-history-sufficient");
+  });
+
+  test("still condenses overflowing history when repository evidence is deferred", () => {
+    const decision = decideContextCondensation(
+      {
+        messages: Array.from({ length: 8 }, (_, index) => ({
+          role: index % 2 ? "assistant" as const : "user" as const,
+          content: `Message ${index}`,
+        })),
+        repositoryReferences: "Repository map: src/extension.ts",
+      },
+      6,
+      { ignoreRepositoryEvidence: true },
+    );
+
+    assert.strictEqual(decision.shouldCondense, true);
+    assert.strictEqual(decision.reason, "history-overflow");
+  });
+
   test("updates an existing translated context", () => {
     const previousContext: TranslatedContext = {
       schemaVersion: 1,

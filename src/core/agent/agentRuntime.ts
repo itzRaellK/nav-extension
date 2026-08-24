@@ -66,6 +66,7 @@ export class AgentRuntime {
       providerRetryCount: 0,
     };
     const autonomy = request.autonomy ?? "ask";
+    let runtimeGuidance: string | undefined;
     const maxSteps = Math.min(
       50,
       Math.max(1, request.maxSteps ?? DEFAULT_MAX_STEPS),
@@ -90,8 +91,17 @@ export class AgentRuntime {
             {
               runId,
               goal: request.goal,
-              context: request.context,
-              tools: this.tools.list(),
+              context: runtimeGuidance
+                ? [
+                    `Runtime corrective feedback:\n${runtimeGuidance}`,
+                    request.context,
+                  ].filter(Boolean).join("\n\n")
+                : request.context,
+              tools: selectAgentTurnTools(
+                this.tools.list(),
+                steps,
+                autonomy,
+              ),
               steps: [...steps],
               signal: request.signal,
             },
@@ -121,6 +131,9 @@ export class AgentRuntime {
         const provenanceId = getStepProvenanceId(runId, index);
 
         if (decision.type === "final") {
+          const pendingWorkspaceOperations = autonomy === "planOnly"
+            ? []
+            : getPendingWorkspaceChangeSetOperations(steps);
           const unappliedChangeSet = autonomy === "planOnly"
             ? undefined
             : getUnappliedPlanOnlyChangeSet(steps);
@@ -157,6 +170,17 @@ export class AgentRuntime {
                 message,
               },
             );
+          }
+
+          if (pendingWorkspaceOperations.length) {
+            runtimeGuidance = [
+              "The latest change set is only partially applied.",
+              `Pending operation(s): ${pendingWorkspaceOperations
+                .map(formatPlannedOperation)
+                .join("; ")}.`,
+              "Call the matching workspace tool for every pending operation before returning a final answer.",
+            ].join(" ");
+            continue;
           }
 
           return buildRunResult(
@@ -376,6 +400,14 @@ export class AgentRuntime {
           completedAt,
         });
 
+        if (
+          runtimeGuidance &&
+          !observation.isError &&
+          !getPendingWorkspaceChangeSetOperations(steps).length
+        ) {
+          runtimeGuidance = undefined;
+        }
+
         await request.onActivity?.({
           ...this.completeActivity(
             toolActivity,
@@ -593,6 +625,67 @@ export class AgentRuntime {
       }
     }
   }
+}
+
+export function selectAgentTurnTools(
+  tools: AgentToolDescriptor[],
+  steps: AgentStep[],
+  autonomy: AgentRunRequest["autonomy"] = "ask",
+): AgentToolDescriptor[] {
+  const planToolAvailable = tools.some(
+    (tool) => tool.name === "workspace.planChanges",
+  );
+
+  if (!planToolAvailable) {
+    return tools;
+  }
+
+  const discoveryTools = tools.filter(
+    (tool) => tool.risk === "read" && tool.effects?.command !== true,
+  );
+
+  if (autonomy === "planOnly") {
+    return discoveryTools;
+  }
+
+  const changeSet = getLatestChangeSet(steps);
+
+  if (!changeSet) {
+    return discoveryTools;
+  }
+
+  const requiredNames = new Set<string>();
+
+  for (const operation of changeSet.operations) {
+    switch (operation.kind) {
+      case "create":
+        requiredNames.add("workspace.createFile");
+        break;
+      case "edit":
+        requiredNames.add("workspace.applyPatch");
+        break;
+      case "rename":
+        requiredNames.add("workspace.renameFile");
+        break;
+      case "delete":
+        requiredNames.add("workspace.deleteFile");
+        break;
+      case "command":
+        requiredNames.add("terminal.run");
+        break;
+      case "verify":
+        requiredNames.add("tests.run");
+        requiredNames.add("git.status");
+        requiredNames.add("git.diff");
+        requiredNames.add("diagnostics.get");
+        requiredNames.add("browser.preview");
+        break;
+    }
+  }
+
+  return tools.filter(
+    (tool) => discoveryTools.includes(tool) || requiredNames.has(tool.name),
+  );
 }
 
 function getMaxProviderDecisionRetries(error: unknown): number {
@@ -1110,6 +1203,100 @@ function getUnappliedPlanOnlyChangeSet(
   return latest.changeSet.operations.some(isExecutableChangeSetOperation)
     ? latest.changeSet
     : undefined;
+}
+
+function getPendingWorkspaceChangeSetOperations(
+  steps: AgentStep[],
+): AgentChangeSetOperation[] {
+  const latest = getLatestChangeSetStep(steps);
+
+  if (!latest) {
+    return [];
+  }
+
+  const planIndex = steps.indexOf(latest.step);
+  const completedOperations = steps
+    .slice(planIndex + 1)
+    .flatMap((step) => {
+      if (
+        step.decision.type !== "tool" ||
+        !step.observation ||
+        step.observation.isError
+      ) {
+        return [];
+      }
+
+      return getConfirmedWorkspaceOperations(step);
+    });
+
+  if (!completedOperations.length) {
+    return [];
+  }
+
+  return latest.changeSet.operations.filter((planned) =>
+    isWorkspaceChangeSetOperation(planned) &&
+    !completedOperations.some((completed) =>
+      changeSetOperationMatches(planned, completed)
+    )
+  );
+}
+
+function getConfirmedWorkspaceOperations(
+  step: AgentStep,
+): AgentChangeSetOperation[] {
+  if (step.decision.type !== "tool") {
+    return [];
+  }
+
+  const metadata = step.observation?.metadata ?? {};
+  let operations: AgentChangeSetOperation[] = [];
+
+  switch (step.decision.name) {
+    case "workspace.createFile":
+      operations = getStringArray(metadata.files).map((path) => ({
+        kind: "create",
+        path,
+        reason: "workspace.createFile confirmation",
+      }));
+      break;
+    case "workspace.applyPatch":
+      operations = getStringArray(metadata.files).map((path) => ({
+        kind: "edit",
+        path,
+        reason: "workspace.applyPatch confirmation",
+      }));
+      break;
+    case "workspace.deleteFile":
+      operations = getStringArray(metadata.files).map((path) => ({
+        kind: "delete",
+        path,
+        reason: "workspace.deleteFile confirmation",
+      }));
+      break;
+    case "workspace.renameFile":
+      operations = getRenameMetadata(metadata.files).map((file) => ({
+        kind: "rename",
+        from: file.from,
+        to: file.to,
+        reason: "workspace.renameFile confirmation",
+      }));
+      break;
+  }
+
+  return operations.length
+    ? operations
+    : getRequiredOperationsForDecision(step.decision);
+}
+
+function isWorkspaceChangeSetOperation(
+  operation: AgentChangeSetOperation,
+): boolean {
+  return (
+    operation.kind === "create" ||
+    operation.kind === "edit" ||
+    operation.kind === "rename" ||
+    operation.kind === "delete"
+  );
 }
 
 function isExecutableChangeSetOperation(

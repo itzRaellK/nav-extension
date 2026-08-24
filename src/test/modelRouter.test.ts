@@ -206,4 +206,39 @@ suite("Model router", () => {
     assert.strictEqual(routes.plannerRoute.profile.id, "local-agent");
     assert.strictEqual(routes.reviewerRoute.profile.id, "local-agent");
   });
+
+  test("does not switch away from a capable local executor for role passes", () => {
+    const routes = new ModelRouter().agentRoleRoutes(
+      [
+        {
+          id: "qwen-coder-7b",
+          label: "Qwen Coder 7B",
+          provider: "ollama",
+          capabilities: [
+            "chat",
+            "coder",
+            "agent",
+            "review",
+            "reasoning",
+            "tool-use",
+          ],
+          contextWindow: 8_192,
+          maxTokens: 2_048,
+        },
+        {
+          id: "experimental-4b",
+          label: "Experimental 4B",
+          provider: "ollama",
+          capabilities: ["chat", "agent", "review", "reasoning", "tool-use"],
+          contextWindow: 8_192,
+          maxTokens: 2_048,
+        },
+      ],
+      { id: "qwen-coder-7b", provider: "ollama" },
+      "local",
+    );
+
+    assert.strictEqual(routes.plannerRoute.profile.id, "qwen-coder-7b");
+    assert.strictEqual(routes.reviewerRoute.profile.id, "qwen-coder-7b");
+  });
 });

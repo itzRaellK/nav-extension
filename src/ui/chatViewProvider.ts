@@ -677,6 +677,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         intent: route.intent,
         attachments,
         includeRepoMap: workflow === "agent" || workflow === "shadow",
+        deferNavBrainToTools: workflow === "agent",
         signal: abortController.signal,
       });
       navBrainRequested = contextBundle.navBrainRequested;
@@ -688,6 +689,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         () => this.prepareContext(
           repositoryReferences || undefined,
           abortController.signal,
+          {
+            ignoreRepositoryEvidence:
+              workflow === "agent" &&
+              (route.profile.contextWindow ?? 8_192) <= 8_192,
+          },
         ),
       );
       const preparedContext = contextPreparation.preparedContext;
@@ -1262,6 +1268,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           provider,
           plannerProvider,
           reviewerProvider,
+          promptBudget: {
+            contextWindow: route.profile.contextWindow,
+            maxOutputTokens: route.profile.maxTokens,
+          },
           roleLabels: {
             executor: route.profile.label,
             planner: options.plannerRoute?.profile.label,
@@ -1279,7 +1289,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           finishActivity: options.finishActivity,
           requestApproval: options.requestApproval,
           publishPlan: options.publishPlan,
-          enableReadOnlyExploration: true,
+          enableReadOnlyExploration:
+            (route.profile.contextWindow ?? 8_192) > 16_384,
         });
 
         if (output.result.metrics) {
@@ -1430,6 +1441,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async prepareContext(
     repositoryReferences: string | undefined,
     signal: AbortSignal,
+    options: { ignoreRepositoryEvidence?: boolean } = {},
   ): Promise<ContextPreparationResult> {
     try {
       const result = await this.contextCondenser.prepare({
@@ -1438,7 +1450,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         previousContext: this.translatedContext,
         previousContextMessageCount: this.translatedContextMessageCount,
         signal,
-      });
+      }, options);
 
       if (result.preparedContext) {
         this.translatedContext = result.preparedContext.translatedContext;

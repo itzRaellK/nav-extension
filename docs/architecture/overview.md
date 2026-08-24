@@ -1,7 +1,7 @@
 # Nav Architecture
 
 Status: active
-Updated: 2026-08-23
+Updated: 2026-08-24
 
 ## Purpose
 
@@ -11,7 +11,7 @@ Describe the current architecture of Nav at a high level. This file is the map o
 
 This document owns the stable boundaries between UI, orchestration, providers, context, NavBrain and the agent runtime.
 
-Detailed agent behavior belongs in [`agent-runtime.md`](agent-runtime.md). Context continuity belongs in [`context-pipeline.md`](context-pipeline.md). Benchmarks and investigations belong in [`../diagnostics/`](../diagnostics/).
+Detailed agent behavior belongs in [`agent-runtime.md`](agent-runtime.md). Planned multi-file decomposition belongs in [`subtask-orchestration.md`](subtask-orchestration.md). Context continuity belongs in [`context-pipeline.md`](context-pipeline.md). Benchmarks and investigations belong in [`../diagnostics/`](../diagnostics/).
 
 ## Current State
 
@@ -54,9 +54,23 @@ VS Code Extension Host
   -> AgentRuntime when workflow is agent
        -> AgentTurnDriver
        -> AgentToolRegistry
+       -> bounded working memory
        -> verifier
        -> undo plan
 ```
+
+The next planned layer sits above `AgentRuntime`:
+
+```text
+AgentConversationRunner
+  -> SubtaskOrchestrator for broad multi-file work
+       -> AgentTaskGraph
+       -> bounded per-file AgentRuntime child runs
+       -> SubtaskReceipt aggregation
+  -> AgentRuntime directly for focused work
+```
+
+`AgentRuntime` remains the only execution loop. The orchestrator decomposes and coordinates work; it does not bypass tools, approvals, change sets, verification or undo.
 
 ## Main Directories
 
@@ -130,6 +144,7 @@ The UI and agent runtime should not branch on model names.
 ## Documentation Map
 
 - [`agent-runtime.md`](agent-runtime.md): concrete agent loop, tools, safety and validation.
+- [`subtask-orchestration.md`](subtask-orchestration.md): planned graph decomposition, child execution and receipt aggregation.
 - [`context-pipeline.md`](context-pipeline.md): context condensation, NavBrain references and continuity.
 - [`../product/vision.md`](../product/vision.md): product direction.
 - [`../product/decisions.md`](../product/decisions.md): durable decisions.
@@ -143,10 +158,12 @@ The UI and agent runtime should not branch on model names.
 - NavBrain provides verifiable workspace references, not universal truth.
 - Context condensation is optional, role-based and skipped when it has no value.
 - Agent validation is a runtime concern, not a prompt convention.
+- Broad work is decomposed by Nav; compact models are not expected to plan, retain and execute an entire repository change in one inference loop.
 
 ## Open Work
 
-The architecture is functional but still has two consolidation targets:
+The architecture is functional but still has three consolidation targets:
 
 - Extract more conversation/context orchestration out of `ChatViewProvider`.
-- Finish the closed agent foundation checklist in [`../product/roadmap-to-codex-like.md`](../product/roadmap-to-codex-like.md).
+- Implement bounded file-subtask orchestration for broad multi-file work.
+- Complete the interactive installed-VSIX smoke test.

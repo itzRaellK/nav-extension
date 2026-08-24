@@ -123,7 +123,7 @@ export const SUGGESTED_MODEL_PROFILES: ModelProfile[] = [
       temperature: 0.2,
       think: false,
       num_ctx: 4096,
-      keep_alive: "2m",
+      keep_alive: "0",
     },
   },
   {
@@ -169,8 +169,8 @@ export const SUGGESTED_MODEL_PROFILES: ModelProfile[] = [
       "tool-use",
       "context",
     ],
-    contextWindow: 262_144,
-    maxTokens: 4_096,
+    contextWindow: 8_192,
+    maxTokens: 2_048,
     timeoutMs: 240_000,
     status: "available",
     notes:
@@ -180,7 +180,8 @@ export const SUGGESTED_MODEL_PROFILES: ModelProfile[] = [
       temperature: 0.3,
       top_p: 0.9,
       think: false,
-      keep_alive: "10m",
+      num_ctx: 8192,
+      keep_alive: "5m",
     },
   },
   {
@@ -200,7 +201,7 @@ export const SUGGESTED_MODEL_PROFILES: ModelProfile[] = [
       top_p: 0.9,
       think: false,
       num_ctx: 8192,
-      keep_alive: "5m",
+      keep_alive: "1m",
     },
   },
 ];

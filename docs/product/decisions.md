@@ -1,7 +1,7 @@
 # Decisions
 
 Status: active
-Updated: 2026-08-22
+Updated: 2026-08-24
 
 ## Purpose
 
@@ -52,6 +52,20 @@ Reason: long-running development should not depend only on the current context w
 Decision: NavBrain uses configured model profiles with capability `embedding` instead of a hardcoded embedding model setting.
 
 Reason: embedding models are replaceable resources like chat, context and agent models; NavBrain should fail with clear onboarding when no embedding-capable model is configured.
+
+### Broad Tasks Use Bounded File Subtasks
+
+Decision: Nav should decompose broad multi-file changes into sequential, dependency-aware subtasks with one primary file whenever practical. Each child uses the existing `AgentRuntime`, produces a compact receipt and is verified before dependent work continues.
+
+Reason: an 8K local 7B model is effective on focused edits but loses reliability when it must retain several full files, tool observations and patch corrections in one loop. Decomposition improves predictability without increasing context, weakening safety checks or requiring a larger model.
+
+Constraints:
+
+- this is orchestration, not an unrestricted multi-agent swarm;
+- root and child work have independent budgets;
+- child runs inherit the root change set and cannot mutate undeclared paths;
+- exact file content is reread when required; child transcripts are replaced by receipts;
+- execution is sequential until conflict detection and undo composition support safe parallelism.
 
 ## Open Work
 

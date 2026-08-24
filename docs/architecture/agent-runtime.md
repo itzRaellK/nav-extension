@@ -1,7 +1,7 @@
 # Agent Runtime
 
 Status: active
-Updated: 2026-08-23
+Updated: 2026-08-24
 
 ## Purpose
 
@@ -34,6 +34,10 @@ Implemented runtime pieces:
 - `AgentVerifier`
 - `AgentUndo`
 - working set tracking
+- context-window-aware working memory and compact tool receipts
+- change-set-driven tool schema paging
+- sequential recovery for multiple textual tool calls in one local-model response
+- partial change-set completion checks before accepting a final answer
 - read reuse by SHA
 - command policy
 - autonomy presets
@@ -150,6 +154,60 @@ This is intentionally generic. It is not a frontend, backend or mobile special c
 
 The latest change set is stored in the working set, run result, run history, context condenser evidence and ProjectMemory summary when useful.
 
+When a model returns multiple textual JSON tool calls in one response, the native driver extracts balanced JSON objects and queues the resulting decisions one at a time. Runtime validation, permissions and change-set checks still run before every queued action. If an observation fails, remaining queued decisions are discarded so the model can react to the error.
+
+Final answers are also checked against confirmed tool metadata. If a model applies only part of a workspace change set and tries to finish, the runtime returns the exact pending file operations as corrective context and continues within the existing step budget. A plan with no successful mutation keeps the existing fail-fast behavior.
+
+## Planned File Subtask Orchestrator
+
+The next structural layer is a bounded `SubtaskOrchestrator` for tasks that span several files or independent operations. Its purpose is to make compact local models reliable by reducing each inference to one coherent unit of work, not to create an unrestricted agent swarm.
+
+The detailed contracts, context packet, lifecycle, budgets, invalidation and resume rules are specified in [`subtask-orchestration.md`](subtask-orchestration.md).
+
+```text
+user goal
+  -> discovery: RepoMap + NavBrain + targeted reads
+  -> root change set
+  -> SubtaskOrchestrator builds AgentTaskGraph
+       -> task A: primary file + required references
+       -> task B: primary file + receipt from A
+       -> task C: primary file + receipts from A/B
+  -> each task runs through AgentRuntime with bounded tools and steps
+  -> verify each completed task
+  -> aggregate receipts, diff and verification
+  -> final repository-level review and response
+```
+
+Proposed contracts:
+
+- `AgentTaskGraph`: root goal, ordered tasks, dependencies and global verification intent;
+- `AgentSubtask`: stable ID, primary path, operation, acceptance criteria, dependency IDs, context budget, step budget and allowed tools;
+- `SubtaskReceipt`: status, changed paths, resulting SHA values, concise outcome, verification evidence, unresolved issues and undo actions;
+- `SubtaskRunResult`: child runtime result plus its receipt and retry/correction state.
+
+Execution rules:
+
+- keep the current single runtime loop for focused one-file tasks;
+- decompose when the change set spans multiple primary files, prompt size approaches budget or a broad patch repeatedly fails;
+- give each child one primary file whenever possible, plus only the dependency snippets it needs;
+- pass receipts and current SHA values between children instead of complete child transcripts;
+- restrict child tools and workspace mutations to its declared operation;
+- verify a child before unlocking dependent tasks;
+- preserve one root approval/change set while still showing each concrete mutation to the existing permission policy;
+- stop dependent tasks after a failed prerequisite and return a resumable aggregate result;
+- merge undo actions in reverse completion order;
+- cap retries, child steps and total orchestration work independently.
+
+The first version should remain sequential. Parallel child execution is only safe after path ownership, dependency ordering, approvals and undo merging are proven deterministic.
+
+Acceptance scenario:
+
+- an 8K `qwen2.5-coder:7b` run updates an existing `index.html`, `styles.css` and `script.js` fixture;
+- each file is handled as a bounded child task with no full-history replay;
+- tests, diagnostics and diff verification pass;
+- the aggregate response names every changed file;
+- the run does not increase model context beyond 8192 or exceed the root work budget.
+
 ## Verification
 
 `AgentVerifier` runs after completed agent runs with changed files. The current chat flow can use:
@@ -187,6 +245,8 @@ Each run can record:
 
 Completed run summaries are written to ProjectMemory when useful, so future tasks do not depend only on the current chat window.
 
+For constrained local models, the runtime does not resend every observation forever. It keeps recent evidence, compacts older steps into receipts and lets the model page repository content back in through NavBrain and range reads. Models configured at 8K also skip the separate pre-explorer pass; discovery happens in the main loop where its observations can immediately drive the next action.
+
 The completed activity receipt also exposes an inspectable run snapshot with change set, tools, files, commands, repository signals, verifier report, metrics and undo availability.
 
 ## E2E Evidence
@@ -195,6 +255,8 @@ Validated local flows:
 
 - `qwen3-coder:30b` completed a real edit flow with `workspace.readFile -> workspace.applyPatch -> final`.
 - `qwen3-coder:30b` completed the LAN CS2 landing page creation flow with `workspace.createFile` for `index.html`, `styles.css` and `script.js`, followed by `AgentVerifier`.
+- `qwen2.5-coder:7b` at 8K context completed a focused read/plan/patch flow in about 42 seconds and recovered from partial creation to produce three landing-page files in about 87 seconds on an RTX 3050 6 GB.
+- The same 7B model reached the 12-step limit on a broad three-file rewrite. This is the acceptance case for file-subtask orchestration, not a reason to increase context or loosen runtime limits.
 - Deterministic runtime coverage now enforces `workspace.planChanges` before workspace mutation and blocks mutations outside the declared change set.
 
 Historical model matrix and timings are in [`../diagnostics/agent-model-matrix.md`](../diagnostics/agent-model-matrix.md).

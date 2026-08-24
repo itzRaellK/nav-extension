@@ -104,6 +104,7 @@ Minimum scenarios:
 - p50/p95 aggregation.
 - TTFT after streaming support.
 - Provider warmup policy.
-- Resource coordination for local models and embeddings.
+- Continue measuring resource coordination for local models and embeddings; agent retrieval queries and the default context condenser now release Ollama residency before the executor needs VRAM.
+- A live RTX 3050 6 GB run with `qwen2.5-coder:7b`, `num_ctx: 8192` and 2K output reserve allocated about 5.4 GB, placed 79% of the model on GPU, completed a focused edit in about 42 seconds and a three-file greenfield task in about 87 seconds. A broad three-file rewrite reached the 12-step limit; decompose that class of task by file instead of increasing context or step limits.
 - Automated quality/performance matrix.
 - Visual validation of the activity/status UI inside the Extension Development Host.

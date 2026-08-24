@@ -6,7 +6,6 @@ import {
 } from "../../providers/aiProvider";
 import {
   AgentDecision,
-  AgentStep,
   AgentToolDescriptor,
   AgentTurnDriver,
   AgentTurnRequest,
@@ -16,15 +15,24 @@ import {
   AGENT_DECISION_FORMAT_ERROR_MESSAGES,
   interpretAgentTextDecision,
 } from "./agentDecisionInterpreter";
-
-const MAX_CONTEXT_CHARS = 40_000;
-const MAX_STEP_HISTORY_CHARS = 70_000;
+import {
+  AgentPromptBudgetOptions,
+  createAgentPromptBudget,
+  estimateAgentPromptChars,
+  selectAgentWorkingMemory,
+} from "./agentWorkingMemory";
 
 export class JsonAgentTurnDriver implements AgentTurnDriver {
-  constructor(private readonly provider: AIProvider) {}
+  constructor(
+    private readonly provider: AIProvider,
+    private readonly promptBudgetOptions: AgentPromptBudgetOptions = {},
+  ) {}
 
   async decide(request: AgentTurnRequest): Promise<AgentDecision> {
-    const messages = buildAgentDecisionMessages(request);
+    const messages = buildAgentDecisionMessages(
+      request,
+      this.promptBudgetOptions,
+    );
     const firstResponse = await this.provider.chat({
       messages,
       signal: request.signal,
@@ -71,11 +79,15 @@ function assertNonEmptyResponse(response: AIChatResponse): void {
 
 export function buildAgentDecisionMessages(
   request: AgentTurnRequest,
+  promptBudgetOptions: AgentPromptBudgetOptions = {},
 ): AIMessage[] {
+  const budget = createAgentPromptBudget(promptBudgetOptions);
   const tools = request.tools.map(formatToolForPrompt);
   const hasWriteTool = request.tools.some((tool) => tool.risk === "write");
-  const history = selectStepHistory(request.steps, MAX_STEP_HISTORY_CHARS);
-  const context = truncateText(request.context ?? "", MAX_CONTEXT_CHARS);
+  const contextLimit = request.steps.length
+    ? budget.maxFollowupContextChars
+    : budget.maxInitialContextChars;
+  const context = truncateText(request.context ?? "", contextLimit);
   const system = [
     "You are Nav's repository agent decision engine.",
     getCurrentDatePrompt(),
@@ -97,13 +109,37 @@ export function buildAgentDecisionMessages(
     "Avoid repeating an identical tool call. Use observations from previous steps to make progress.",
     `Available tools:\n${JSON.stringify(tools)}`,
   ].join("\n\n");
+  const fixedMessages: AIMessage[] = [{ role: "system", content: system }];
+  const fixedChars = estimateAgentPromptChars(fixedMessages);
+  const availableHistoryChars = Math.max(
+    1_200,
+    budget.maxPromptChars - fixedChars - context.length -
+      request.goal.length - budget.maxReceiptChars,
+  );
+  const memory = selectAgentWorkingMemory(
+    request.steps,
+    budget,
+    availableHistoryChars,
+  );
+  const history = memory.recentSteps.map((step) => ({
+    index: step.index,
+    decision: step.decision,
+    observation: step.observation
+      ? {
+          content: step.observation.content,
+          isError: Boolean(step.observation.isError),
+          metadata: step.observation.metadata,
+        }
+      : undefined,
+  }));
   const payload = {
     goal: request.goal,
     context: context || undefined,
+    earlierStepReceipts: memory.receipts,
     previousSteps: history,
   };
 
-  return [
+  const messages = [
     {
       role: "system",
       content: system,
@@ -112,7 +148,13 @@ export function buildAgentDecisionMessages(
       role: "user",
       content: `Decide the next action for this agent state:\n${JSON.stringify(payload)}`,
     },
-  ];
+  ] satisfies AIMessage[];
+
+  console.info(
+    `[Nav agent prompt] json chars=${estimateAgentPromptChars(messages)} budget=${budget.maxPromptChars} recentSteps=${memory.recentSteps.length} totalSteps=${request.steps.length}`,
+  );
+
+  return messages;
 }
 
 export function parseAgentDecision(
@@ -133,39 +175,6 @@ function formatToolForPrompt(tool: AgentToolDescriptor): Record<string, unknown>
     inputSchema: tool.inputSchema,
     risk: tool.risk,
   };
-}
-
-function selectStepHistory(
-  steps: AgentStep[],
-  maxChars: number,
-): Array<Record<string, unknown>> {
-  const selected: Array<Record<string, unknown>> = [];
-  let usedChars = 0;
-
-  for (let index = steps.length - 1; index >= 0; index -= 1) {
-    const step = steps[index];
-    const item = {
-      index: step.index,
-      decision: step.decision,
-      observation: step.observation
-        ? {
-            content: step.observation.content,
-            isError: Boolean(step.observation.isError),
-            metadata: step.observation.metadata,
-          }
-        : undefined,
-    };
-    const serializedLength = JSON.stringify(item).length;
-
-    if (selected.length && usedChars + serializedLength > maxChars) {
-      break;
-    }
-
-    selected.unshift(item);
-    usedChars += serializedLength;
-  }
-
-  return selected;
 }
 
 function truncateText(value: string, maxChars: number): string {

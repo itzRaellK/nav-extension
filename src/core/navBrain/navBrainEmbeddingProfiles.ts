@@ -1,7 +1,10 @@
 import * as vscode from "vscode";
 import { ModelProfile } from "../modelRegistry";
 import { getConfiguredModelProfiles } from "../userModelSettings";
-import { NavBrainOllamaEmbeddingProvider } from "./navBrainEmbeddings";
+import {
+  NavBrainEmbeddingRequestOptions,
+  NavBrainOllamaEmbeddingProvider,
+} from "./navBrainEmbeddings";
 
 export interface NavBrainEmbeddingModelSelection {
   id: string;
@@ -9,7 +12,10 @@ export interface NavBrainEmbeddingModelSelection {
 }
 
 export interface NavBrainEmbeddingProvider {
-  embed(texts: string[]): Promise<number[][]>;
+  embed(
+    texts: string[],
+    options?: NavBrainEmbeddingRequestOptions,
+  ): Promise<number[][]>;
 }
 
 export function getNavBrainEmbeddingSelection():

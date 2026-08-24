@@ -409,9 +409,9 @@
         },
         "nav.context.keepAlive": {
           "type": "string",
-          "default": "10m",
+          "default": "0",
           "pattern": "^(?:-1|0|[0-9]+(?:ms|s|m|h))$",
-          "markdownDescription": "How long Ollama should keep the context model loaded, for example `10m`. Applied only to Ollama condensers."
+          "markdownDescription": "How long Ollama should keep the context model loaded. The default `0` releases VRAM immediately after condensation; use values such as `10m` only when there is enough memory for multiple resident models."
         }
       }
     },

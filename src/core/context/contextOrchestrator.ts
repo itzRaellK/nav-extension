@@ -15,6 +15,7 @@ export interface ContextOrchestratorRequest {
   intent: ModelIntent;
   attachments: WorkspaceAttachment[];
   includeRepoMap: boolean;
+  deferNavBrainToTools?: boolean;
   signal: AbortSignal;
 }
 
@@ -44,8 +45,9 @@ export class ContextOrchestrator {
     request: ContextOrchestratorRequest,
   ): Promise<ContextOrchestratorResult> {
     throwIfCanceled(request.signal);
-    const shouldRetrieve = Boolean(request.attachments.length) ||
-      shouldRetrieveNavBrainContext(request.content, request.intent);
+    const shouldRetrieve = !request.deferNavBrainToTools &&
+      (Boolean(request.attachments.length) ||
+        shouldRetrieveNavBrainContext(request.content, request.intent));
     let navBrainContext: string | undefined;
 
     if (shouldRetrieve) {

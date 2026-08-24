@@ -269,11 +269,10 @@ function scoreAgentRoleProfile(
         : score,
     0,
   );
-  const supervisorBonus = isSameModel(candidate, executor) ? 0 : 25;
   const contextBonus = Math.min(candidate.contextWindow ?? 0, 262_144) / 20_000;
   const outputBonus = Math.min(candidate.maxTokens ?? 0, 16_384) / 2_000;
 
-  return capabilityScore + supervisorBonus + contextBonus + outputBonus;
+  return capabilityScore + contextBonus + outputBonus;
 }
 
 function isSameModel(left: ModelProfile, right: ModelProfile): boolean {

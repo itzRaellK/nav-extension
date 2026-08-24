@@ -1036,6 +1036,43 @@ suite("Agent runtime", () => {
     }
   });
 
+  test("queues concatenated textual tool calls from local models", async () => {
+    const provider = new NativeQueuedProvider([
+      {
+        content: [
+          '{"name":"workspace.echo","arguments":{"path":"src/{router}.ts"}}',
+          '{"name":"workspace.echo","arguments":{"path":"src/view.ts"}}',
+        ].join("\n"),
+      },
+      {
+        content: '{"type":"final","content":"Inspected both files."}',
+      },
+    ]);
+    const driver = new NativeAgentTurnDriver(provider);
+    const request: AgentTurnRequest = {
+      runId: "compat-concatenated-tools",
+      goal: "Inspect both files",
+      tools: [],
+      steps: [],
+    };
+
+    assert.deepStrictEqual(await driver.decide(request), {
+      type: "tool",
+      name: "workspace.echo",
+      input: { path: "src/{router}.ts" },
+    });
+    assert.deepStrictEqual(await driver.decide(request), {
+      type: "tool",
+      name: "workspace.echo",
+      input: { path: "src/view.ts" },
+    });
+    assert.deepStrictEqual(await driver.decide(request), {
+      type: "final",
+      content: "Inspected both files.",
+    });
+    assert.strictEqual(provider.requests.length, 2);
+  });
+
   test("wraps textual array arguments using the matching tool schema", async () => {
     const provider = new NativeQueuedProvider([
       {
@@ -1902,6 +1939,68 @@ suite("Agent runtime", () => {
     assert.match(result.content, /create index\.html/);
     assert.deepStrictEqual(result.workingSet.files, []);
     assert.strictEqual(result.changeSet?.summary, "Create a simple landing page.");
+  });
+
+  test("continues after a partially applied change set", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Create two files.",
+          operations: [
+            { kind: "create", path: "a.txt", reason: "Create A." },
+            { kind: "create", path: "b.txt", reason: "Create B." },
+          ],
+        },
+      },
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: { files: [{ path: "a.txt", content: "A\n" }] },
+      },
+      {
+        type: "final",
+        content: "Created both files.",
+      },
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: { files: [{ path: "b.txt", content: "B\n" }] },
+      },
+      {
+        type: "final",
+        content: "Created both files.",
+      },
+    ]);
+    const created = new Map<string, string>();
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry(createWorkspaceWriteTools({
+        readFile: async () => {
+          throw new Error("read not needed");
+        },
+        applyFiles: async () => {
+          throw new Error("patch not needed");
+        },
+        createFiles: async (files) => {
+          for (const file of files) {
+            created.set(file.displayPath, file.text);
+          }
+        },
+      })),
+    );
+
+    const result = await runtime.run({
+      goal: "Create two files",
+      autonomy: "autoEdit",
+      maxSteps: 5,
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(created.get("a.txt"), "A\n");
+    assert.strictEqual(created.get("b.txt"), "B\n");
+    assert.match(driver.requests[3].context ?? "", /create b\.txt/);
   });
 
   test("blocks workspace mutations outside the declared change set", async () => {

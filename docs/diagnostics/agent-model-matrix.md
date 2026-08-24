@@ -1,7 +1,7 @@
 # Agent Model Matrix Diagnostic
 
 Status: diagnostic
-Updated: 2026-08-23
+Updated: 2026-08-24
 
 ## Purpose
 
@@ -46,7 +46,7 @@ Current response routing handles `chat`, `coder`, `agent` and `review`. `context
 | --- | --- | --- | --- |
 | `qwen2.5-coder:3b` | Ollama local | Failed agent E2E | Failed the simple edit and multifile scenarios by returning JSON tool calls as final text or stopping after repeated planning. Keep as `chat`/`coder`, not `agent`, unless future prompts/drivers improve it. |
 | `qwen3:4b-instruct` | Ollama local | Partial / experimental | Passed simple edit E2E with `workspace.readFile -> workspace.planChanges -> workspace.applyPatch` in 154.9s. Failed multifile E2E and the landing scenario did not finish in practical time before interruption. |
-| `qwen2.5-coder:7b` | Ollama local | Passed | Completed read, SHA check, approval, patch and final response. |
+| `qwen2.5-coder:7b` | Ollama local | Passed focused / limited broad | At 8K context on RTX 3050 6 GB, completed focused edit in about 42s and recovered from partial creation to create three files in about 87s. A broad three-file rewrite reached the 12-step limit. |
 | `qwen3-coder:30b` | Ollama local | Passed | Completed real edit E2E and LAN CS2 landing page creation E2E. |
 | `llama3.1:8b` | Ollama local | Failed | Repeated patch calls; runtime loop protection contained it. |
 | `deepseek-r1:8b` | Ollama local | Failed | Timed out before useful tool use in the measured environment. |
@@ -77,6 +77,7 @@ This is the current intended model lineup by environment. It combines measured e
 | --- | --- | --- | --- | --- |
 | `gemma4:e2b` | `ollama` | `http://localhost:11434` | `context` | Context condenser. |
 | `qwen2.5-coder:3b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Low-budget code suggestions; not reliable enough for agent tool loops in current E2E. |
+| `qwen2.5-coder:7b` | `ollama` | `http://localhost:11434` | `chat`, `coder`, `agent`, `review`, `reasoning`, `tool-use` | Primary focused coding agent at 8K context; broad tasks should be decomposed by file. |
 | `qwen3:4b-instruct` | `ollama` | `http://localhost:11434` | `chat`, `agent`, `review`, `reasoning`, `tool-use`, `context` | Experimental lightweight agent/planner. Use for small edits with tight timeouts, not larger multifile tasks yet. |
 | `nomic-embed-text` | `ollama` | `http://localhost:11434` | `embedding` | NavBrain semantic embeddings. |
 
@@ -142,6 +143,8 @@ Example `nav.models` shape:
 - Capability labels are necessary but not sufficient; the runtime must observe actual tool use.
 - Local coding models can work when the prompt, tool schemas and loop boundaries are strict.
 - Native tool calling improved reliability and latency compared with text-only JSON protocol.
+- An 8K context keeps more of the 7B model on a 6 GB GPU, but context control does not replace task decomposition for broad rewrites.
+- Compact receipts, targeted rereads and one-primary-file subtasks are the preferred path for multi-file local-agent quality.
 - The runtime correctly rejected repeated or false progress.
 - Cloud models need account/access validation before being treated as fallback.
 

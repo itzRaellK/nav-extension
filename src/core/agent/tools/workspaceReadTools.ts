@@ -6,7 +6,7 @@ import { isNavBrainIndexablePath } from "../../navBrain/navBrainIndexer";
 
 const EXCLUDE_PATTERN =
   "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test}/**";
-const DEFAULT_MAX_READ_CHARS = 30_000;
+const DEFAULT_MAX_READ_CHARS = 12_000;
 const MAX_LIST_RESULTS = 200;
 const MAX_SEARCH_RESULTS = 100;
 const MAX_SEARCH_FILES = 1_200;

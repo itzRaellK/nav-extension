@@ -1,7 +1,7 @@
 # Post-Foundation Attack Plan
 
 Status: active
-Updated: 2026-08-23
+Updated: 2026-08-24
 
 ## Purpose
 
@@ -19,17 +19,17 @@ Provider errors now have a shared `AIProviderError` shape with categories for ra
 
 Agent UX now exposes the main runtime evidence without forcing users into raw logs. Plan cards are split into steps, risks and verification. Approval cards show risk, affected file count and a compact diff preview. Activity receipts show status, duration, changed files, commands, verifier/reviewer outcomes, provider failure category and undo availability. Long tool histories collapse to the latest entries, and provider/rate-limit failures have distinct visual states.
 
-Editing quality now has live and deterministic coverage for larger agent runs. The live E2E edits multiple existing files, runs verifier steps including `git.diff`, diagnostics and `tests.run` against a package fixture, runs review, and checks the final summary. The runtime also handles multiple native tool calls returned in one provider response by queueing them one per step. Correction, denied approval, stale SHA recovery guidance, exact patch guidance and package install policy are covered by regression tests.
+Editing quality now has live and deterministic coverage for larger agent runs. The runtime handles multiple native or textual tool calls returned in one provider response by queueing them one per step, rejects incomplete change-set completion and keeps bounded working memory. A local 7B model passes focused edits and three-file creation but still reaches the step limit on a broad three-file rewrite. File-subtask orchestration is the next editing-quality milestone.
 
 Memory and context now have a stricter persistence policy. ProjectMemory records completed agent runs only when they leave durable signal, such as changed files, executed commands, failed verification or review findings. Read-only explanations and failed runs are skipped. Task entries are deduplicated and pruned, verifier/reviewer outcomes are stored only when useful, and the command palette can inspect a single memory entry by run/task. Runtime context now labels Workspace Attachments, NavBrain References and ProjectMemory as separate evidence sources, and each run logs context size/source composition.
 
 ## Attack Order
 
-1. Hardening.
-2. Agent UX.
-3. Editing quality.
-4. Memory and context.
-5. Release readiness.
+1. Editing quality: bounded file subtasks.
+2. Release readiness.
+3. Hardening maintenance.
+4. Agent UX follow-ups.
+5. Memory and context follow-ups.
 
 ## 1. Hardening
 
@@ -83,7 +83,13 @@ Goal: make the agent reliable on larger real tasks.
 
 Tasks:
 
-- None open.
+- Add `SubtaskOrchestrator` above `AgentRuntime` for broad multi-file work, following [`../architecture/subtask-orchestration.md`](../architecture/subtask-orchestration.md).
+- Define `AgentTaskGraph`, `AgentSubtask`, `SubtaskReceipt` and aggregate result contracts.
+- Split root change sets into sequential tasks with one primary file when practical.
+- Restrict each child run to declared paths, tools, context and step budgets.
+- Verify each child before unlocking dependents and aggregate undo in reverse completion order.
+- Surface child progress and resumable failure receipts in the existing activity UI.
+- Make the current 7B three-file rewrite E2E pass at 8192 context without raising the 12-step root limit.
 
 Completed:
 
@@ -98,7 +104,7 @@ Completed:
 
 Done when:
 
-- Representative multi-file tasks pass locally.
+- Representative multi-file tasks pass locally through bounded decomposition.
 - Failed validation can recover once without corrupting undo/history.
 - Denied or blocked operations end with a useful final explanation.
 
@@ -162,4 +168,5 @@ Done when:
 
 | Priority | Track | Next Task | Completion Criteria |
 | ---: | --- | --- | --- |
-| 1 | Release | Interactive installed-VSIX smoke test | Fresh profile can configure provider, complete a simple agent edit, inspect receipt/memory and undo. |
+| 1 | Editing quality | File-subtask orchestrator contracts and sequential executor | An 8K 7B model completes the three-file rewrite through bounded child runs with verification and aggregate undo. |
+| 2 | Release | Interactive installed-VSIX smoke test | Fresh profile can configure provider, complete a simple agent edit, inspect receipt/memory and undo. |

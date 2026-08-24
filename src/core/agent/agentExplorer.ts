@@ -10,6 +10,7 @@ import {
 } from "./agentTypes";
 import { createAgentTurnDriver } from "./nativeAgentTurnDriver";
 import { getResponseLanguageInstruction } from "../responseLanguage";
+import { AgentPromptBudgetOptions } from "./agentWorkingMemory";
 
 const MAX_EXPLORER_STEPS = 4;
 const MAX_EXPLORATION_CONTEXT_CHARS = 6_000;
@@ -27,6 +28,7 @@ export interface AgentExplorationRequest {
   autonomy: AgentAutonomyPreset;
   signal: AbortSignal;
   performanceTrace: ConversationPerformanceTrace;
+  promptBudget?: AgentPromptBudgetOptions;
   onActivity(activity: AgentActivity): void | Promise<void>;
 }
 
@@ -45,7 +47,7 @@ export async function createAgentExploration(
   }
 
   const runtime = new AgentRuntime(
-    createAgentTurnDriver(request.provider),
+    createAgentTurnDriver(request.provider, request.promptBudget),
     tools,
   );
   const result = await request.performanceTrace.measure(

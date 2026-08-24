@@ -409,7 +409,7 @@ export function renderSettingsHub(): string {
                           Ollama keep alive
                           <input
                             id="context-settings-keep-alive"
-                            placeholder="10m"
+                            placeholder="0"
                             pattern="(?:-1|0|[0-9]+(?:ms|s|m|h))"
                             required
                           />

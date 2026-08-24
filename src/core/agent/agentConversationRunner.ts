@@ -44,6 +44,7 @@ import { createAgentTurnDriver } from "./nativeAgentTurnDriver";
 import { getCurrentDatePrompt } from "./agentPromptTime";
 import { getResponseLanguageInstruction } from "../responseLanguage";
 import { createAgentExploration } from "./agentExplorer";
+import { AgentPromptBudgetOptions } from "./agentWorkingMemory";
 
 const MAX_AGENT_CORRECTION_ATTEMPTS = 1;
 
@@ -53,6 +54,7 @@ export interface AgentConversationRunRequest {
   provider: AIProvider;
   plannerProvider?: AIProvider;
   reviewerProvider?: AIProvider;
+  promptBudget?: AgentPromptBudgetOptions;
   roleLabels?: {
     executor?: string;
     planner?: string;
@@ -136,7 +138,10 @@ export class AgentConversationRunner {
     await effectiveRequest.finishActivity("completed", "Tools do workspace carregadas");
 
     const runtime = new AgentRuntime(
-      createAgentTurnDriver(effectiveRequest.provider),
+      createAgentTurnDriver(
+        effectiveRequest.provider,
+        effectiveRequest.promptBudget,
+      ),
       effectiveRequest.tools,
     );
 
@@ -242,6 +247,7 @@ export class AgentConversationRunner {
         autonomy: request.autonomy,
         signal: request.signal,
         performanceTrace: request.performanceTrace,
+        promptBudget: request.promptBudget,
         onActivity: request.onActivity,
       });
 

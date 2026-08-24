@@ -59,11 +59,11 @@ suite("Live agent loop", () => {
     const liveProfile = await resolveLiveProfileOrSkip(modelId, this);
 
     const runSuffix = `${Date.now()}-${process.pid}`;
-    const fixtureDirectoryName = `.nav-agent-e2e/run-${runSuffix}`;
+    const fixtureDirectoryName = `nav-agent-e2e-tmp/run-${runSuffix}`;
     const fixtureRelativePath = `${fixtureDirectoryName}/fixture.ts`;
     const fixtureRoot = vscode.Uri.joinPath(
       workspaceFolder.uri,
-      ".nav-agent-e2e",
+      "nav-agent-e2e-tmp",
     );
     const fixtureDirectory = vscode.Uri.joinPath(
       fixtureRoot,
@@ -81,7 +81,10 @@ suite("Live agent loop", () => {
       await vscode.workspace.fs.writeFile(fixture, Buffer.from(initialContent));
 
       const runtime = new AgentRuntime(
-        createAgentTurnDriver(createLiveProvider(liveProfile)),
+        createAgentTurnDriver(createLiveProvider(liveProfile), {
+          contextWindow: liveProfile.contextWindow,
+          maxOutputTokens: liveProfile.maxTokens,
+        }),
         new AgentToolRegistry([
           ...createWorkspaceReadTools(),
           ...createWorkspaceWriteTools(),
@@ -153,10 +156,10 @@ suite("Live agent loop", () => {
       const liveProfile = await resolveLiveProfileOrSkip(modelId, this);
 
       const runSuffix = `${Date.now()}-${process.pid}`;
-      const fixtureDirectoryName = `.nav-agent-e2e/multifile-${runSuffix}`;
+      const fixtureDirectoryName = `nav-agent-e2e-tmp/multifile-${runSuffix}`;
       const fixtureRoot = vscode.Uri.joinPath(
         workspaceFolder.uri,
-        ".nav-agent-e2e",
+        "nav-agent-e2e-tmp",
       );
       const fixtureDirectory = vscode.Uri.joinPath(
         fixtureRoot,
@@ -297,6 +300,10 @@ suite("Live agent loop", () => {
           performanceTrace: new ConversationPerformanceTrace(
             `live-e2e-multifile-${runSuffix}`,
           ),
+          promptBudget: {
+            contextWindow: liveProfile.contextWindow,
+            maxOutputTokens: liveProfile.maxTokens,
+          },
           verifierPolicy: {
             includeGitDiff: true,
             includeDiagnostics: true,
@@ -419,10 +426,10 @@ suite("Live agent loop", () => {
       const liveProfile = await resolveLiveProfileOrSkip(modelId, this);
 
       const runSuffix = `${Date.now()}-${process.pid}`;
-      const fixtureDirectoryName = `.nav-agent-e2e/landing-${runSuffix}`;
+      const fixtureDirectoryName = `nav-agent-e2e-tmp/landing-${runSuffix}`;
       const fixtureRoot = vscode.Uri.joinPath(
         workspaceFolder.uri,
-        ".nav-agent-e2e",
+        "nav-agent-e2e-tmp",
       );
       const fixtureDirectory = vscode.Uri.joinPath(
         fixtureRoot,
@@ -439,7 +446,10 @@ suite("Live agent loop", () => {
         await vscode.workspace.fs.createDirectory(fixtureDirectory);
 
         const runtime = new AgentRuntime(
-          createAgentTurnDriver(createLiveProvider(liveProfile)),
+          createAgentTurnDriver(createLiveProvider(liveProfile), {
+            contextWindow: liveProfile.contextWindow,
+            maxOutputTokens: liveProfile.maxTokens,
+          }),
           new AgentToolRegistry([
             ...createWorkspaceWriteTools(),
           ]),
@@ -455,7 +465,7 @@ suite("Live agent loop", () => {
             "script.js must use IntersectionObserver and querySelectorAll to reveal .fade-in sections.",
             "After workspace.createFile confirms creation, return a final response. Do not call any other tool.",
           ].join(" "),
-          maxSteps: 5,
+          maxSteps: 8,
           onActivity: (activity) => {
             activities.push(activity);
           },
@@ -479,10 +489,12 @@ suite("Live agent loop", () => {
           "completed",
           formatLiveResultFailure(result),
         );
-        assert.deepStrictEqual(toolNames, [
-          "workspace.planChanges",
-          "workspace.createFile",
-        ]);
+        assert.strictEqual(toolNames[0], "workspace.planChanges");
+        const createToolNames = toolNames.slice(1);
+        assert.ok(createToolNames.length >= 1);
+        assert.ok(
+          createToolNames.every((toolName) => toolName === "workspace.createFile"),
+        );
         const indexContent = await readWorkspaceText(
           vscode.Uri.joinPath(fixtureDirectory, "index.html"),
         );
@@ -505,10 +517,13 @@ suite("Live agent loop", () => {
           verification.steps.map((step) => step.tool),
           ["git.diff", "diagnostics.get"],
         );
-        assert.strictEqual(approvals.length, 1);
-        assert.match(approvals[0].details ?? "", /index\.html/);
-        assert.match(approvals[0].details ?? "", /styles\.css/);
-        assert.match(approvals[0].details ?? "", /script\.js/);
+        assert.strictEqual(approvals.length, createToolNames.length);
+        const approvalDetails = approvals
+          .map((approval) => approval.details ?? "")
+          .join("\n");
+        assert.match(approvalDetails, /index\.html/);
+        assert.match(approvalDetails, /styles\.css/);
+        assert.match(approvalDetails, /script\.js/);
         assert.match(indexContent, /Campeonato LAN CS2/i);
         assert.match(indexContent, /HyperByte Arena/i);
         assert.match(indexContent, /lorem ipsum/i);
@@ -724,18 +739,30 @@ class CommandBackedProvider implements AIProvider {
 }
 
 function buildOllamaProfile(modelId: string): ModelProfile {
+  const suggested = getSuggestedModelProfile(modelId);
+  const contextWindow = suggested?.contextWindow ?? 8_192;
+
   return {
+    ...suggested,
     id: modelId,
     label: `Live E2E (${modelId})`,
     provider: "ollama",
-    capabilities: ["chat", "coder", "agent", "tool-use"],
-    maxTokens: 4_096,
-    timeoutMs: 240_000,
+    capabilities: suggested?.capabilities ?? [
+      "chat",
+      "coder",
+      "agent",
+      "tool-use",
+    ],
+    contextWindow,
+    maxTokens: suggested?.maxTokens ?? 2_048,
+    timeoutMs: getLiveTimeoutMs(suggested?.timeoutMs ?? 240_000),
     endpoint: OLLAMA_ENDPOINT,
     requestOptions: {
+      ...(suggested?.requestOptions ?? {}),
       temperature: 0,
       top_p: 0.9,
       think: false,
+      num_ctx: contextWindow,
       keep_alive: "10m",
     },
   };

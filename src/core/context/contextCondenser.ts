@@ -25,7 +25,7 @@ import {
 
 const DEFAULT_CONDENSER_MAX_TOKENS = 2_048;
 const DEFAULT_CONDENSER_TEMPERATURE = 0.2;
-const DEFAULT_OLLAMA_KEEP_ALIVE = "10m";
+const DEFAULT_OLLAMA_KEEP_ALIVE = "0";
 
 export class ContextCondenser {
   private readonly cache = new Map<string, PreparedContext>();
@@ -34,7 +34,10 @@ export class ContextCondenser {
 
   async prepare(
     input: ContextCondenserInput,
-    request: { force?: boolean } = {},
+    request: {
+      force?: boolean;
+      ignoreRepositoryEvidence?: boolean;
+    } = {},
   ): Promise<ContextPreparationResult> {
     const options = getContextCondenserOptions();
 
@@ -51,7 +54,9 @@ export class ContextCondenser {
           shouldCondense: true,
           reason: "background-rollup" as const,
         }
-      : decideContextCondensation(input, options.recentMessageCount);
+      : decideContextCondensation(input, options.recentMessageCount, {
+          ignoreRepositoryEvidence: request.ignoreRepositoryEvidence,
+        });
 
     if (!decision.shouldCondense) {
       return {

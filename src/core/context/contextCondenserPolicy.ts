@@ -15,8 +15,12 @@ export interface ContextCondensationDecision {
 export function decideContextCondensation(
   input: ContextCondenserInput,
   recentMessageCount: number,
+  options: { ignoreRepositoryEvidence?: boolean } = {},
 ): ContextCondensationDecision {
-  if (input.repositoryReferences?.trim()) {
+  if (
+    !options.ignoreRepositoryEvidence &&
+    input.repositoryReferences?.trim()
+  ) {
     return {
       shouldCondense: true,
       reason: "repository-evidence",

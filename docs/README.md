@@ -1,7 +1,7 @@
 # Nav Documentation
 
 Status: active
-Updated: 2026-08-22
+Updated: 2026-08-24
 
 ## Purpose
 
@@ -47,8 +47,9 @@ Rules:
 ### Architecture
 
 - [`architecture/overview.md`](architecture/overview.md): extension structure and high-level architecture.
-- [`architecture/agent-runtime.md`](architecture/agent-runtime.md): agent runtime, tools, permissions, verifier, E2E milestones.
+- [`architecture/agent-runtime.md`](architecture/agent-runtime.md): agent runtime, bounded working memory, tools, permissions, verifier and planned file-subtask orchestration.
 - [`architecture/context-pipeline.md`](architecture/context-pipeline.md): conversation context, condenser, NavBrain integration and continuity notes.
+- [`architecture/subtask-orchestration.md`](architecture/subtask-orchestration.md): planned task graph, bounded child contexts, receipts, recovery and aggregate verification.
 
 ### Product
 
@@ -71,6 +72,7 @@ Rules:
 ## Source Of Truth
 
 - Runtime architecture: `architecture/agent-runtime.md`
+- Multi-file task orchestration: `architecture/subtask-orchestration.md`
 - Overall extension architecture: `architecture/overview.md`
 - Final agent foundation plan: `product/roadmap-to-codex-like.md`
 - Post-foundation execution plan: `product/post-foundation-attack-plan.md`

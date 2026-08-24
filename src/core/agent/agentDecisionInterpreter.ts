@@ -89,29 +89,37 @@ export function interpretAgentTextDecisionOrFinal(
   }
 }
 
+export function interpretAgentTextDecisions(
+  content: string,
+  tools: AgentToolDescriptor[] = [],
+): AgentDecision[] {
+  const jsonObjects = extractTopLevelJsonObjects(content);
+
+  if (!jsonObjects.length) {
+    throw new Error("Agent response does not contain a JSON object.");
+  }
+
+  return jsonObjects.map((jsonObject) =>
+    interpretAgentTextDecision(jsonObject, tools),
+  );
+}
+
 export function interpretNativeAgentResponse(
   response: AIChatResponse,
   tools: AgentToolDescriptor[] = [],
 ): {
   decision: AgentDecision;
-  pendingToolCalls: AIToolCall[];
+  pendingDecisions: AgentDecision[];
 } {
   const toolCall = response.toolCalls?.[0];
 
   if (toolCall) {
     const decision = interpretNativeToolCall(toolCall, tools);
-    const pendingToolCalls = (response.toolCalls ?? [])
+    const pendingDecisions = (response.toolCalls ?? [])
       .slice(1)
-      .map((pending) => ({
-        ...pending,
-        input: normalizeToolInput({
-          toolName: pending.name,
-          input: pending.input,
-          tools,
-        }),
-      }));
+      .map((pending) => interpretNativeToolCall(pending, tools));
 
-    return { decision, pendingToolCalls };
+    return { decision, pendingDecisions };
   }
 
   const content = response.content.trim();
@@ -123,10 +131,19 @@ export function interpretNativeAgentResponse(
     });
   }
 
-  return {
-    decision: interpretAgentTextDecisionOrFinal(content, tools),
-    pendingToolCalls: [],
-  };
+  try {
+    const decisions = interpretAgentTextDecisions(content, tools);
+
+    return {
+      decision: decisions[0],
+      pendingDecisions: decisions.slice(1),
+    };
+  } catch {
+    return {
+      decision: interpretAgentTextDecisionOrFinal(content, tools),
+      pendingDecisions: [],
+    };
+  }
 }
 
 export function interpretNativeToolCall(
@@ -170,6 +187,52 @@ function parseJsonObject(content: string): Record<string, unknown> {
   }
 
   return parsed as Record<string, unknown>;
+}
+
+function extractTopLevelJsonObjects(content: string): string[] {
+  const objects: string[] = [];
+  let start = -1;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index];
+
+    if (start === -1) {
+      if (character === "{") {
+        start = index;
+        depth = 1;
+      }
+      continue;
+    }
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === "\\") {
+        escaped = true;
+      } else if (character === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (character === '"') {
+      inString = true;
+    } else if (character === "{") {
+      depth += 1;
+    } else if (character === "}") {
+      depth -= 1;
+
+      if (depth === 0) {
+        objects.push(content.slice(start, index + 1));
+        start = -1;
+      }
+    }
+  }
+
+  return objects;
 }
 
 function getToolName(parsed: Record<string, unknown>): string | undefined {

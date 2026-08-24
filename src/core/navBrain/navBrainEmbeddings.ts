@@ -7,18 +7,25 @@ interface OllamaEmbedResponse {
   error?: string;
 }
 
+export interface NavBrainEmbeddingRequestOptions {
+  keepAlive?: string | number;
+}
+
 export class NavBrainOllamaEmbeddingProvider {
   constructor(
     private readonly model: string,
     private readonly endpoint = DEFAULT_OLLAMA_ENDPOINT,
   ) {}
 
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(
+    texts: string[],
+    options: NavBrainEmbeddingRequestOptions = {},
+  ): Promise<number[][]> {
     if (!texts.length) {
       return [];
     }
 
-    const response = await this.postEmbed(texts);
+    const response = await this.postEmbed(texts, options);
 
     if (response.embeddings?.length) {
       return response.embeddings.map(normalizeVector);
@@ -35,7 +42,10 @@ export class NavBrainOllamaEmbeddingProvider {
     throw new Error(`${this.model} returned no embeddings.`);
   }
 
-  private async postEmbed(texts: string[]): Promise<OllamaEmbedResponse> {
+  private async postEmbed(
+    texts: string[],
+    options: NavBrainEmbeddingRequestOptions,
+  ): Promise<OllamaEmbedResponse> {
     const abortController = new AbortController();
     const timeout = setTimeout(
       () => abortController.abort(),
@@ -51,6 +61,7 @@ export class NavBrainOllamaEmbeddingProvider {
         body: JSON.stringify({
           model: this.model,
           input: texts.length === 1 ? texts[0] : texts,
+          keep_alive: options.keepAlive,
         }),
         signal: abortController.signal,
       });
@@ -58,7 +69,11 @@ export class NavBrainOllamaEmbeddingProvider {
       const payload = (await response.json()) as OllamaEmbedResponse;
 
       if (response.status === 404) {
-        return await this.postLegacyEmbeddings(texts, abortController.signal);
+        return await this.postLegacyEmbeddings(
+          texts,
+          abortController.signal,
+          options,
+        );
       }
 
       if (!response.ok) {
@@ -96,6 +111,7 @@ export class NavBrainOllamaEmbeddingProvider {
   private async postLegacyEmbeddings(
     texts: string[],
     signal: AbortSignal,
+    options: NavBrainEmbeddingRequestOptions,
   ): Promise<OllamaEmbedResponse> {
     const embeddings: number[][] = [];
 
@@ -110,6 +126,7 @@ export class NavBrainOllamaEmbeddingProvider {
           body: JSON.stringify({
             model: this.model,
             prompt: text,
+            keep_alive: options.keepAlive,
           }),
           signal,
         },

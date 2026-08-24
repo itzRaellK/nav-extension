@@ -6,7 +6,7 @@ import {
 } from "./agentTypes";
 import { normalizeToolInput } from "./toolInputNormalizer";
 
-const MAX_TOOL_OBSERVATION_CHARS = 30_000;
+const MAX_TOOL_OBSERVATION_CHARS = 16_000;
 
 export class AgentToolRegistry {
   private readonly tools = new Map<string, AgentTool>();

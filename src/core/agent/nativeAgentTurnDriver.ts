@@ -19,28 +19,37 @@ import { getCurrentDatePrompt } from "./agentPromptTime";
 import {
   interpretAgentTextDecisionOrFinal,
   interpretNativeAgentResponse,
-  interpretNativeToolCall,
 } from "./agentDecisionInterpreter";
-
-const MAX_CONTEXT_CHARS = 40_000;
-const MAX_OBSERVATION_CHARS = 30_000;
+import {
+  AgentPromptBudgetOptions,
+  createAgentPromptBudget,
+  estimateAgentPromptChars,
+  selectAgentWorkingMemory,
+} from "./agentWorkingMemory";
 
 export class NativeAgentTurnDriver implements AgentTurnDriver {
   private fallbackOnly = false;
-  private readonly pendingToolCalls: AIToolCall[] = [];
+  private readonly pendingDecisions: AgentDecision[] = [];
+  private readonly fallback: AgentTurnDriver;
 
   constructor(
     private readonly provider: AIProvider,
-    private readonly fallback: AgentTurnDriver = new JsonAgentTurnDriver(
-      provider,
-    ),
-  ) {}
+    private readonly promptBudgetOptions: AgentPromptBudgetOptions = {},
+  ) {
+    this.fallback = new JsonAgentTurnDriver(provider, promptBudgetOptions);
+  }
 
   async decide(request: AgentTurnRequest): Promise<AgentDecision> {
-    const pendingToolCall = this.pendingToolCalls.shift();
+    const latestStep = request.steps[request.steps.length - 1];
 
-    if (pendingToolCall) {
-      return interpretNativeToolCall(pendingToolCall, request.tools);
+    if (latestStep?.observation?.isError) {
+      this.pendingDecisions.length = 0;
+    }
+
+    const pendingDecision = this.pendingDecisions.shift();
+
+    if (pendingDecision) {
+      return pendingDecision;
     }
 
     if (this.fallbackOnly || !providerSupports(this.provider, "nativeTools")) {
@@ -49,7 +58,7 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
 
     try {
       const response = await this.provider.chat({
-        messages: buildNativeAgentMessages(request),
+        messages: buildNativeAgentMessages(request, this.promptBudgetOptions),
         tools: request.tools.map((tool) => ({
           name: tool.name,
           description: tool.description,
@@ -61,7 +70,7 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
       });
 
       const interpreted = interpretNativeAgentResponse(response, request.tools);
-      this.pendingToolCalls.push(...interpreted.pendingToolCalls);
+      this.pendingDecisions.push(...interpreted.pendingDecisions);
       return interpreted.decision;
     } catch (error) {
       if (error instanceof NativeToolCallingUnsupportedError) {
@@ -78,17 +87,25 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
   }
 }
 
-export function createAgentTurnDriver(provider: AIProvider): AgentTurnDriver {
+export function createAgentTurnDriver(
+  provider: AIProvider,
+  promptBudgetOptions: AgentPromptBudgetOptions = {},
+): AgentTurnDriver {
   return providerSupports(provider, "nativeTools")
-    ? new NativeAgentTurnDriver(provider)
-    : new JsonAgentTurnDriver(provider);
+    ? new NativeAgentTurnDriver(provider, promptBudgetOptions)
+    : new JsonAgentTurnDriver(provider, promptBudgetOptions);
 }
 
 export function buildNativeAgentMessages(
   request: AgentTurnRequest,
+  promptBudgetOptions: AgentPromptBudgetOptions = {},
 ): AIMessage[] {
+  const budget = createAgentPromptBudget(promptBudgetOptions);
   const hasWriteTool = request.tools.some((tool) => tool.risk === "write");
-  const context = truncateText(request.context ?? "", MAX_CONTEXT_CHARS);
+  const contextLimit = request.steps.length
+    ? budget.maxFollowupContextChars
+    : budget.maxInitialContextChars;
+  const context = truncateText(request.context ?? "", contextLimit);
   const messages: AIMessage[] = [
     {
       role: "system",
@@ -121,10 +138,28 @@ export function buildNativeAgentMessages(
         .join("\n\n"),
     },
   ];
+  const fixedChars = estimateAgentPromptChars(messages, request.tools);
+  const availableHistoryChars = Math.max(
+    1_200,
+    budget.maxPromptChars - fixedChars - budget.maxReceiptChars,
+  );
+  const memory = selectAgentWorkingMemory(
+    request.steps,
+    budget,
+    availableHistoryChars,
+  );
 
-  for (const step of request.steps) {
+  if (memory.receipts) {
+    messages[1].content = `${messages[1].content}\n\n${memory.receipts}`;
+  }
+
+  for (const step of memory.recentSteps) {
     appendNativeStep(messages, request.runId, step);
   }
+
+  console.info(
+    `[Nav agent prompt] native chars=${estimateAgentPromptChars(messages, request.tools)} budget=${budget.maxPromptChars} recentSteps=${memory.recentSteps.length} totalSteps=${request.steps.length}`,
+  );
 
   return messages;
 }
@@ -162,7 +197,7 @@ function appendNativeStep(
           isError: Boolean(step.observation.isError),
           metadata: step.observation.metadata,
         }),
-        MAX_OBSERVATION_CHARS,
+        Number.MAX_SAFE_INTEGER,
       ),
     });
   }

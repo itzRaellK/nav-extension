@@ -1,7 +1,7 @@
 # Context Pipeline
 
 Status: active
-Updated: 2026-08-23
+Updated: 2026-08-24
 
 ## Purpose
 
@@ -18,8 +18,10 @@ The context pipeline is functional and provider-agnostic. It combines recent mes
 The system avoids unnecessary work:
 
 - short conversations stay literal;
-- NavBrain is queried only for repo-related intent or explicit attachments;
+- chat and shadow query NavBrain only for repo-related intent or explicit attachments;
+- agent runs defer NavBrain retrieval to `navbrain.search` inside the tool loop;
 - the condenser is skipped when there is no context value to compress;
+- 8K agent runs keep small RepoMap/ProjectMemory evidence literal and invoke the condenser only when conversation history needs a rollup;
 - background rollup can prepare context while the UI is idle;
 - failures fall back to the simpler chat flow.
 
@@ -46,7 +48,7 @@ message
   -> collect literal recent messages
   -> build cheap RepoMap evidence for agent runs
   -> collect explicit attachments
-  -> retrieve NavBrain references when useful
+  -> retrieve NavBrain references eagerly for chat/shadow or on demand for agent
   -> include ProjectMemory facts when useful
   -> skip or run ContextCondenser
   -> send prepared context to chat model or AgentRuntime
@@ -100,6 +102,21 @@ Current behavior:
 
 NavBrain results should be treated as candidates. File reads and tool observations confirm facts before edits or final claims.
 
+## Agent Working Memory
+
+Agent context is a bounded working set rather than an append-only transcript. The budget is derived from the selected model's context window and output limit.
+
+- initial RepoMap, ProjectMemory and recent conversation receive a bounded context slice;
+- follow-up turns keep a smaller context slice so fresh tool evidence has room;
+- recent observations remain available within the history budget;
+- older tool steps become compact receipts containing tool name, input hints, paths, SHA values, status and error metadata;
+- full content can be fetched again with `navbrain.search`, `workspace.readFile` or `workspace.readRange`;
+- the tool surface is paged: discovery and planning tools appear first, then only tools required by the declared change set are added.
+
+This lets an 8K model replace stale data with current evidence without losing the durable state needed to continue the run.
+
+For planned file subtasks, the same rule extends across child runs: a completed child contributes a compact `SubtaskReceipt`, changed-path SHA values and verification evidence. Its full prompt and tool transcript are not copied into later children. A dependent child rereads current files when it needs exact content, while ProjectMemory remains reserved for durable repository facts rather than temporary orchestration state. The full packet and invalidation rules are in [`subtask-orchestration.md`](subtask-orchestration.md).
+
 ## Workspace Attachments
 
 The composer can attach files or folders from the workspace. The Extension Host revalidates each URI, limits collected text/listings and sends the evidence into the context package.
@@ -121,12 +138,14 @@ It should stay curated and factual. It is not a dump of the whole conversation.
 ## Decisions
 
 - Context is a pipeline, not a single prompt string.
+- Agent tool history is replaceable working memory, not permanent prompt history.
 - NavBrain references are evidence, not final truth.
 - Condensation is optional and must justify its cost.
 - Recent instructions from the user override older summaries.
 - Provider selection for context is role-based through capability `context`.
 - Provider selection for NavBrain embeddings is role-based through capability `embedding`.
 - Long-running agent work should preserve observations into ProjectMemory when useful.
+- Multi-file orchestration should exchange bounded receipts and current file evidence, not concatenate child-agent histories.
 
 ## Open Work
 
@@ -134,3 +153,4 @@ It should stay curated and factual. It is not a dump of the whole conversation.
 - Extend provenance from source/message IDs to richer per-observation citation edges in persisted run history.
 - Improve persisted conversation/history support.
 - Add aggregate p50/p95 and TTFT diagnostics for context stages.
+- Define receipt compaction and invalidation rules for the planned file-subtask orchestrator.

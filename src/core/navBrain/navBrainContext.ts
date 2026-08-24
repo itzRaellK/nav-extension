@@ -61,7 +61,10 @@ export class NavBrainContextProvider {
         }
 
         const provider = createNavBrainEmbeddingProvider(embeddingProfile);
-        const [queryVector] = await provider.embed([expandedQuery]);
+        const [queryVector] = await provider.embed(
+          [expandedQuery],
+          { keepAlive: 0 },
+        );
         const semanticResults = this.semanticSearch.search(
           index,
           vectorIndex,
