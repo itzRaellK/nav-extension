@@ -1,11 +1,11 @@
 # Subtask Orchestration
 
-Status: draft
+Status: draft implementation
 Updated: 2026-08-24
 
 ## Purpose
 
-Define how Nav should decompose broad repository work into bounded, dependency-aware subtasks that compact local models can execute reliably.
+Define how Nav decomposes broad repository work into bounded, dependency-aware subtasks so every model, small or large, receives focused work with explicit contracts.
 
 ## Scope
 
@@ -13,9 +13,11 @@ This document owns orchestration above `AgentRuntime`: task graph construction, 
 
 ## Core Principle
 
-Nav owns the whole job. The model owns only the current decision.
+Nav owns the whole job. The model owns only the current focused decision.
 
 A child model should not need the complete repository goal, every previous prompt or the full task queue. It receives one coherent task, the evidence required to perform it and only the downstream constraints that affect its work. The orchestrator keeps global progress, dependencies and remaining work outside the model context.
+
+This is core Agent Mode architecture, not a fallback for weak models. Small models benefit because they can execute a task that fits fully in memory. Larger models benefit because they stay focused, spend less context on unrelated history, produce more inspectable runs and still operate under the same safety, verification and undo contracts.
 
 ```text
 global control state        exact repository evidence       compact continuity
@@ -45,6 +47,8 @@ AgentConversationRunner
 
 `AgentRuntime` remains the only component that asks a model for tool decisions and executes tools. `SubtaskOrchestrator` decides what unit of work should run, prepares its bounded context and coordinates results.
 
+Focused tasks may still use direct `AgentRuntime`, but broad work should flow through orchestration. The difference between a small local model and a large/cloud model is not whether orchestration exists; it is the size of each task packet, step budget, evidence budget and grouping policy.
+
 ## Proposed Contracts
 
 ### AgentTaskGraph
@@ -55,6 +59,7 @@ interface AgentTaskGraph {
   rootGoal: string;
   rootGoalSummary: string;
   changeSet: AgentChangeSet;
+  operations: PlannedOperation[];
   tasks: AgentSubtask[];
   globalVerification: string[];
   budget: OrchestrationBudget;
@@ -62,6 +67,42 @@ interface AgentTaskGraph {
 ```
 
 The graph is persisted as run state, not injected verbatim into every model turn.
+
+### ArtifactRef
+
+```ts
+interface ArtifactRef {
+  path: string;
+  kind?: string;
+  role?: string;
+}
+```
+
+`path` is authoritative. `kind` and `role` are open semantic labels, not enums. Nav must not maintain a giant list of languages or frameworks. Runtime operations stay closed because Nav executes them; repository semantics stay open because the repository can contain anything.
+
+Examples:
+
+- `kind: "react-component"`, `role: "authentication-ui"`
+- `kind: "database-migration"`, `role: "profile-schema"`
+- `kind: "shader-source"`, `role: "water-refraction"`
+
+The rule is: closed types for runtime capabilities, open labels for repository meaning.
+
+`workspace.planChanges` may provide these labels through an optional operation-level `artifact` object:
+
+```ts
+{
+  kind: "edit",
+  path: "src/components/Login.tsx",
+  artifact: {
+    kind: "react-component",
+    role: "authentication-ui"
+  },
+  reason: "Update the login screen"
+}
+```
+
+The labels help task grouping and child context. They do not authorize execution; only the closed operation kind and path ownership do that.
 
 ### AgentSubtask
 
@@ -78,9 +119,12 @@ type AgentSubtaskStatus =
 interface AgentSubtask {
   id: string;
   title: string;
-  operation: AgentChangeSetOperation;
-  primaryPaths: string[];
+  goal: string;
+  operationIds: string[];
+  primaryArtifacts: ArtifactRef[];
   dependencyIds: string[];
+  requiredContracts: string[];
+  exportedContracts: string[];
   acceptanceCriteria: string[];
   allowedTools: string[];
   contextBudget: AgentPromptBudgetOptions;
@@ -89,7 +133,7 @@ interface AgentSubtask {
 }
 ```
 
-One primary file is preferred, not mandatory. Tightly coupled operations may stay together when splitting them would create an invalid intermediate state or duplicate most of the same context.
+One primary artifact is preferred, not mandatory. Tightly coupled operations may stay together when splitting them would create an invalid intermediate state, duplicate most of the same context or hide one coherent responsibility across several files.
 
 ### SubtaskContext
 
@@ -204,16 +248,20 @@ Do not split mechanically by file when:
 
 The graph builder should prefer the smallest coherent unit, not the smallest possible unit.
 
+File boundaries are evidence for task boundaries, not task boundaries by themselves. A single task can contain `Login.tsx`, `login.css` and `login.test.tsx` when they form one responsibility. The same extension can also appear in several tasks when files serve different responsibilities.
+
 ## Graph Construction
 
 1. Gather cheap discovery evidence from RepoMap and NavBrain.
 2. Read files needed to confirm likely targets and dependencies.
 3. Produce or validate the root `AgentChangeSet`.
-4. Derive candidate tasks from operations and file relationships.
-5. Add dependency edges for imports, generated outputs, shared contracts and ordering constraints.
-6. Group tightly coupled candidates.
-7. Apply root child-count, step, time and context budgets.
-8. Mark tasks with satisfied dependencies as `ready`.
+4. Convert operations into candidate `PlannedOperation` values.
+5. Attach open semantic artifact hints (`kind`, `role`) when useful.
+6. Derive candidate tasks from responsibility, operation kind, path ownership and file relationships.
+7. Add dependency edges for repeated path ownership, imports, generated outputs, shared contracts, commands and verification.
+8. Group tightly coupled candidates when they share one acceptance boundary.
+9. Apply model-adaptive child-count, step, time and context budgets.
+10. Mark tasks with satisfied dependencies as `ready`.
 
 A model may propose decomposition, but Nav validates paths, operations, cycles, budgets and tool permissions before accepting the graph.
 
@@ -252,9 +300,11 @@ The workspace remains the source of truth.
 
 Initial values should be conservative and configurable after measurement:
 
-- context window: inherit the executor profile, with 8192 as the local target;
-- output reserve: inherit the profile, currently 2048 for Qwen 7B;
-- child steps: start near 4-6 decisions for a focused file task;
+- context window: inherit the executor profile;
+- output reserve: inherit the profile;
+- small models: one primary artifact when practical, short dependency snippets, 4-6 child decisions;
+- medium models: small coherent groups, more dependency evidence, 6-8 child decisions;
+- large/cloud models: larger coherent groups when useful, more repository evidence, 8-12 child decisions;
 - child correction: at most one verifier-driven retry;
 - child count: cap the root graph to prevent accidental task explosion;
 - root budget: bound total decisions, elapsed time and provider retries across children;
@@ -352,10 +402,31 @@ The first implementation is complete when:
 
 ## Open Work
 
-1. Add the contracts without changing runtime behavior.
-2. Implement deterministic graph construction from a root change set.
-3. Add sequential child execution and path ownership enforcement.
-4. Add receipt construction, compaction and SHA invalidation.
-5. Add child verification, aggregate undo and final verification.
-6. Add activity UI and resumable history.
-7. Enable the live 7B acceptance E2E and compare it with the direct loop.
+Implemented in the first structure:
+
+1. Root `workspace.planChanges` extraction before broad execution.
+2. Generic `AgentTaskGraph`, `ArtifactRef`, `AgentSubtask` and `AgentSubtaskReceipt` contracts.
+3. Closed runtime operations with open artifact `kind` and `role` labels.
+4. Graph construction from root change sets, path ownership, repeated-path dependencies and semantic role hints.
+5. Coherent role grouping with an adaptive artifacts-per-task ceiling.
+6. Sequential child execution through existing `AgentRuntime`.
+7. Scoped child tools and mutation path enforcement.
+8. Model-adaptive child context and step budgets.
+9. Receipt handoff with changed files, SHA metadata, exported contracts, unresolved issues and undo actions.
+10. In-memory orchestration state shape for graph, active task, receipts and status.
+11. Focused child verification and one bounded child correction attempt.
+12. Child completion requires confirmed evidence for the expected operation; `planChanges` alone cannot complete a mutation subtask.
+13. SHA revalidation for dependency receipts and already-completed receipts before resume/skip.
+14. Persistent orchestration state store for resumable partial runs.
+15. Activity/history UI exposure for subtask status, receipts, verification and unresolved issues.
+16. Basic child progress activity events.
+17. Multi-file create operations use the same bounded graph path as edits.
+18. Explicit multi-file goals can produce a deterministic change set when root planning omits or weakens executable operations.
+19. Tool shape cards and input normalization reinforce valid tool contracts for small local models before a child fails.
+
+Validation and tuning after implementation:
+
+1. Add configurable model profile settings for child context size, steps, artifacts per task and evidence limits.
+2. Add aggregate receipt-aware final response details beyond the existing aggregate verification/review path.
+3. Improve resume selection beyond latest incomplete graph when several partial runs exist.
+4. Enable comparative E2Es after implementation: direct loop versus orchestrated loop for small, medium and large models.

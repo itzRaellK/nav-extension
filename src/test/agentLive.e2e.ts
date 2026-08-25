@@ -6,7 +6,6 @@ import {
 } from "../core/agent/agentConversationRunner";
 import { AgentRuntime } from "../core/agent/agentRuntime";
 import { AgentToolRegistry } from "../core/agent/agentToolRegistry";
-import { AgentVerifier } from "../core/agent/agentVerifier";
 import {
   AgentActivity,
   AgentApprovalRequest,
@@ -445,55 +444,98 @@ suite("Live agent loop", () => {
       try {
         await vscode.workspace.fs.createDirectory(fixtureDirectory);
 
-        const runtime = new AgentRuntime(
-          createAgentTurnDriver(createLiveProvider(liveProfile), {
-            contextWindow: liveProfile.contextWindow,
-            maxOutputTokens: liveProfile.maxTokens,
-          }),
-          new AgentToolRegistry([
-            ...createWorkspaceWriteTools(),
-          ]),
-        );
-        const result = await runtime.run({
+        const provider = createLiveProvider(liveProfile);
+        const runnerResult = await new AgentConversationRunner().run({
           runId: `live-e2e-landing-${runSuffix}`,
           goal: [
             "Create a small static landing page for the original user task.",
             `First call workspace.planChanges with create operations covering exactly these paths: ${indexPath}, ${stylesPath}, ${scriptPath}.`,
-            `Then call workspace.createFile exactly once with a files array containing exactly these paths: ${indexPath}, ${stylesPath}, ${scriptPath}.`,
+            "Use bounded creation subtasks so each child creates only one target file.",
             "index.html must be a complete Portuguese HTML page titled Campeonato LAN CS2, link styles.css, load script.js with defer, include multiple sections, introduce a fictional sponsor named HyperByte Arena, include the literal phrase \"Lorem ipsum\" in the sponsor copy, and include a form for five player names.",
             "styles.css must include polished CS2/LAN styling and a .fade-in class with opacity/transform transition.",
             "script.js must use IntersectionObserver and querySelectorAll to reveal .fade-in sections.",
-            "After workspace.createFile confirms creation, return a final response. Do not call any other tool.",
+            "After all createFile subtasks confirm creation, return a final response naming the three created files.",
           ].join(" "),
-          maxSteps: 8,
+          provider,
+          tools: new AgentToolRegistry([
+            ...createWorkspaceWriteTools(),
+            ...createGitTools(),
+            ...createDiagnosticsTools(),
+          ]),
+          recentMessages: [{
+            role: "user",
+            content: "Create a LAN CS2 landing page with HTML, CSS, and JS.",
+          }],
+          autonomy: "autoEdit",
+          signal: new AbortController().signal,
+          performanceTrace: new ConversationPerformanceTrace(
+            `live-e2e-landing-${runSuffix}`,
+          ),
+          promptBudget: {
+            contextWindow: liveProfile.contextWindow,
+            maxOutputTokens: liveProfile.maxTokens,
+          },
+          verifierPolicy: {
+            includeGitDiff: true,
+            includeDiagnostics: true,
+            includePreview: false,
+            includeTests: false,
+          },
           onActivity: (activity) => {
             activities.push(activity);
+          },
+          startActivity: async (kind, label) => {
+            activities.push({
+              id: `${kind}-${activities.length}`,
+              runId: `live-e2e-landing-${runSuffix}`,
+              kind,
+              label,
+              status: "running",
+              startedAt: new Date().toISOString(),
+            });
+          },
+          finishActivity: async (status, detail) => {
+            activities.push({
+              id: `finish-${activities.length}`,
+              runId: `live-e2e-landing-${runSuffix}`,
+              kind: "validation",
+              label: detail ?? status,
+              status,
+              startedAt: new Date().toISOString(),
+            });
           },
           requestApproval: async (request) => {
             approvals.push(request);
             return "approved";
           },
         });
-        const toolNames = result.steps
+        const toolNames = runnerResult.result.steps
           .map((step) => step.decision)
           .filter((decision) => decision.type === "tool")
           .map((decision) => decision.name);
         const elapsedMs = Date.now() - startedAt;
 
         console.log(
-          `[agent-live-e2e] provider=${liveProfile.provider} model=${modelId} scenario=landing status=${result.status} elapsedMs=${elapsedMs} tools=${toolNames.join(",") || "none"} approvals=${approvals.length} content=${JSON.stringify(result.content.slice(0, 240))}`,
+          `[agent-live-e2e] provider=${liveProfile.provider} model=${modelId} scenario=landing status=${runnerResult.status} elapsedMs=${elapsedMs} tools=${toolNames.join(",") || "none"} approvals=${approvals.length} verification=${runnerResult.verification?.status ?? "none"} content=${JSON.stringify(runnerResult.responseContent.slice(0, 240))}`,
         );
 
         assert.strictEqual(
-          result.status,
+          runnerResult.status,
           "completed",
-          formatLiveResultFailure(result),
+          formatLiveResultFailure(runnerResult.result),
         );
-        assert.strictEqual(toolNames[0], "workspace.planChanges");
-        const createToolNames = toolNames.slice(1);
-        assert.ok(createToolNames.length >= 1);
-        assert.ok(
-          createToolNames.every((toolName) => toolName === "workspace.createFile"),
+        assert.deepStrictEqual(toolNames, [
+          "workspace.planChanges",
+          "workspace.createFile",
+          "workspace.planChanges",
+          "workspace.createFile",
+          "workspace.planChanges",
+          "workspace.createFile",
+        ]);
+        assert.strictEqual(
+          runnerResult.verification?.status,
+          "passed",
+          formatVerificationFailure(runnerResult),
         );
         const indexContent = await readWorkspaceText(
           vscode.Uri.joinPath(fixtureDirectory, "index.html"),
@@ -504,26 +546,6 @@ suite("Live agent loop", () => {
         const scriptContent = await readWorkspaceText(
           vscode.Uri.joinPath(fixtureDirectory, "script.js"),
         );
-        const verification = await new AgentVerifier(
-          new AgentToolRegistry([
-            ...createGitTools(),
-            ...createDiagnosticsTools(),
-          ]),
-        ).verify(result, {
-          includeTests: false,
-        });
-        assert.strictEqual(verification.status, "passed", verification.summary);
-        assert.deepStrictEqual(
-          verification.steps.map((step) => step.tool),
-          ["git.diff", "diagnostics.get"],
-        );
-        assert.strictEqual(approvals.length, createToolNames.length);
-        const approvalDetails = approvals
-          .map((approval) => approval.details ?? "")
-          .join("\n");
-        assert.match(approvalDetails, /index\.html/);
-        assert.match(approvalDetails, /styles\.css/);
-        assert.match(approvalDetails, /script\.js/);
         assert.match(indexContent, /Campeonato LAN CS2/i);
         assert.match(indexContent, /HyperByte Arena/i);
         assert.match(indexContent, /lorem ipsum/i);
@@ -537,13 +559,9 @@ suite("Live agent loop", () => {
         assert.match(scriptContent, /IntersectionObserver/);
         assert.match(scriptContent, /querySelectorAll/);
         assert.match(scriptContent, /\.fade-in/);
-        assert.ok(
-          activities.some(
-            (activity) =>
-              activity.kind === "approval" && activity.status === "waiting",
-          ),
-          "The runtime did not publish the waiting approval activity.",
-        );
+        assert.match(runnerResult.responseContent, /index\.html/i);
+        assert.match(runnerResult.responseContent, /styles\.css/i);
+        assert.match(runnerResult.responseContent, /script\.js/i);
       } finally {
         await deleteWorkspaceUriIfExists(fixtureDirectory, {
           recursive: true,
@@ -740,7 +758,9 @@ class CommandBackedProvider implements AIProvider {
 
 function buildOllamaProfile(modelId: string): ModelProfile {
   const suggested = getSuggestedModelProfile(modelId);
-  const contextWindow = suggested?.contextWindow ?? 8_192;
+  const contextWindow = getLiveContextWindow(
+    suggested?.contextWindow ?? 8_192,
+  );
 
   return {
     ...suggested,
@@ -754,7 +774,7 @@ function buildOllamaProfile(modelId: string): ModelProfile {
       "tool-use",
     ],
     contextWindow,
-    maxTokens: suggested?.maxTokens ?? 2_048,
+    maxTokens: getLiveMaxTokens(suggested?.maxTokens ?? 2_048),
     timeoutMs: getLiveTimeoutMs(suggested?.timeoutMs ?? 240_000),
     endpoint: OLLAMA_ENDPOINT,
     requestOptions: {
@@ -770,6 +790,9 @@ function buildOllamaProfile(modelId: string): ModelProfile {
 
 function buildNvidiaProfile(modelId: string): ModelProfile {
   const suggested = getSuggestedModelProfile(modelId);
+  const contextWindow = getLiveContextWindow(
+    suggested?.contextWindow ?? 262_144,
+  );
 
   return {
     ...suggested,
@@ -782,7 +805,8 @@ function buildNvidiaProfile(modelId: string): ModelProfile {
       "agent",
       "tool-use",
     ],
-    maxTokens: suggested?.maxTokens ?? 4_096,
+    contextWindow,
+    maxTokens: getLiveMaxTokens(suggested?.maxTokens ?? 4_096),
     timeoutMs: getLiveTimeoutMs(240_000),
     requestOptions: {
       ...(suggested?.requestOptions ?? {}),
@@ -800,6 +824,7 @@ function buildOpenAICompatibleProfile(modelId: string): ModelProfile {
     label: `Live Cloud E2E (${modelId})`,
     provider: provider as ModelProvider,
     capabilities: ["chat", "coder", "agent", "tool-use"],
+    contextWindow: getLiveContextWindow(8_192),
     maxTokens: getLiveMaxTokens(4_096),
     timeoutMs: getLiveTimeoutMs(240_000),
     endpoint: getOpenAICompatibleEndpoint(),
@@ -851,6 +876,13 @@ function getOpenAICompatibleEndpoint(): string | undefined {
 function getLiveMaxTokens(defaultValue: number): number {
   return getPositiveInteger(
     getAgentE2EEnv("MAX_TOKENS"),
+    defaultValue,
+  );
+}
+
+function getLiveContextWindow(defaultValue: number): number {
+  return getPositiveInteger(
+    getAgentE2EEnv("CONTEXT_WINDOW"),
     defaultValue,
   );
 }

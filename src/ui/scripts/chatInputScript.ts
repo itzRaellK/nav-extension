@@ -1129,6 +1129,44 @@ export function renderChatInputScript(): string {
                     );
                 }
 
+                if (history.subtasks) {
+                    const receiptsByTask = new Map(
+                        (history.subtasks.receipts || []).map((receipt) => [
+                            receipt.taskId,
+                            receipt
+                        ])
+                    );
+                    appendHistoryStatusCard(
+                        container,
+                        'Subtasks',
+                        history.subtasks.status,
+                        (history.subtasks.receipts || []).length +
+                            ' receipt(s), updated ' +
+                            (history.subtasks.updatedAt || 'n/a'),
+                        (history.subtasks.tasks || []).map((task) => {
+                            const receipt = receiptsByTask.get(task.id);
+                            return [
+                                task.status + ': ' + task.title,
+                                (task.artifacts || []).length
+                                    ? 'files=' + task.artifacts.join(',')
+                                    : '',
+                                receipt?.verification
+                                    ? 'verification=' + receipt.verification
+                                    : '',
+                                receipt?.unresolvedIssues?.length
+                                    ? 'issues=' + receipt.unresolvedIssues.join(' | ')
+                                    : ''
+                            ].filter(Boolean).join(' - ');
+                        }),
+                        history.subtasks.status === 'failed' ||
+                            history.subtasks.status === 'blocked'
+                            ? 'danger'
+                            : history.subtasks.status === 'completed'
+                                ? 'success'
+                                : 'info'
+                    );
+                }
+
                 appendHistorySection(
                     container,
                     'Files',

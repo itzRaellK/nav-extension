@@ -53,17 +53,20 @@ Decision: NavBrain uses configured model profiles with capability `embedding` in
 
 Reason: embedding models are replaceable resources like chat, context and agent models; NavBrain should fail with clear onboarding when no embedding-capable model is configured.
 
-### Broad Tasks Use Bounded File Subtasks
+### Broad Tasks Use Bounded Subtask Orchestration
 
-Decision: Nav should decompose broad multi-file changes into sequential, dependency-aware subtasks with one primary file whenever practical. Each child uses the existing `AgentRuntime`, produces a compact receipt and is verified before dependent work continues.
+Decision: broad Agent Mode work should be decomposed into sequential, dependency-aware subtasks with focused context packets. Each child uses the existing `AgentRuntime`, produces a compact receipt and is verified before dependent work continues.
 
-Reason: an 8K local 7B model is effective on focused edits but loses reliability when it must retain several full files, tool observations and patch corrections in one loop. Decomposition improves predictability without increasing context, weakening safety checks or requiring a larger model.
+Reason: Nav's job is to help any model focus. Small models need bounded tasks to fit in memory and avoid tool-loop drift. Larger models still benefit from explicit contracts, lower context waste, better auditability, safer undo/resume and verification boundaries.
 
 Constraints:
 
-- this is orchestration, not an unrestricted multi-agent swarm;
+- this is core orchestration, not an unrestricted multi-agent swarm or a small-model-only fallback;
 - root and child work have independent budgets;
+- child size is adaptive by model profile, risk, coupling and available context;
 - child runs inherit the root change set and cannot mutate undeclared paths;
+- runtime operation kinds stay closed; artifact `kind` and `role` labels stay open and semantic, optionally supplied by `workspace.planChanges` operation metadata;
+- executable tool input shapes are reinforced through prompt shape cards and deterministic normalization before execution;
 - exact file content is reread when required; child transcripts are replaced by receipts;
 - execution is sequential until conflict detection and undo composition support safe parallelism.
 

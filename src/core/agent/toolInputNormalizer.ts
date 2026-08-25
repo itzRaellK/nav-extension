@@ -28,8 +28,13 @@ export function normalizeToolInput(
     );
   }
 
-  const normalized = repairEscapedTextValues(
-    objectInput,
+  const escapedInput = repairKnownToolInputShape(
+    request.toolName,
+    repairEscapedTextValues(objectInput),
+  );
+  const normalized = repairArraySingletons(
+    escapedInput,
+    tool?.inputSchema,
   ) as Record<string, unknown>;
 
   validateTopLevelObjectSchema(request.toolName, normalized, tool?.inputSchema);
@@ -91,6 +96,195 @@ function repairEscapedTextValues(value: unknown): unknown {
   }
 
   return value;
+}
+
+function repairArraySingletons(
+  value: unknown,
+  schema: Record<string, unknown> | undefined,
+): unknown {
+  if (!schema) {
+    return value;
+  }
+
+  if (schema.type === "array") {
+    const parsedValue = typeof value === "string"
+      ? parseStructuredString(value) ?? value
+      : value;
+    const itemSchema = getObject(schema.items);
+    const values = Array.isArray(parsedValue)
+      ? parsedValue
+      : parsedValue && typeof parsedValue === "object"
+        ? [parsedValue]
+        : parsedValue;
+
+    return Array.isArray(values)
+      ? values.map((item) => repairArraySingletons(item, itemSchema))
+      : values;
+  }
+
+  const parsedValue = schema.type === "object" && typeof value === "string"
+    ? parseStructuredString(value) ?? value
+    : value;
+
+  if (!parsedValue || typeof parsedValue !== "object" || Array.isArray(parsedValue)) {
+    return parsedValue;
+  }
+
+  const properties = getObject(schema.properties);
+
+  if (!properties) {
+    return value;
+  }
+
+  return Object.fromEntries(
+    Object.entries(parsedValue as Record<string, unknown>).map(([key, item]) => [
+      key,
+      repairArraySingletons(item, getObject(properties[key])),
+    ]),
+  );
+}
+
+function parseStructuredString(value: string): unknown {
+  const parsed = parsePossiblyEscapedJson(value);
+
+  if (parsed !== undefined) {
+    return parsed;
+  }
+
+  for (const [open, close] of [["[", "]"], ["{", "}"]] as const) {
+    const start = value.indexOf(open);
+    const end = value.lastIndexOf(close);
+
+    if (start === -1 || end <= start) {
+      continue;
+    }
+
+    const sliced = parsePossiblyEscapedJson(value.slice(start, end + 1));
+
+    if (sliced !== undefined) {
+      return sliced;
+    }
+  }
+
+  return undefined;
+}
+
+function repairKnownToolInputShape(toolName: string, input: unknown): unknown {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return input;
+  }
+
+  const record = input as Record<string, unknown>;
+
+  if (toolName === "workspace.createFile") {
+    return repairCreateFileInput(record);
+  }
+
+  if (toolName === "workspace.applyPatch") {
+    return repairApplyPatchInput(record);
+  }
+
+  return input;
+}
+
+function repairCreateFileInput(
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  if (Array.isArray(input.files)) {
+    return {
+      files: repairCreateFileEntries(input.files, input.overwrite),
+    };
+  }
+
+  const parsedFiles = typeof input.files === "string"
+    ? parseStructuredString(input.files)
+    : input.files;
+
+  if (Array.isArray(parsedFiles)) {
+    return {
+      files: repairCreateFileEntries(parsedFiles, input.overwrite),
+    };
+  }
+
+  if (parsedFiles && typeof parsedFiles === "object") {
+    return {
+      files: repairCreateFileEntries([parsedFiles], input.overwrite),
+    };
+  }
+
+  if (
+    typeof input.files === "string" &&
+    typeof input.content === "string"
+  ) {
+    return {
+      files: [{
+        path: input.files,
+        content: input.content,
+        overwrite: input.overwrite,
+      }],
+    };
+  }
+
+  if (
+    typeof input.path === "string" &&
+    typeof input.content === "string"
+  ) {
+    return {
+      files: [{
+        path: input.path,
+        content: input.content,
+        overwrite: input.overwrite,
+      }],
+    };
+  }
+
+  return input;
+}
+
+function repairCreateFileEntries(
+  files: unknown[],
+  topLevelOverwrite: unknown,
+): unknown[] {
+  return files.map((file) => {
+    if (!file || typeof file !== "object" || Array.isArray(file)) {
+      return file;
+    }
+
+    const record = file as Record<string, unknown>;
+
+    if (record.overwrite !== undefined || topLevelOverwrite === undefined) {
+      return record;
+    }
+
+    return {
+      ...record,
+      overwrite: topLevelOverwrite,
+    };
+  });
+}
+
+function repairApplyPatchInput(
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  if (Array.isArray(input.changes)) {
+    return input;
+  }
+
+  if (
+    typeof input.path === "string" &&
+    typeof input.expectedSha256 === "string" &&
+    input.edits !== undefined
+  ) {
+    return {
+      changes: [{
+        path: input.path,
+        expectedSha256: input.expectedSha256,
+        edits: input.edits,
+      }],
+    };
+  }
+
+  return input;
 }
 
 function wrapArrayInputForTool(

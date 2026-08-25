@@ -117,7 +117,7 @@ function createPlanChangesTool(): AgentTool {
   return {
     name: "workspace.planChanges",
     description:
-      "Declare the intended repository change set before using write or destructive tools. Use this for any project type. Group operations by intent: create, edit, rename, delete, command, verify. After planning, execute only changes that match this declared change set unless new observations require a revised workspace.planChanges call.",
+      "Declare the intended repository change set before using write or destructive tools. Use this for any project type. Group operations by intent: create, edit, rename, delete, command, verify. For file operations, optionally include artifact.kind and artifact.role as open semantic labels such as react-component, database-migration, landing-page-ui, or build-config; do not force labels into a fixed language enum. After planning, execute only changes that match this declared change set unless new observations require a revised workspace.planChanges call.",
     risk: "read",
     effects: {
       files: "none",
@@ -151,6 +151,14 @@ function createPlanChangesTool(): AgentTool {
               from: { type: "string" },
               to: { type: "string" },
               command: { type: "string" },
+              artifact: {
+                type: "object",
+                properties: {
+                  kind: { type: "string" },
+                  role: { type: "string" },
+                },
+                additionalProperties: false,
+              },
               reason: { type: "string", minLength: 1 },
             },
             additionalProperties: false,
@@ -960,6 +968,7 @@ function parseChangeSetOperation(input: unknown): AgentChangeSetOperation {
   const from = getOptionalString(parsed, "from");
   const to = getOptionalString(parsed, "to");
   const command = getOptionalString(parsed, "command");
+  const artifact = parseChangeSetArtifact(parsed.artifact);
 
   if (path) {
     operation.path = validateWorkspaceRelativePath(path);
@@ -975,6 +984,10 @@ function parseChangeSetOperation(input: unknown): AgentChangeSetOperation {
 
   if (command) {
     operation.command = command;
+  }
+
+  if (artifact) {
+    operation.artifact = artifact;
   }
 
   if (
@@ -995,16 +1008,51 @@ function parseChangeSetOperation(input: unknown): AgentChangeSetOperation {
   return operation;
 }
 
+function parseChangeSetArtifact(
+  input: unknown,
+): AgentChangeSetOperation["artifact"] {
+  if (input === undefined || input === null) {
+    return undefined;
+  }
+
+  const parsed = getObject(input, "workspace.planChanges artifact must be an object.");
+  const artifact = {
+    kind: normalizeOpenLabel(getOptionalString(parsed, "kind")),
+    role: normalizeOpenLabel(getOptionalString(parsed, "role")),
+  };
+
+  return artifact.kind || artifact.role ? artifact : undefined;
+}
+
 function formatChangeSetOperation(operation: AgentChangeSetOperation): string {
+  const artifact = operation.artifact
+    ? [
+        operation.artifact.kind ? `kind=${operation.artifact.kind}` : undefined,
+        operation.artifact.role ? `role=${operation.artifact.role}` : undefined,
+      ].filter(Boolean).join(" ")
+    : undefined;
+
   if (operation.kind === "rename") {
-    return `${operation.from ?? "?"} -> ${operation.to ?? "?"} (${operation.reason})`;
+    return [
+      `${operation.from ?? "?"} -> ${operation.to ?? "?"}`,
+      artifact,
+      `(${operation.reason})`,
+    ].filter(Boolean).join(" ");
   }
 
   if (operation.kind === "command") {
-    return `${operation.command ?? "command"} (${operation.reason})`;
+    return [
+      operation.command ?? "command",
+      artifact,
+      `(${operation.reason})`,
+    ].filter(Boolean).join(" ");
   }
 
-  return `${operation.path ?? operation.kind} (${operation.reason})`;
+  return [
+    operation.path ?? operation.kind,
+    artifact,
+    `(${operation.reason})`,
+  ].filter(Boolean).join(" ");
 }
 
 function parseFileChanges(input: unknown): FileChange[] {
@@ -1119,6 +1167,16 @@ function getOptionalString(
   }
 
   return value;
+}
+
+function normalizeOpenLabel(value: string | undefined): string | undefined {
+  const normalized = value?.trim();
+
+  if (!normalized) {
+    return undefined;
+  }
+
+  return normalized.slice(0, 120);
 }
 
 function parseNewFiles(input: unknown): NewFile[] {

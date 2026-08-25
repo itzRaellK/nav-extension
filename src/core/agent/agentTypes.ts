@@ -160,12 +160,18 @@ export type AgentChangeSetOperationKind =
   | "command"
   | "verify";
 
+export interface AgentChangeSetArtifact {
+  kind?: string;
+  role?: string;
+}
+
 export interface AgentChangeSetOperation {
   kind: AgentChangeSetOperationKind;
   path?: string;
   from?: string;
   to?: string;
   command?: string;
+  artifact?: AgentChangeSetArtifact;
   reason: string;
 }
 

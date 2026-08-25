@@ -4,6 +4,7 @@ import {
   AgentToolDescriptor,
   AgentToolResult,
 } from "./agentTypes";
+import { buildToolInputCorrection } from "./agentToolShapeCards";
 import { normalizeToolInput } from "./toolInputNormalizer";
 
 const MAX_TOOL_OBSERVATION_CHARS = 16_000;
@@ -33,6 +34,10 @@ export class AgentToolRegistry {
 
   filter(predicate: (tool: AgentTool) => boolean): AgentToolRegistry {
     return new AgentToolRegistry([...this.tools.values()].filter(predicate));
+  }
+
+  map(transform: (tool: AgentTool) => AgentTool): AgentToolRegistry {
+    return new AgentToolRegistry([...this.tools.values()].map(transform));
   }
 
   resolveName(name: string): string {
@@ -98,12 +103,29 @@ export class AgentToolRegistry {
       throw new AgentRunCanceledError();
     }
 
+    let normalizedInput: Record<string, unknown>;
+
     try {
-      const normalizedInput = normalizeToolInput({
+      normalizedInput = normalizeToolInput({
         toolName: resolvedName,
         input,
         tools: this.list(),
       });
+    } catch (error) {
+      return limitObservation({
+        content: buildToolInputCorrection(
+          resolvedName,
+          error instanceof Error ? error.message : "Invalid agent tool input.",
+        ),
+        isError: true,
+        metadata: {
+          toolInputError: true,
+          tool: resolvedName,
+        },
+      });
+    }
+
+    try {
       const result = await tool.execute(normalizedInput, context);
       const normalizedResult =
         resolvedName === name
@@ -131,8 +153,7 @@ export class AgentToolRegistry {
       }
 
       return limitObservation({
-        content:
-          error instanceof Error ? error.message : "Agent tool failed.",
+        content: error instanceof Error ? error.message : "Agent tool failed.",
         isError: true,
       });
     }

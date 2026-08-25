@@ -15,7 +15,6 @@ import {
   validateWorkspaceRelativePath,
 } from "../core/agent/tools/workspaceReadTools";
 import {
-  isAgentDecisionFormatErrorMessage,
   JsonAgentTurnDriver,
   parseAgentDecision,
 } from "../core/agent/jsonAgentTurnDriver";
@@ -190,6 +189,101 @@ function createEmptyDiscoveryTool(name: "workspace.listFiles" | "workspace.searc
 }
 
 suite("Agent runtime", () => {
+  test("continues when the model finalizes immediately after planChanges", async () => {
+    const changeSet = {
+      summary: "Create a file.",
+      operations: [
+        {
+          kind: "create" as const,
+          path: "created.txt",
+          reason: "User asked for it.",
+        },
+      ],
+      verification: [],
+    };
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: changeSet,
+      },
+      {
+        type: "final",
+        content: "Planned the file.",
+      },
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: {
+          files: [
+            {
+              path: "created.txt",
+              content: "ok",
+            },
+          ],
+        },
+      },
+      {
+        type: "final",
+        content: "Created the file.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        {
+          name: "workspace.planChanges",
+          description: "Plan changes.",
+          risk: "read",
+          inputSchema: {
+            type: "object",
+          },
+          execute: async () => ({
+            content: "Change set planned.",
+            metadata: {
+              changeSet,
+            },
+          }),
+        },
+        {
+          name: "workspace.createFile",
+          description: "Create files.",
+          risk: "write",
+          requiresChangeSet: true,
+          inputSchema: {
+            type: "object",
+          },
+          execute: async () => ({
+            content: "Created file.",
+            metadata: {
+              files: ["created.txt"],
+            },
+          }),
+        },
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Create created.txt",
+      autonomy: "autoEdit",
+      maxSteps: 5,
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.content, "Created the file.");
+    assert.match(
+      driver.requests[2].context ?? "",
+      /workspace\.planChanges observation is not a file edit/,
+    );
+    assert.deepStrictEqual(result.workingSet.files, [
+      {
+        path: "created.txt",
+        operation: "created",
+        sha256: undefined,
+      },
+    ]);
+  });
+
   test("registers the camelCase workspace tool names used by the runtime", () => {
     const registry = new AgentToolRegistry(createWorkspaceReadTools());
 
@@ -426,9 +520,13 @@ suite("Agent runtime", () => {
         },
       },
     );
-    assert.throws(
-      () => parseAgentDecision('{"type":"tool","name":"x"}'),
-      /input object/,
+    assert.deepStrictEqual(
+      parseAgentDecision('{"type":"tool","name":"x"}'),
+      {
+        type: "tool",
+        name: "x",
+        input: undefined,
+      },
     );
   });
 
@@ -484,24 +582,24 @@ suite("Agent runtime", () => {
     );
   });
 
-  test("classifies malformed agent decision output as a format error", async () => {
+  test("falls back to final text when malformed repair output remains textual", async () => {
     const provider = new QueuedProvider([
       "I should inspect a file.",
       "{ invalid json",
     ]);
     const driver = new JsonAgentTurnDriver(provider);
 
-    await assert.rejects(
-      () => driver.decide({
-        runId: "invalid-json",
-        goal: "Inspect",
-        tools: [],
-        steps: [],
-      }),
-      (error: unknown) =>
-        error instanceof Error &&
-        isAgentDecisionFormatErrorMessage(error.message),
-    );
+    const decision = await driver.decide({
+      runId: "invalid-json",
+      goal: "Inspect",
+      tools: [],
+      steps: [],
+    });
+
+    assert.deepStrictEqual(decision, {
+      type: "final",
+      content: "{ invalid json",
+    });
     assert.strictEqual(provider.requests.length, 2);
   });
 
@@ -1932,6 +2030,7 @@ suite("Agent runtime", () => {
     const result = await runtime.run({
       goal: "Create a landing page",
       autonomy: "autoEdit",
+      maxSteps: 2,
     });
 
     assert.strictEqual(result.status, "failed");
@@ -2056,7 +2155,7 @@ suite("Agent runtime", () => {
       autonomy: "autoEdit",
     });
 
-    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.status, "failed");
     assert.strictEqual(result.steps[1].observation?.isError, true);
     assert.match(result.steps[1].observation?.content ?? "", /outside the declared change set/);
     assert.strictEqual(result.changeSet?.operations[0].path, "src/app.ts");

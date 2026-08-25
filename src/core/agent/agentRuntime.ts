@@ -157,6 +157,11 @@ export class AgentRuntime {
               "Call the matching write, command, or verification tool before returning a completed final answer.",
             ].join(" ");
 
+            if (index < maxSteps - 1) {
+              runtimeGuidance = message;
+              continue;
+            }
+
             return buildRunResult(
               runId,
               "failed",
@@ -1228,10 +1233,6 @@ function getPendingWorkspaceChangeSetOperations(
 
       return getConfirmedWorkspaceOperations(step);
     });
-
-  if (!completedOperations.length) {
-    return [];
-  }
 
   return latest.changeSet.operations.filter((planned) =>
     isWorkspaceChangeSetOperation(planned) &&

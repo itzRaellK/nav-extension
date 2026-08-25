@@ -239,6 +239,466 @@ suite("Agent conversation runner", () => {
     assert.strictEqual(reviewerProvider.requests.length, 1);
   });
 
+  test("decomposes broad multi-file work into scoped child runs", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Update three landing page files.",
+            operations: [
+              {
+                kind: "edit",
+                path: "index.html",
+                reason: "Update page structure.",
+              },
+              {
+                kind: "edit",
+                path: "styles.css",
+                reason: "Update page presentation.",
+              },
+              {
+                kind: "edit",
+                path: "script.js",
+                reason: "Update page interaction.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Root change set planned.",
+        }),
+      },
+      createPlanChangeDecision("index.html"),
+      createPatchDecision("index.html"),
+      createFinalDecision("Edited index.html."),
+      createPlanChangeDecision("styles.css"),
+      createPatchDecision("styles.css"),
+      createFinalDecision("Edited styles.css."),
+      createPlanChangeDecision("script.js"),
+      createPatchDecision("script.js"),
+      createFinalDecision("Edited script.js."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-subtasks",
+      goal: "Update multiple files: index.html, styles.css, and script.js.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, applyPatchTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Update multiple files: index.html, styles.css, and script.js.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-subtasks"),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+    const toolNames = result.result.steps
+      .map((step) => step.decision)
+      .filter((decision) => decision.type === "tool")
+      .map((decision) => decision.name);
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(result.responseContent, /Completed 3 bounded subtask/);
+    assert.deepStrictEqual(toolNames, [
+      "workspace.planChanges",
+      "workspace.applyPatch",
+      "workspace.planChanges",
+      "workspace.applyPatch",
+      "workspace.planChanges",
+      "workspace.applyPatch",
+    ]);
+    assert.deepStrictEqual(
+      result.result.workingSet.files
+        .filter((file) => file.operation === "modified")
+        .map((file) => file.path),
+      ["index.html", "styles.css", "script.js"],
+    );
+    assert.deepStrictEqual(
+      result.result.workingSet.changeSet?.operations.map((operation) => ({
+        kind: operation.kind,
+        path: operation.path,
+      })),
+      [
+        { kind: "edit", path: "index.html" },
+        { kind: "edit", path: "styles.css" },
+        { kind: "edit", path: "script.js" },
+      ],
+    );
+  });
+
+  test("fills omitted explicit file paths before building subtasks", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Update the landing page.",
+            operations: [
+              {
+                kind: "edit",
+                path: "index.html",
+                reason: "Update page structure.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Root change set planned.",
+        }),
+      },
+      createPlanChangeDecision("index.html"),
+      createPatchDecision("index.html"),
+      createFinalDecision("Edited index.html."),
+      createPlanChangeDecision("styles.css"),
+      createPatchDecision("styles.css"),
+      createFinalDecision("Edited styles.css."),
+      createPlanChangeDecision("script.js"),
+      createPatchDecision("script.js"),
+      createFinalDecision("Edited script.js."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-subtasks-completed-coverage",
+      goal: "Update multiple files: index.html, styles.css, and script.js.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, applyPatchTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Update multiple files: index.html, styles.css, and script.js.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-subtasks-completed-coverage",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(result.responseContent, /Completed 3 bounded subtask/);
+    assert.deepStrictEqual(
+      result.result.workingSet.changeSet?.operations.map((operation) =>
+        operation.path
+      ),
+      ["index.html", "styles.css", "script.js"],
+    );
+  });
+
+  test("decomposes broad multi-file creation into scoped child runs", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create a static landing page.",
+            operations: [
+              {
+                kind: "create",
+                path: "index.html",
+                reason: "Create the page structure.",
+              },
+              {
+                kind: "create",
+                path: "styles.css",
+                reason: "Create the page presentation.",
+              },
+              {
+                kind: "create",
+                path: "script.js",
+                reason: "Create the page interaction.",
+              },
+              {
+                kind: "create",
+                path: "extra.md",
+                reason: "A model-proposed extra artifact outside the explicit scope.",
+              },
+              {
+                kind: "create",
+                path: "index.html",
+                reason: "Duplicate page structure operation.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Root creation change set planned.",
+        }),
+      },
+      createPlanChangeDecision("index.html", "create"),
+      createCreateFileDecision("index.html"),
+      createFinalDecision("Created index.html."),
+      createPlanChangeDecision("styles.css", "create"),
+      createCreateFileDecision("styles.css"),
+      createFinalDecision("Created styles.css."),
+      createPlanChangeDecision("script.js", "create"),
+      createCreateFileDecision("script.js"),
+      createFinalDecision("Created script.js."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-subtasks-create",
+      goal: "Create exactly these files: index.html, styles.css, and script.js.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, createFileTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Create exactly these files: index.html, styles.css, and script.js.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-subtasks-create"),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+    const toolNames = result.result.steps
+      .map((step) => step.decision)
+      .filter((decision) => decision.type === "tool")
+      .map((decision) => decision.name);
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(result.responseContent, /Completed 3 bounded subtask/);
+    assert.deepStrictEqual(toolNames, [
+      "workspace.planChanges",
+      "workspace.createFile",
+      "workspace.planChanges",
+      "workspace.createFile",
+      "workspace.planChanges",
+      "workspace.createFile",
+    ]);
+    assert.deepStrictEqual(
+      result.result.workingSet.files
+        .filter((file) => file.operation === "created")
+        .map((file) => file.path),
+      ["index.html", "styles.css", "script.js"],
+    );
+  });
+
+  test("uses deterministic subtask change set when broad root planning omits planChanges", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "I will create the files.",
+        }),
+      },
+      createPlanChangeDecision("index.html", "create"),
+      createCreateFileDecision("index.html"),
+      createFinalDecision("Created index.html."),
+      createPlanChangeDecision("styles.css", "create"),
+      createCreateFileDecision("styles.css"),
+      createFinalDecision("Created styles.css."),
+      createPlanChangeDecision("script.js", "create"),
+      createCreateFileDecision("script.js"),
+      createFinalDecision("Created script.js."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-subtasks-deterministic-create",
+      goal: "Create exactly these files: index.html, styles.css, and script.js.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, createFileTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Create exactly these files: index.html, styles.css, and script.js.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-subtasks-deterministic-create",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(result.responseContent, /Completed 3 bounded subtask/);
+    assert.deepStrictEqual(
+      result.result.workingSet.changeSet?.operations.map((operation) => ({
+        kind: operation.kind,
+        path: operation.path,
+      })),
+      [
+        { kind: "create", path: "index.html" },
+        { kind: "create", path: "styles.css" },
+        { kind: "create", path: "script.js" },
+      ],
+    );
+  });
+
+  test("uses deterministic subtask change set when root planning is not executable", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Inspect before deciding.",
+            operations: [
+              {
+                kind: "inspect",
+                path: "index.html",
+                reason: "Look at the page first.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Only inspection was planned.",
+        }),
+      },
+      createPlanChangeDecision("index.html", "edit"),
+      createPatchDecision("index.html"),
+      createFinalDecision("Updated index.html."),
+      createPlanChangeDecision("styles.css", "edit"),
+      createPatchDecision("styles.css"),
+      createFinalDecision("Updated styles.css."),
+      createPlanChangeDecision("script.js", "edit"),
+      createPatchDecision("script.js"),
+      createFinalDecision("Updated script.js."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-subtasks-deterministic-after-vague-root",
+      goal: "Update exactly these files: index.html, styles.css, and script.js.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, applyPatchTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Update exactly these files: index.html, styles.css, and script.js.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-subtasks-deterministic-after-vague-root",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(result.responseContent, /Completed 3 bounded subtask/);
+    assert.deepStrictEqual(
+      result.result.workingSet.changeSet?.operations.map((operation) => ({
+        kind: operation.kind,
+        path: operation.path,
+      })),
+      [
+        { kind: "edit", path: "index.html" },
+        { kind: "edit", path: "styles.css" },
+        { kind: "edit", path: "script.js" },
+      ],
+    );
+  });
+
   test("corrects once after verifier failure and keeps the final verification", async () => {
     const provider = new QueueProvider([
       {
@@ -572,12 +1032,41 @@ const createFileTool: AgentTool = {
   },
   risk: "write",
   async execute(input) {
+    const files = Array.isArray((input as { files?: unknown }).files)
+      ? (input as { files: Array<{ path?: unknown }> }).files
+      : [];
     const path = typeof (input as { path?: unknown }).path === "string"
       ? (input as { path: string }).path
-      : "created.txt";
+      : typeof files[0]?.path === "string"
+        ? files[0].path
+        : "created.txt";
 
     return {
       content: `Created ${path}.`,
+      metadata: {
+        files: [path],
+      },
+    };
+  },
+};
+
+const applyPatchTool: AgentTool = {
+  name: "workspace.applyPatch",
+  description: "Patch a file.",
+  inputSchema: {
+    type: "object",
+  },
+  risk: "write",
+  async execute(input) {
+    const path =
+      Array.isArray((input as { changes?: unknown }).changes) &&
+      typeof ((input as { changes: Array<{ path?: unknown }> }).changes[0]?.path) ===
+        "string"
+        ? (input as { changes: Array<{ path: string }> }).changes[0].path
+        : "patched.txt";
+
+    return {
+      content: `Patched ${path}.`,
       metadata: {
         files: [path],
       },
@@ -733,4 +1222,76 @@ function createVerificationTools(testPasses: boolean[]): AgentTool[] {
       },
     },
   ];
+}
+
+function createPlanChangeDecision(
+  path: string,
+  kind: "edit" | "create" = "edit",
+): AIChatResponse {
+  return {
+    content: JSON.stringify({
+      type: "tool",
+      name: "workspace.planChanges",
+      input: {
+        summary: `${kind === "create" ? "Create" : "Edit"} ${path}.`,
+        operations: [
+          {
+            kind,
+            path,
+            reason: `${kind === "create" ? "Create" : "Update"} ${path}.`,
+          },
+        ],
+      },
+    }),
+  };
+}
+
+function createCreateFileDecision(path: string): AIChatResponse {
+  return {
+    content: JSON.stringify({
+      type: "tool",
+      name: "workspace.createFile",
+      input: {
+        files: [
+          {
+            path,
+            content: `${path} content`,
+          },
+        ],
+      },
+    }),
+  };
+}
+
+function createPatchDecision(path: string): AIChatResponse {
+  return {
+    content: JSON.stringify({
+      type: "tool",
+      name: "workspace.applyPatch",
+      input: {
+        changes: [
+          {
+            path,
+            expectedSha256:
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            edits: [
+              {
+                oldText: "before",
+                newText: "after",
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  };
+}
+
+function createFinalDecision(content: string): AIChatResponse {
+  return {
+    content: JSON.stringify({
+      type: "final",
+      content,
+    }),
+  };
 }

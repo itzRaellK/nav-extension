@@ -26,6 +26,7 @@ import {
   estimateAgentPromptChars,
   selectAgentWorkingMemory,
 } from "./agentWorkingMemory";
+import { buildToolShapeCardsForDescriptors } from "./agentToolShapeCards";
 
 export class NativeAgentTurnDriver implements AgentTurnDriver {
   private fallbackOnly = false;
@@ -102,6 +103,7 @@ export function buildNativeAgentMessages(
 ): AIMessage[] {
   const budget = createAgentPromptBudget(promptBudgetOptions);
   const hasWriteTool = request.tools.some((tool) => tool.risk === "write");
+  const toolShapeCards = buildToolShapeCardsForDescriptors(request.tools);
   const contextLimit = request.steps.length
     ? budget.maxFollowupContextChars
     : budget.maxInitialContextChars;
@@ -124,6 +126,7 @@ export function buildNativeAgentMessages(
         hasWriteTool
           ? "When using workspace.applyPatch, the changes array must contain real file changes. For a small edit, use exact unique oldText snippets from the latest workspace.readFile result. For a broad rewrite of any file type, use one edit where oldText is the entire current file content and newText is the complete replacement content. Never call workspace.applyPatch with empty changes or empty edits."
           : undefined,
+        toolShapeCards,
         "If a tool result is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
         "Avoid repeating an identical tool call. Use previous tool results to make progress.",
       ].filter(Boolean).join("\n\n"),

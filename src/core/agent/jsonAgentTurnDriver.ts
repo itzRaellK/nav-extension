@@ -14,6 +14,7 @@ import { getCurrentDatePrompt } from "./agentPromptTime";
 import {
   AGENT_DECISION_FORMAT_ERROR_MESSAGES,
   interpretAgentTextDecision,
+  interpretAgentTextDecisionOrFinal,
 } from "./agentDecisionInterpreter";
 import {
   AgentPromptBudgetOptions,
@@ -21,6 +22,7 @@ import {
   estimateAgentPromptChars,
   selectAgentWorkingMemory,
 } from "./agentWorkingMemory";
+import { buildToolShapeCardsForDescriptors } from "./agentToolShapeCards";
 
 export class JsonAgentTurnDriver implements AgentTurnDriver {
   constructor(
@@ -61,7 +63,14 @@ export class JsonAgentTurnDriver implements AgentTurnDriver {
       });
       assertNonEmptyResponse(repairedResponse);
 
-      return parseAgentDecision(repairedResponse.content, request.tools);
+      try {
+        return parseAgentDecision(repairedResponse.content, request.tools);
+      } catch {
+        return interpretAgentTextDecisionOrFinal(
+          repairedResponse.content,
+          request.tools,
+        );
+      }
     }
   }
 }
@@ -84,6 +93,7 @@ export function buildAgentDecisionMessages(
   const budget = createAgentPromptBudget(promptBudgetOptions);
   const tools = request.tools.map(formatToolForPrompt);
   const hasWriteTool = request.tools.some((tool) => tool.risk === "write");
+  const toolShapeCards = buildToolShapeCardsForDescriptors(request.tools);
   const contextLimit = request.steps.length
     ? budget.maxFollowupContextChars
     : budget.maxInitialContextChars;
@@ -105,6 +115,7 @@ export function buildAgentDecisionMessages(
     hasWriteTool
       ? "When using workspace.applyPatch, the changes array must contain real file changes. For a small edit, use exact unique oldText snippets from the latest workspace.readFile observation. For a broad rewrite of any file type, use one edit where oldText is the entire current file content and newText is the complete replacement content. Never call workspace.applyPatch with empty changes or empty edits."
       : undefined,
+    toolShapeCards,
     "If a tool observation is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
     "Avoid repeating an identical tool call. Use observations from previous steps to make progress.",
     `Available tools:\n${JSON.stringify(tools)}`,

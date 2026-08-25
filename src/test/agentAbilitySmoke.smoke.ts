@@ -61,6 +61,10 @@ const AGENT_RUN_TIMEOUT_MS = getPositiveInteger(
   getSmokeEnv("AGENT_RUN_TIMEOUT_MS"),
   120_000,
 );
+const CONTEXT_WINDOW = getPositiveInteger(
+  getSmokeEnv("CONTEXT_WINDOW"),
+  8_192,
+);
 const MAX_MODELS = getPositiveInteger(getSmokeEnv("MAX_MODELS"), 100);
 
 suite("Agent ability smoke", () => {
@@ -565,6 +569,7 @@ function createOllamaProvider(
     label: modelId,
     provider: "ollama",
     capabilities: ["chat", "coder", "agent", "tool-use"],
+    contextWindow: CONTEXT_WINDOW,
     maxTokens: 4_096,
     timeoutMs: REQUEST_TIMEOUT_MS,
     endpoint: OLLAMA_ENDPOINT,

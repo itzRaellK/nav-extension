@@ -52,15 +52,11 @@ export function interpretAgentTextDecision(
 
     const input = getToolInputEnvelope(parsed);
 
-    try {
-      return {
-        type: "tool",
-        name: toolName,
-        input: normalizeToolInput({ toolName, input, tools }),
-      };
-    } catch {
-      throw new Error("A tool decision requires an input object.");
-    }
+    return {
+      type: "tool",
+      name: toolName,
+      input: tryNormalizeToolInput(toolName, input, tools),
+    };
   }
 
   throw new Error('Agent decision type must be "tool" or "final".');
@@ -153,13 +149,21 @@ export function interpretNativeToolCall(
   return {
     type: "tool",
     name: toolCall.name,
-    input: normalizeToolInput({
-      toolName: toolCall.name,
-      input: toolCall.input,
-      tools,
-    }),
+    input: tryNormalizeToolInput(toolCall.name, toolCall.input, tools),
     callId: toolCall.id,
   };
+}
+
+function tryNormalizeToolInput(
+  toolName: string,
+  input: unknown,
+  tools: AgentToolDescriptor[],
+): unknown {
+  try {
+    return normalizeToolInput({ toolName, input, tools });
+  } catch {
+    return input;
+  }
 }
 
 function parseJsonObject(content: string): Record<string, unknown> {

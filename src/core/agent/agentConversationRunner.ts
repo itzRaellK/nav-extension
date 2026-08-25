@@ -24,6 +24,9 @@ import {
   buildAgentRunHistorySnapshot,
 } from "./agentRunHistory";
 import { AgentRuntime } from "./agentRuntime";
+import { maybeRunSubtaskOrchestration } from "./agentSubtaskOrchestrator";
+import { AgentSubtaskStateStore } from "./agentSubtaskStore";
+import { AgentTaskGraphState } from "./agentSubtasks";
 import { AgentToolRegistry } from "./agentToolRegistry";
 import {
   AgentActivity,
@@ -89,6 +92,7 @@ export interface AgentConversationRunRequest {
   ): Promise<AgentApprovalDecision>;
   publishPlan?(plan: AgentPlan): void | Promise<void>;
   enableReadOnlyExploration?: boolean;
+  subtaskStateStore?: AgentSubtaskStateStore;
 }
 
 export interface AgentConversationRunResult {
@@ -98,12 +102,16 @@ export interface AgentConversationRunResult {
   history: AgentRunHistorySnapshot;
   verification?: AgentVerificationReport;
   review?: AgentReviewReport;
+  subtasks?: AgentTaskGraphState;
   metrics?: AgentRunMetrics;
   status: AgentRunResult["status"];
 }
 
 export class AgentConversationRunFailedError extends Error {
-  constructor(readonly result: AgentRunResult) {
+  constructor(
+    readonly result: AgentRunResult,
+    readonly subtasks?: AgentTaskGraphState,
+  ) {
     super(result.content);
     this.name = "AgentConversationRunFailedError";
   }
@@ -144,24 +152,54 @@ export class AgentConversationRunner {
       ),
       effectiveRequest.tools,
     );
+    const agentContext = buildAgentContext(
+      modelContext,
+      effectiveRequest.recentMessages,
+      effectiveRequest.autonomy,
+      plan,
+      effectiveRequest.goal,
+    );
+    let subtaskState: AgentTaskGraphState | undefined;
+    const orchestrationResult = await effectiveRequest.performanceTrace.measure(
+      "agent",
+      async () => {
+        const orchestrated = await maybeRunSubtaskOrchestration({
+          runId: effectiveRequest.runId,
+          goal: effectiveRequest.goal,
+          provider: effectiveRequest.provider,
+          tools: effectiveRequest.tools,
+          modelContext,
+          recentMessages: effectiveRequest.recentMessages,
+          autonomy: effectiveRequest.autonomy,
+          signal: effectiveRequest.signal,
+          promptBudget: effectiveRequest.promptBudget,
+          verifierPolicy: effectiveRequest.verifierPolicy,
+          subtaskStateStore: effectiveRequest.subtaskStateStore,
+          plan,
+          onActivity: effectiveRequest.onActivity,
+          requestApproval: effectiveRequest.requestApproval,
+        });
 
-    effectiveRequest.performanceTrace.start("agent");
-    let result = await runtime.run({
-      runId: effectiveRequest.runId,
-      goal: effectiveRequest.goal,
-      context: buildAgentContext(
-        modelContext,
-        effectiveRequest.recentMessages,
-        effectiveRequest.autonomy,
-        plan,
-        effectiveRequest.goal,
-      ),
-      signal: effectiveRequest.signal,
-      autonomy: effectiveRequest.autonomy,
-      onActivity: effectiveRequest.onActivity,
-      requestApproval: effectiveRequest.requestApproval,
-    });
-    effectiveRequest.performanceTrace.finishStage("agent");
+        if (orchestrated) {
+          return orchestrated;
+        }
+
+        return {
+          result: await runtime.run({
+            runId: effectiveRequest.runId,
+            goal: effectiveRequest.goal,
+            context: agentContext,
+            signal: effectiveRequest.signal,
+            autonomy: effectiveRequest.autonomy,
+            onActivity: effectiveRequest.onActivity,
+            requestApproval: effectiveRequest.requestApproval,
+          }),
+          state: undefined,
+        };
+      },
+    );
+    let result = orchestrationResult.result;
+    subtaskState = orchestrationResult.state;
     throwIfCanceled(effectiveRequest.signal);
 
     if (result.status === "canceled") {
@@ -169,7 +207,7 @@ export class AgentConversationRunner {
     }
 
     if (result.status !== "completed") {
-      throw new AgentConversationRunFailedError(result);
+      throw new AgentConversationRunFailedError(result, subtaskState);
     }
 
     let verification = await this.verifyAgentRun(result, effectiveRequest);
@@ -186,6 +224,7 @@ export class AgentConversationRunner {
       if (correction) {
         result = correction.result;
         verification = correction.verificationReport;
+        subtaskState = undefined;
       }
     }
     throwIfCanceled(effectiveRequest.signal);
@@ -214,9 +253,11 @@ export class AgentConversationRunner {
         result,
         verification,
         review,
+        subtaskState,
       ),
       verification,
       review,
+      subtasks: subtaskState,
       metrics: result.metrics,
       status: result.status,
     };

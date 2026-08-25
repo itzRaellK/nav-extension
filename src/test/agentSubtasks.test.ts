@@ -1,0 +1,217 @@
+import * as assert from "assert";
+import {
+  AgentTaskGraph,
+  buildAgentTaskGraphFromChangeSet,
+  validateAgentTaskGraph,
+} from "../core/agent/agentSubtasks";
+import { AgentChangeSet } from "../core/agent/agentTypes";
+
+suite("Agent subtasks", () => {
+  test("builds a sequential task graph from a three-file change set", () => {
+    const changeSet: AgentChangeSet = {
+      summary: "Improve landing page structure, presentation, and interaction.",
+      operations: [
+        {
+          kind: "edit",
+          path: "index.html",
+          reason: "Add stable DOM sections for the page.",
+        },
+        {
+          kind: "edit",
+          path: "styles.css",
+          reason: "Style the confirmed sections.",
+        },
+        {
+          kind: "edit",
+          path: "script.js",
+          reason: "Animate the confirmed sections.",
+        },
+        {
+          kind: "verify",
+          reason: "Confirm preview, diff, and diagnostics.",
+        },
+      ],
+      verification: ["Run browser preview", "Inspect git diff"],
+    };
+
+    const graph = buildAgentTaskGraphFromChangeSet(changeSet, {
+      rootRunId: "run-1",
+      rootGoal: "Improve the landing page with animations.",
+      artifactHints: [
+        {
+          path: "index.html",
+          kind: "markup-document",
+          role: "page-structure",
+        },
+        {
+          path: "styles.css",
+          kind: "stylesheet",
+          role: "page-presentation",
+        },
+        {
+          path: "script.js",
+          kind: "client-script",
+          role: "page-interaction",
+        },
+      ],
+    });
+
+    assert.strictEqual(graph.tasks.length, 4);
+    assert.deepStrictEqual(
+      graph.tasks.map((task) => task.status),
+      ["ready", "ready", "ready", "pending"],
+    );
+    assert.deepStrictEqual(graph.tasks[0].primaryArtifacts, [
+      {
+        path: "index.html",
+        kind: "markup-document",
+        role: "page-structure",
+      },
+    ]);
+    assert.deepStrictEqual(
+      graph.tasks[3].dependencyIds,
+      graph.tasks.slice(0, 3).map((task) => task.id),
+    );
+    assert.ok(graph.tasks[0].allowedTools.includes("workspace.applyPatch"));
+    assert.ok(graph.tasks[3].allowedTools.includes("browser.preview"));
+  });
+
+  test("keeps artifact semantics open instead of validating a language enum", () => {
+    const changeSet: AgentChangeSet = {
+      summary: "Update rendering shader.",
+      operations: [
+        {
+          kind: "edit",
+          path: "Shaders/Water.usf",
+          reason: "Adjust refraction.",
+        },
+      ],
+      verification: [],
+    };
+
+    const graph = buildAgentTaskGraphFromChangeSet(changeSet, {
+      rootGoal: "Make the water shader less noisy.",
+      artifactHints: [
+        {
+          path: "Shaders/Water.usf",
+          kind: "unreal-shader-source",
+          role: "water-refraction",
+        },
+      ],
+    });
+
+    assert.strictEqual(
+      graph.tasks[0].primaryArtifacts[0].kind,
+      "unreal-shader-source",
+    );
+    assert.deepStrictEqual(validateAgentTaskGraph(graph), {
+      valid: true,
+      errors: [],
+    });
+  });
+
+  test("adds dependencies for repeated operations on the same artifact", () => {
+    const changeSet: AgentChangeSet = {
+      summary: "Update session implementation and verification.",
+      operations: [
+        {
+          kind: "edit",
+          path: "src/auth/session.ts",
+          reason: "Add session parsing.",
+        },
+        {
+          kind: "edit",
+          path: "src/auth/session.ts",
+          reason: "Wire validation after parsing.",
+        },
+      ],
+      verification: [],
+    };
+
+    const graph = buildAgentTaskGraphFromChangeSet(changeSet, {
+      rootGoal: "Harden session handling.",
+    });
+
+    assert.deepStrictEqual(graph.tasks[1].dependencyIds, [graph.tasks[0].id]);
+  });
+
+  test("rejects child ownership outside the root change set", () => {
+    const graph = buildAgentTaskGraphFromChangeSet(
+      {
+        summary: "Edit one file.",
+        operations: [
+          {
+            kind: "edit",
+            path: "src/a.ts",
+            reason: "Change A.",
+          },
+        ],
+        verification: [],
+      },
+      {
+        rootGoal: "Change A.",
+      },
+    );
+
+    const invalid: AgentTaskGraph = {
+      ...graph,
+      tasks: [
+        {
+          ...graph.tasks[0],
+          primaryArtifacts: [
+            {
+              path: "src/b.ts",
+              kind: "typescript-source",
+              role: "unplanned-file",
+            },
+          ],
+        },
+      ],
+    };
+    const validation = validateAgentTaskGraph(invalid);
+
+    assert.strictEqual(validation.valid, false);
+    assert.match(validation.errors.join("\n"), /outside the root change set/);
+  });
+
+  test("rejects dependency cycles", () => {
+    const graph = buildAgentTaskGraphFromChangeSet(
+      {
+        summary: "Edit two files.",
+        operations: [
+          {
+            kind: "edit",
+            path: "src/a.ts",
+            reason: "Change A.",
+          },
+          {
+            kind: "edit",
+            path: "src/b.ts",
+            reason: "Change B.",
+          },
+        ],
+        verification: [],
+      },
+      {
+        rootGoal: "Change A and B.",
+      },
+    );
+    const invalid: AgentTaskGraph = {
+      ...graph,
+      tasks: [
+        {
+          ...graph.tasks[0],
+          dependencyIds: [graph.tasks[1].id],
+        },
+        {
+          ...graph.tasks[1],
+          dependencyIds: [graph.tasks[0].id],
+        },
+      ],
+    };
+    const validation = validateAgentTaskGraph(invalid);
+
+    assert.strictEqual(validation.valid, false);
+    assert.match(validation.errors.join("\n"), /dependency cycle/);
+  });
+});

@@ -7,6 +7,7 @@ import {
 } from "./agentTypes";
 import { AgentVerificationReport } from "./agentVerifier";
 import { AgentReviewReport } from "./agentReviewer";
+import { AgentTaskGraphState } from "./agentSubtasks";
 
 const MAX_STEP_CONTENT_CHARS = 1_200;
 const MAX_HISTORY_STEPS = 40;
@@ -29,6 +30,7 @@ export interface AgentRunHistorySnapshot {
   failure?: AgentRunResult["failure"];
   undoAvailable: boolean;
   undoActionCount: number;
+  subtasks?: AgentRunSubtaskHistory;
 }
 
 export interface AgentRunHistoryToolStep {
@@ -40,11 +42,33 @@ export interface AgentRunHistoryToolStep {
   metadata?: Record<string, unknown>;
 }
 
+export interface AgentRunSubtaskHistory {
+  status: AgentTaskGraphState["status"];
+  activeTaskId?: string;
+  updatedAt: string;
+  tasks: Array<{
+    id: string;
+    title: string;
+    status: string;
+    artifacts: string[];
+    dependencies: string[];
+  }>;
+  receipts: Array<{
+    taskId: string;
+    status: string;
+    changedFiles: string[];
+    verification?: string;
+    unresolvedIssues: string[];
+    completedAt: string;
+  }>;
+}
+
 export function buildAgentRunHistorySnapshot(
   goal: string,
   result: AgentRunResult,
   verification?: AgentVerificationReport,
   review?: AgentReviewReport,
+  subtasks?: AgentTaskGraphState,
 ): AgentRunHistorySnapshot {
   return {
     runId: result.runId,
@@ -78,6 +102,7 @@ export function buildAgentRunHistorySnapshot(
     failure: result.failure,
     undoAvailable: result.undoPlan.length > 0,
     undoActionCount: result.undoPlan.length,
+    subtasks: subtasks ? formatSubtaskHistory(subtasks) : undefined,
   };
 }
 
@@ -87,4 +112,31 @@ function limitText(value: string): string {
   }
 
   return `${value.slice(0, MAX_STEP_CONTENT_CHARS)}\n[History content truncated.]`;
+}
+
+function formatSubtaskHistory(
+  state: AgentTaskGraphState,
+): AgentRunSubtaskHistory {
+  return {
+    status: state.status,
+    activeTaskId: state.activeTaskId,
+    updatedAt: state.updatedAt,
+    tasks: state.graph.tasks.map((task) => ({
+      id: task.id,
+      title: task.title,
+      status: task.status,
+      artifacts: task.primaryArtifacts.map((artifact) => artifact.path),
+      dependencies: task.dependencyIds,
+    })),
+    receipts: state.receipts.map((receipt) => ({
+      taskId: receipt.taskId,
+      status: receipt.status,
+      changedFiles: receipt.changedFiles.map((file) => file.path),
+      verification: receipt.verification
+        ? `${receipt.verification.status}: ${receipt.verification.summary}`
+        : undefined,
+      unresolvedIssues: receipt.unresolvedIssues,
+      completedAt: receipt.completedAt,
+    })),
+  };
 }

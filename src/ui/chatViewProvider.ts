@@ -68,6 +68,7 @@ import {
   AgentConversationRunResult,
   AgentConversationRunner,
 } from "../core/agent/agentConversationRunner";
+import { AgentSubtaskStateStore } from "../core/agent/agentSubtaskStore";
 import { isAgentDecisionFormatErrorMessage } from "../core/agent/jsonAgentTurnDriver";
 import {
   AgentRunHistorySnapshot,
@@ -776,6 +777,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           finishActivity,
           requestApproval: (request) =>
             this.requestAgentApproval(request, abortController.signal),
+          subtaskStateStore: new AgentSubtaskStateStore(
+            vscode.Uri.joinPath(this.globalStorageUri, "agent-subtasks"),
+          ),
           publishPlan: async (plan) => {
             if (!isCurrentRun() || activityRunFinished) {
               return;
@@ -912,6 +916,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         agentRunHistory = buildAgentRunHistorySnapshot(
           content,
           error.result,
+          undefined,
+          undefined,
+          error.subtasks,
         );
       } else if (isAIProviderError(error)) {
         agentFailure = {
@@ -1216,6 +1223,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       detail?: string,
     ): Promise<void>;
     requestApproval(request: AgentApprovalRequest): Promise<AgentApprovalDecision>;
+    subtaskStateStore?: AgentSubtaskStateStore;
     publishPlan(plan: Parameters<NonNullable<Parameters<AgentConversationRunner["run"]>[0]["publishPlan"]>>[0]): void | Promise<void>;
   }): Promise<{
     output: AgentConversationRunResult;
@@ -1288,6 +1296,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           startActivity: options.startActivity,
           finishActivity: options.finishActivity,
           requestApproval: options.requestApproval,
+          subtaskStateStore: options.subtaskStateStore,
           publishPlan: options.publishPlan,
           enableReadOnlyExploration:
             (route.profile.contextWindow ?? 8_192) > 16_384,
