@@ -1,7 +1,7 @@
 # Nav Architecture
 
 Status: active
-Updated: 2026-08-24
+Updated: 2026-08-25
 
 ## Purpose
 
@@ -25,12 +25,12 @@ Current major capabilities:
 - Model profiles configured by the user in `nav.models`.
 - Providers for NVIDIA, Ollama and generic OpenAI-compatible endpoints.
 - Intent orchestration before model routing.
-- Composer modes: `Auto`, `Chat` and `Agent`.
+- Composer modes: `Auto`, `Chat`, `Agent` and `Shadow`.
 - Runtime preference: `Any`, `Cloud` and `Local`.
 - NavBrain workspace references with lexical search, embedding-capable model profiles, automatic bootstrap and live indexing.
 - Context condenser using a dedicated model with capability `context`.
 - Agent runtime with workspace tools, terminal, tests, diagnostics, Git, undo, working set, metrics and ProjectMemory.
-- Settings Hub for models, providers, context, NavBrain and advanced controls.
+- Settings Hub for models, providers, context, NavBrain and advanced controls, including context window, output token limit and raw provider request options.
 
 ## System Shape
 
@@ -140,6 +140,15 @@ In `Auto`, intent decides the workflow. `Chat` and `Agent` are explicit override
 - provider capabilities such as streaming, warmup and structured output.
 
 The UI and agent runtime should not branch on model names.
+
+Model profiles remain provider-agnostic. A profile may point to a local Ollama model, NVIDIA model or any OpenAI-compatible endpoint by setting `provider`, `endpoint`, `apiKeySecretKey`, `model id`, capabilities and limits. The Settings Hub exposes the common limits directly:
+
+- `contextWindow`: Nav's prompt and working-memory budget for the model.
+- `maxTokens`: output token limit sent to the provider.
+- `timeoutMs`: request timeout, edited in the UI as seconds.
+- `requestOptions`: raw JSON merged into provider-specific request options, such as Ollama `num_ctx`/`keep_alive`/`think` or OpenAI-compatible `temperature`/`top_p`.
+
+This keeps Bring Your Own Key cloud providers such as DeepSeek, Qwen/DashScope and OpenAI-compatible gateways on the same route as other model resources. Secrets stay in VS Code Secret Storage; endpoint and routing metadata stay in `nav.models`.
 
 ## Documentation Map
 

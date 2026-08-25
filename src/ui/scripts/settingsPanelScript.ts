@@ -52,7 +52,9 @@ export function renderSettingsPanelScript(): string {
             const modelEditorEndpoint = document.getElementById('model-editor-endpoint');
             const modelEditorApiKey = document.getElementById('model-editor-api-key');
             const modelEditorTimeout = document.getElementById('model-editor-timeout');
+            const modelEditorContextWindow = document.getElementById('model-editor-context-window');
             const modelEditorMaxTokens = document.getElementById('model-editor-max-tokens');
+            const modelEditorRequestOptions = document.getElementById('model-editor-request-options');
 
             let activeSettingsSection = 'models';
             let currentModels = [];
@@ -207,6 +209,8 @@ export function renderSettingsPanelScript(): string {
                     meta.textContent = [
                         model.id,
                         model.endpoint,
+                        model.contextWindow ? 'ctx ' + model.contextWindow : undefined,
+                        model.maxTokens ? 'out ' + model.maxTokens : undefined,
                         model.hasApiKey ? 'key stored' : undefined
                     ].filter(Boolean).join(' - ');
 
@@ -421,8 +425,14 @@ export function renderSettingsPanelScript(): string {
                 modelEditorTimeout.value = model?.timeoutMs
                     ? String(Math.round(model.timeoutMs / 1000))
                     : '';
+                modelEditorContextWindow.value = model?.contextWindow
+                    ? String(model.contextWindow)
+                    : '';
                 modelEditorMaxTokens.value = model?.maxTokens
                     ? String(model.maxTokens)
+                    : '';
+                modelEditorRequestOptions.value = model?.requestOptions
+                    ? JSON.stringify(model.requestOptions, null, 2)
                     : '';
 
                 const selectedCapabilities = new Set(
@@ -683,9 +693,13 @@ export function renderSettingsPanelScript(): string {
                         timeoutSeconds: modelEditorTimeout.value
                             ? Number(modelEditorTimeout.value)
                             : undefined,
+                        contextWindow: modelEditorContextWindow.value
+                            ? Number(modelEditorContextWindow.value)
+                            : undefined,
                         maxTokens: modelEditorMaxTokens.value
                             ? Number(modelEditorMaxTokens.value)
-                            : undefined
+                            : undefined,
+                        requestOptionsJson: modelEditorRequestOptions.value
                     }
                 });
             });

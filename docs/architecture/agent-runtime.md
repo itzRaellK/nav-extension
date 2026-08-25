@@ -1,7 +1,7 @@
 # Agent Runtime
 
 Status: active
-Updated: 2026-08-24
+Updated: 2026-08-25
 
 ## Purpose
 
@@ -117,6 +117,20 @@ Supported presets:
 - `Plan Only`: the agent plans and inspects without writing.
 
 These presets are policy inputs. They do not bypass workspace boundaries, destructive confirmations or command restrictions.
+
+## Shadow Mode
+
+Shadow Mode is a read-only draft workflow, not browser Shadow DOM. It uses the same model routing and context preparation as other response modes, but it never receives workspace write tools and never claims that files were applied to the workspace.
+
+The current Shadow delivery contract is intentionally narrow:
+
+- generate one focused file per run;
+- open the result in a stable `nav-shadow://draft/current/01-shadow-draft` virtual document so repeated Shadow runs update the same draft tab;
+- keep additional companion files out of the draft unless the user explicitly asks for them;
+- use explanatory comments for study only where they clarify intent, tradeoffs or non-obvious code;
+- avoid comments that merely restate imports, props, JSX returns or other obvious code.
+
+If a Shadow response cannot be parsed, Nav asks the same provider for a Markdown envelope repair and then extracts only fenced file blocks with explicit `file=relative/path.ext` metadata.
 
 Settings Hub exposes default autonomy, terminal/package allowlists, unlisted command behavior and verifier policy. The same values are backed by `nav.agent.*` settings, so the visual controls and VS Code settings remain one source of truth.
 

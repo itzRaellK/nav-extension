@@ -90,7 +90,27 @@ interface EditableModelPayload {
   apiKey?: string;
   capabilities: ModelCapability[];
   timeoutSeconds?: number;
+  contextWindow?: number;
   maxTokens?: number;
+  requestOptionsJson?: string;
+}
+
+function parseRequestOptionsJson(
+  value: string | undefined,
+): Record<string, unknown> | undefined {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const parsed = JSON.parse(trimmed) as unknown;
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Request options must be a JSON object.");
+  }
+
+  return parsed as Record<string, unknown>;
 }
 
 export class SettingsPanel {
@@ -284,6 +304,7 @@ export class SettingsPanel {
         )
       : undefined;
     const endpoint = payload.endpoint?.trim().replace(/\/$/, "");
+    const requestOptions = parseRequestOptionsJson(payload.requestOptionsJson);
     const apiKeySecretKey =
       provider !== "ollama"
         ? existingProfile?.apiKeySecretKey ?? getProviderApiKeySecretKey(provider)
@@ -317,11 +338,9 @@ export class SettingsPanel {
         : provider === "ollama"
           ? 180_000
           : 60_000,
+      contextWindow: payload.contextWindow,
       maxTokens: payload.maxTokens,
-      requestOptions:
-        existingProfile?.provider === provider
-          ? existingProfile.requestOptions
-          : undefined,
+      requestOptions,
     };
   }
 
@@ -397,7 +416,9 @@ export class SettingsPanel {
           status: model.status ?? "available",
           hasApiKey: model.provider !== "ollama",
           timeoutMs: model.timeoutMs,
+          contextWindow: model.contextWindow,
           maxTokens: model.maxTokens,
+          requestOptions: model.requestOptions,
         })),
         context: {
           ...contextOptions,

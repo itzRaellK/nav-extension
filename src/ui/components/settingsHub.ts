@@ -570,6 +570,17 @@ export function renderSettingsHub(): string {
                     </label>
 
                     <label>
+                      Context window
+                      <input
+                        id="model-editor-context-window"
+                        name="contextWindow"
+                        type="number"
+                        min="1"
+                        placeholder="1000000"
+                      />
+                    </label>
+
+                    <label>
                       Max output tokens
                       <input
                         id="model-editor-max-tokens"
@@ -578,6 +589,17 @@ export function renderSettingsHub(): string {
                         min="1"
                         placeholder="8192"
                       />
+                    </label>
+
+                    <label>
+                      Request options JSON
+                      <textarea
+                        id="model-editor-request-options"
+                        name="requestOptions"
+                        rows="5"
+                        spellcheck="false"
+                        placeholder='{"temperature":0.2,"top_p":0.9}'
+                      ></textarea>
                     </label>
                   </div>
 

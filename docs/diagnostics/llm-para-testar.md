@@ -65,6 +65,44 @@ O objetivo dos proximos testes e encontrar modelos que mantenham boa disciplina 
 - Landing: runtime completou 4 bounded subtasks e verification passou em 347.8s, mas o teste falhou porque houve chamadas extras/repetidas de `workspace.planChanges` e `workspace.createFile` fora da sequencia canonica esperada.
 - Leitura: melhor resultado leve ate agora para landing, mas ainda nao aprovado para subtarefas estritas.
 
+## Resultado Novo: Granite Code 3B
+
+`granite-code:3b` foi baixado e testado em 2026-08-25.
+
+- Smoke local: `chat` passou em 10.7s.
+- `agent-edit`: falhou em 9.8s.
+- Ferramentas usadas: apenas `workspace.readFile`.
+- Falha: a resposta final disse qual seria a proxima acao em vez de chamar `workspace.planChanges` e `workspace.applyPatch`.
+- Leitura: serve no maximo para experimentos de `chat`/`coder`/`shadow`; nao marcar como `agent` ou `tool-use`.
+
+## Shadow Tutor Manual
+
+Rodadas manuais com prompt humano curto mostraram uma diferenca importante entre "entender o modo" e "gerar codigo correto".
+
+- `ministral-3:3b`: confundiu "modo shadow" com Shadow DOM antes de ser explicitamente corrigido. Mesmo depois, gerou rascunhos verbosos e tecnicamente frageis.
+- `granite-code:3b`: falhou pior no botao; chegou a gerar teste para um componente inexistente.
+- `qwen3:4b-instruct`: entendeu Shadow Mode e abriu um unico arquivo, mas falhou varias vezes no componente Button ao misturar CSS livre, classes Tailwind e `style` de React. No teste SQL/Supabase, acertou a forma principal com unique partial index.
+
+Conclusao atual: `qwen3:4b-instruct` continua melhor que `ministral-3:3b` e `granite-code:3b` para Shadow Mode, mas nao esta aprovado como "muleta de estudo" confiavel para componentes React flexiveis. Proximos testes devem sair da bolha ja medida e comparar modelos de instruction/code mais fortes ou cloud BYOK.
+
+## Atualizacao de Produto
+
+Shadow Mode foi ajustado para a experiencia de estudo:
+
+- um arquivo por geracao;
+- aba virtual estavel em `nav-shadow://draft/current/01-shadow-draft`;
+- comentarios explicativos quando ajudam a estudar uma decisao do codigo;
+- menos incentivo a comentarios educativos/obvios.
+
+O painel de modelos agora deve expor configuracao avancada por perfil:
+
+- `contextWindow`;
+- `maxTokens`;
+- timeout em segundos;
+- `requestOptions` como JSON livre.
+
+Isso permite cadastrar DeepSeek, Qwen/DashScope, OpenAI ou outro endpoint OpenAI-compatible sem editar `settings.json` manualmente, mantendo a API key no Secret Storage.
+
 ## Ordem Recomendada
 
 1. `qwen3:4b-instruct`
@@ -85,7 +123,7 @@ O objetivo dos proximos testes e encontrar modelos que mantenham boa disciplina 
 
 4. `granite-code:3b`
    - 2.0 GB, modelo de codigo.
-   - Nao esperar milagre de agent/tool-use, mas e leve e vale teste.
+   - Testado depois desta lista: passou chat, mas falhou `agent-edit`. Baixa prioridade para Shadow/agent.
    - Comando: `ollama pull granite-code:3b`
 
 5. `starcoder2:7b`
@@ -110,6 +148,24 @@ O objetivo dos proximos testes e encontrar modelos que mantenham boa disciplina 
 - `qwen2.5-coder:3b`: leve, mas anotacoes antigas indicam falha no contrato de agente.
 - `qwen2.5-coder:7b`: passa edicoes focadas, mas a rodada live de 2026-08-25 falhou nos dois cenarios atuais de subtarefas (`multi-file edit` e `LAN creation`). Manter como baseline focado, nao como modelo aprovado para subtarefas.
 - `mistral-small`, `magistral`, `devstral`: bons/agentic, mas grandes demais para a meta de 100% GPU nessa maquina.
+- `granite-code:3b`: chat OK, mas falhou `agent-edit` e rascunhos Shadow de Button ficaram ruins; nao insistir como proximo candidato principal.
+
+## Candidatos Fora da Bolha Local
+
+Para sair dos mesmos modelos ja testados, a proxima frente e BYOK/OpenAI-compatible:
+
+1. DeepSeek direto
+   - Candidato barato e rapido para `shadow`, `coder` e possivelmente `agent`.
+   - Usar endpoint OpenAI-compatible com provider proprio, por exemplo `deepseek`.
+
+2. Qwen/DashScope
+   - Candidato cloud focado em codigo, especialmente variantes Qwen Coder.
+   - Usar endpoint compatible-mode `/v1`.
+
+3. OpenAI
+   - Fallback premium para tarefas que exigem maior confiabilidade.
+
+O objetivo nao e criar agentes separados por fornecedor. O `AgentRuntime` continua igual; apenas o `AIProvider` muda.
 
 ## Resumo
 

@@ -30,7 +30,7 @@ Capabilities describe which jobs Nav may assign to a model. They are not model-n
 | --- | --- | --- |
 | `chat` | General assistant responses. | Direct response capability for chat intent and fallback when no specialized response model matches. |
 | `coder` | Code generation, debugging and implementation guidance. | Direct response capability for coder intent. |
-| `shadow` | Read-only tutor/code-draft mode: generates complete code with teaching guidance and repository-aware comments, but does not apply workspace changes. | Preferred route for Shadow Mode. Falls back to `coder` and then `chat` when no dedicated shadow model is configured. |
+| `shadow` | Read-only study/code-draft mode: generates one focused file with concise explanatory comments, but does not apply workspace changes. | Preferred route for Shadow Mode. Falls back to `coder` and then `chat` when no dedicated shadow model is configured. |
 | `agent` | Full repository agent loop: plan, call tools, read/write files, verify, review and summarize. | Direct response capability for agent intent. |
 | `review` | Code review, risk analysis and debugging pass. | Direct response capability for review intent. |
 | `reasoning` | Strong planning, analysis and multi-step reasoning. | Used as a quality signal for orchestration/model ordering; not a standalone user workflow today. |
@@ -75,6 +75,19 @@ Use these result states when a live model run fails, so model quality does not g
 | `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA | Passed read-only | Used native `workspace.readFile` through the extension. |
 | `minimaxai/minimax-m3` | NVIDIA | `FAIL_INFRA` | Credential worked, but endpoint returned `429 Too Many Requests` before tool use. |
 | `nvidia/nemotron-3-super-120b-a12b` | NVIDIA | Passed write E2E | Completed `workspace.readFile -> workspace.applyPatch -> final` in 15.6s with one approval. |
+
+## 2026-08-25 Shadow Tutor Manual Notes
+
+These are qualitative Shadow Mode checks, not agent E2E approvals.
+
+| Model | Prompt | Result | Notes |
+| --- | --- | --- | --- |
+| `ministral-3:3b` | React/Next/TS reusable button in Shadow Mode | Weak | Initially interpreted "shadow" as browser Shadow DOM and later produced over-explanatory or incorrect draft details. Not a good Shadow Tutor fit. |
+| `granite-code:3b` | React/Next/TS reusable button in Shadow Mode | Failed | Generated a test for a missing Button component in one run, then failed the agent-edit smoke with only `workspace.readFile`. Do not mark as `agent` or preferred Shadow Tutor. |
+| `qwen3:4b-instruct` | React/Next/TS reusable button in Shadow Mode | Mixed | Understood Shadow delivery and single-file output, but repeatedly produced invalid React/Tailwind/CSS combinations for a flexible Button API. Still useful for simpler drafts, but not reliable for component API design without stricter prompt constraints. |
+| `qwen3:4b-instruct` | Supabase/PostgreSQL partial uniqueness migration | Good | Produced the correct partial unique index shape with `WHERE username IS NOT NULL`; missing `IF NOT EXISTS` and explicit `public.` schema in the first draft. |
+
+Implementation note: Shadow Mode now opens a stable virtual draft URI and limits generated output to one file, so manual Shadow checks should focus on code quality rather than tab churn or multi-file sprawl.
 
 ## Operational Model Lineup
 
