@@ -54,6 +54,8 @@ To build a VSIX:
 npm run package:vsix
 ```
 
+The generated package is written to `artifacts/vsix/`.
+
 ## Documentation
 
 Project documentation lives in the source checkout under `docs/README.md`.

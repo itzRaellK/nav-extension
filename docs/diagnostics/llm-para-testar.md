@@ -9,12 +9,67 @@ Depois do smoke local, `qwen3:4b` foi o melhor candidato leve observado: rodou c
 
 O objetivo dos proximos testes e encontrar modelos que mantenham boa disciplina de ferramenta, caibam 100% na GPU e funcionem bem dentro da arquitetura de subtarefas da Nav.
 
+## Resultado Novo: xLAM-2-3B-fc-r
+
+`hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M` foi baixado e testado em 2026-08-25.
+
+- Peso local: 1.9 GB.
+- Smoke manual: respondeu em formato parecido com function call em vez de texto puro.
+- E2E live: 0/3.
+- Falha: Ollama retornou HTTP 500 antes de qualquer ferramenta da Nav: `The model produced output that does not match the expected peg-native format`.
+- Leitura: o modelo continua interessante como diagnostico de function calling, mas nao serve hoje no fluxo Ollama/native-tools da Nav sem uma rota propria de template/driver ou fallback JSON para esse erro.
+
+## Resultado Novo: Granite 4 / 4.1 3B
+
+`granite4:3b` e `ibm/granite4.1:3b` foram baixados e testados em 2026-08-25.
+
+`granite4:3b`:
+
+- Peso local: 2.1 GB.
+- Smoke manual: `GRANITE4 OK`.
+- E2E live: 0/3.
+- Falha: runtime funcionou, mas o modelo repetiu `workspace.applyPatch`, fechou 0/3 subtasks no multifile e 1/4 na landing antes do limite de passos.
+- Leitura: `FAIL_AGENT`, nao `FAIL_RUNTIME`.
+
+`ibm/granite4.1:3b`:
+
+- Peso local: 2.1 GB.
+- Smoke manual: `GRANITE41 OK`.
+- E2E live: 1/3.
+- Passou edicao simples em 14.9s com `workspace.readFile -> workspace.planChanges -> workspace.applyPatch`.
+- Falhou multifile com caminho errado (`index.html` na raiz do repo) e 0/3 subtasks.
+- Falhou landing com 2/4 subtasks; verification rejeitou falta de evidencia de criacao do `script.js`.
+- Leitura: melhor que Granite 4.0 e promissor para edicao focada, mas ainda nao aprovado para subtarefas.
+
+## Resultado Novo: Ministral 3 3B
+
+`ministral-3:3b` foi baixado e testado em 2026-08-25.
+
+- Peso local: 3.0 GB.
+- Smoke manual: `MINISTRAL3 OK`.
+- E2E live: 1/3.
+- Passou edicao simples em 18.6s com `workspace.readFile -> workspace.planChanges -> workspace.applyPatch`.
+- Falhou multifile com 0/3 subtasks; parou no limite de 4 steps.
+- Falhou landing com 2/4 subtasks; tentou chamar `workspace.createFile`, que nao existe no contrato atual.
+- Leitura: runtime compativel e bom candidato de edicao focada, mas ainda nao aprovado para subtarefas.
+
+## Resultado Novo: Qwen 3.5 4B
+
+`qwen3.5:4b` foi baixado e testado em 2026-08-25.
+
+- Peso local: 3.4 GB.
+- Smoke manual: parcial; terminou com `QWEN35 OK`, mas antes vazou um bloco "Thinking Process".
+- E2E live: 1/3.
+- Passou edicao simples em 26.0s com `workspace.readFile -> workspace.planChanges -> workspace.applyPatch`.
+- Falhou multifile com 0/3 subtasks; `workspace.applyPatch` ficou fora do change set declarado e parou depois de 3 erros consecutivos.
+- Landing: runtime completou 4 bounded subtasks e verification passou em 347.8s, mas o teste falhou porque houve chamadas extras/repetidas de `workspace.planChanges` e `workspace.createFile` fora da sequencia canonica esperada.
+- Leitura: melhor resultado leve ate agora para landing, mas ainda nao aprovado para subtarefas estritas.
+
 ## Ordem Recomendada
 
 1. `qwen3:4b-instruct`
    - Mesmo peso base do `qwen3:4b`: 2.5 GB.
    - Pode ser mais obediente que a versao thinking.
-   - Melhor proximo teste.
    - Comando: `ollama pull qwen3:4b-instruct`
 
 2. `qwen3:4b-q8_0`
@@ -45,16 +100,23 @@ O objetivo dos proximos testes e encontrar modelos que mantenham boa disciplina 
 
 ## Baixa Prioridade Agora
 
+- `hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M`: interessante no papel para multi-turn/function-calling, mas falhou por incompatibilidade de formato com o parser native tools do Ollama antes de usar ferramentas. Retestar so se criarmos rota compativel com xLAM.
+- `granite4:3b`: runtime compativel, mas falhou como agente/subtask no E2E atual.
+- `ibm/granite4.1:3b`: manter como candidato de edicao focada; nao aprovado para subtarefas.
+- `ministral-3:3b`: manter como candidato de edicao focada; nao aprovado para subtarefas porque falhou multifile e landing.
+- `qwen3.5:4b`: manter como melhor candidato leve observado para landing; nao aprovado para subtarefas estritas por excesso/repeticao de tools e falha no multifile.
+- `phi4-mini:3.8b`: smoke antigo passou chat, mas nao fez tool call util no `agent-edit`; retestar so se a tag/driver mudar de forma relevante.
 - `deepseek-coder:6.7b`: 3.8 GB, mas antigo e ja temos sinais fracos para tool-use.
 - `qwen2.5-coder:3b`: leve, mas anotacoes antigas indicam falha no contrato de agente.
+- `qwen2.5-coder:7b`: passa edicoes focadas, mas a rodada live de 2026-08-25 falhou nos dois cenarios atuais de subtarefas (`multi-file edit` e `LAN creation`). Manter como baseline focado, nao como modelo aprovado para subtarefas.
 - `mistral-small`, `magistral`, `devstral`: bons/agentic, mas grandes demais para a meta de 100% GPU nessa maquina.
 
 ## Resumo
 
-O proximo teste mais inteligente e uma variacao do proprio vencedor:
+Depois de xLAM, Granite, Ministral e Qwen 3.5 4B, o proximo teste mais inteligente e validar se uma variante Qwen menor/mais obediente fecha o contrato com menos pensamento visivel:
 
 1. `qwen3:4b-instruct`
 2. `qwen3:4b-q8_0`
 3. `qwen3:8b`
 
-Fontes consultadas: Ollama `qwen3` tags, `granite-code`, `starcoder2`, `codegemma`, `deepseek-coder`.
+Fontes consultadas: Ollama `ministral-3`, `qwen3` tags, `granite-code`, `starcoder2`, `codegemma`, `deepseek-coder` e fichas locais de smoke `phi4-mini`.

@@ -160,8 +160,19 @@ interface SubtaskReceipt {
   status: "completed" | "failed" | "blocked" | "stale";
   summary: string;
   changedFiles: AgentWorkingSetFile[];
+  fileShas: Record<string, {
+    before?: string;
+    after?: string;
+    from?: string;
+    to?: string;
+  }>;
   resultingSha256: Record<string, string>;
   exportedContracts: string[];
+  acceptance: Array<{
+    criterion: string;
+    status: "passed" | "failed";
+    evidence?: string;
+  }>;
   verification: AgentVerificationReport;
   unresolvedIssues: string[];
   undoActions: AgentUndoAction[];
@@ -423,6 +434,8 @@ Implemented in the first structure:
 17. Multi-file create operations use the same bounded graph path as edits.
 18. Explicit multi-file goals can produce a deterministic change set when root planning omits or weakens executable operations.
 19. Tool shape cards and input normalization reinforce valid tool contracts for small local models before a child fails.
+20. Receipts include explicit file SHA before/after metadata and structured acceptance criteria results.
+21. `verify` operations execute as bounded subtasks and require verification-tool evidence.
 
 Validation and tuning after implementation:
 

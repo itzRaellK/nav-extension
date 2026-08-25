@@ -432,6 +432,108 @@ suite("Agent conversation runner", () => {
     );
   });
 
+  test("runs verify operations as bounded subtasks", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Update two files and verify the result.",
+            operations: [
+              {
+                kind: "edit",
+                path: "index.html",
+                reason: "Update page structure.",
+              },
+              {
+                kind: "edit",
+                path: "styles.css",
+                reason: "Update page presentation.",
+              },
+              {
+                kind: "verify",
+                reason: "Inspect the final diff after the child edits.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "final",
+          content: "Root change set planned.",
+        }),
+      },
+      createPlanChangeDecision("index.html"),
+      createPatchDecision("index.html"),
+      createFinalDecision("Edited index.html."),
+      createPlanChangeDecision("styles.css"),
+      createPatchDecision("styles.css"),
+      createFinalDecision("Edited styles.css."),
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "git.diff",
+          input: {},
+        }),
+      },
+      createFinalDecision("Verified the final diff."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-subtasks-verify",
+      goal: "Update multiple files: index.html and styles.css, then verify.",
+      provider,
+      tools: new AgentToolRegistry([
+        planChangesTool,
+        applyPatchTool,
+        ...createVerificationTools([true]),
+      ]),
+      recentMessages: [{
+        role: "user",
+        content: "Update multiple files: index.html and styles.css, then verify.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-subtasks-verify"),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+    const toolNames = result.result.steps
+      .map((step) => step.decision)
+      .filter((decision) => decision.type === "tool")
+      .map((decision) => decision.name);
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(result.responseContent, /Completed 3 bounded subtask/);
+    assert.deepStrictEqual(toolNames, [
+      "workspace.planChanges",
+      "workspace.applyPatch",
+      "workspace.planChanges",
+      "workspace.applyPatch",
+      "git.diff",
+    ]);
+  });
+
   test("decomposes broad multi-file creation into scoped child runs", async () => {
     const provider = new QueueProvider([
       {

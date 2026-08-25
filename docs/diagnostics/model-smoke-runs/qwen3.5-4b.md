@@ -1,64 +1,69 @@
-# Agent Ability Smoke Diagnostic
+# Qwen 3.5 4B Live E2E Diagnostic
 
 Status: diagnostic
-Updated: 2026-08-24T12:21:47.520Z
+Updated: 2026-08-25
 
 ## Purpose
 
-Classify installed Ollama models on this machine for Nav chat, embedding and agent-loop suitability.
+Record the first Nav live E2E run for `qwen3.5:4b` through Ollama.
 
 ## Environment
 
 - Provider: Ollama
 - Endpoint: http://localhost:11434
-- Request timeout: 60000ms
-- Agent run timeout: 120000ms
-- Installed models: gemma4:e2b, nomic-embed-text:latest, qwen2.5-coder:7b, qwen3.5:4b
+- Model: `qwen3.5:4b`
+- Local size: 3.4 GB
+- Context window: 8192
+- Max output tokens: 2048
+- E2E timeout: 240000ms
 
 ## Summary
 
 | Model | Result | Recommendation | Strongest Use |
 | --- | --- | --- | --- |
-| `qwen3.5:4b` | PASS | Mark as `agent` and `tool-use` for this PC; keep live E2E evidence before trusting it for larger multifile work. | Small repository edits through Nav's agent loop. |
+| `qwen3.5:4b` | PASS focused / partial landing / FAIL_AGENT subtasks | Keep as the best lightweight landing candidate so far; do not mark as strict subtask-approved. | Small edits and diagnostic landing experiments through Nav's agent loop. |
 
 ## Details
 
-### qwen3.5:4b
-
-Recommendation: Mark as `agent` and `tool-use` for this PC; keep live E2E evidence before trusting it for larger multifile work.
-
-Strongest use: Small repository edits through Nav's agent loop.
-
-| Scenario | Status | Time | Summary |
-| --- | --- | ---: | --- |
-| chat | PASS | 18.6s | Answered a minimal chat prompt. |
-| agent-edit | PASS | 67.8s | Completed read -> plan -> patch with 0 approval(s). |
-
-<details><summary>chat detail</summary>
-
-```text
-OK
-```
-
-</details>
-
-<details><summary>agent-edit detail</summary>
-
-```text
-Runtime status: completed
-Tools: workspace.readFile, workspace.planChanges, workspace.applyPatch
-Approvals: 0
-Activities: 15
-Final response: The edit has been successfully confirmed. The file `.nav-agent-smoke/qwen3.5-4b-1787574039729-27840/fixture.ts` has been modified, replacing "before-agent" with "after-agent".
-```
-
-</details>
-
-## How To Rerun
+The model downloaded successfully with:
 
 ```powershell
-$env:NAV_AGENT_SMOKE_MODELS='model-a,model-b' # optional; omit to test all installed Ollama models
-$env:NAV_AGENT_SMOKE_TIMEOUT_MS='60000'
-$env:NAV_AGENT_SMOKE_AGENT_RUN_TIMEOUT_MS='120000'
-npm run test:agent:smoke
+ollama pull qwen3.5:4b
 ```
+
+Manual smoke:
+
+```powershell
+"Reply only with: QWEN35 OK" | ollama run qwen3.5:4b
+```
+
+The smoke ended with:
+
+```text
+QWEN35 OK
+```
+
+But it first emitted a visible "Thinking Process" section, so exact-output chat compliance is only partial unless a future route suppresses thinking.
+
+Live E2E command:
+
+```powershell
+$env:NAV_AGENT_E2E_PROVIDER='ollama'
+$env:NAV_AGENT_E2E_MODELS='qwen3.5:4b'
+$env:NAV_AGENT_E2E_CONTEXT_WINDOW='8192'
+$env:NAV_AGENT_E2E_MAX_TOKENS='2048'
+$env:NAV_AGENT_E2E_TIMEOUT_MS='240000'
+npm run test:agent:e2e
+```
+
+Result: 1 passing, 2 failing.
+
+| Scenario | Status | Summary |
+| --- | --- | --- |
+| simple edit | PASS | Completed in 26.0s with `workspace.readFile -> workspace.planChanges -> workspace.applyPatch` and 1 approval. |
+| multi-file edit subtasks | FAIL | 0/3 subtasks completed; stopped after 3 consecutive tool errors because `workspace.applyPatch` was outside the declared change set for `index.html`. |
+| LAN creation subtasks | PARTIAL | Runtime completed 4 bounded subtasks and verification passed in 347.8s, but the test failed because the tool call sequence had extra/repeated `workspace.planChanges` and `workspace.createFile` calls. |
+
+## Interpretation
+
+This is not a provider/runtime failure. Qwen 3.5 4B can enter Ollama native tools and complete focused edits. It came closest among the lightweight local models on landing creation, but it still does not satisfy Nav's strict subtask/tool discipline because it can drift from the declared change set and repeat tools beyond the expected sequence.

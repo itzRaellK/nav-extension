@@ -1,9 +1,12 @@
 import {
+  AgentStep,
   AgentRunResult,
   AgentWorkingSetFile,
 } from "./agentTypes";
 import {
   AgentSubtask,
+  AgentSubtaskAcceptanceResult,
+  AgentSubtaskFileSha,
   AgentSubtaskReceipt,
   AgentSubtaskReceiptStatus,
   PlannedOperation,
@@ -14,6 +17,7 @@ export interface AgentSubtaskCompletionAssessment {
   status: AgentSubtaskReceiptStatus;
   issues: string[];
   summary: string;
+  acceptance: AgentSubtaskAcceptanceResult[];
 }
 
 export function assessAgentSubtaskCompletion(options: {
@@ -29,14 +33,24 @@ export function assessAgentSubtaskCompletion(options: {
       status: result.status,
       issues: [result.failure?.message ?? result.content],
       summary: result.failure?.message ?? result.content,
+      acceptance: buildAcceptanceResults({
+        task,
+        issues: [result.failure?.message ?? result.content],
+      }),
     };
   }
 
   if (verification?.status === "failed") {
+    const issues = [verification.summary];
+
     return {
       status: "failed",
-      issues: [verification.summary],
+      issues,
       summary: `Verification failed: ${verification.summary}`,
+      acceptance: buildAcceptanceResults({
+        task,
+        issues,
+      }),
     };
   }
 
@@ -44,7 +58,7 @@ export function assessAgentSubtaskCompletion(options: {
     .map((id) => operationsById.get(id))
     .filter((operation): operation is PlannedOperation => Boolean(operation));
   const issues = operations.flatMap((operation) =>
-    findMissingOperationEvidence(operation, result.workingSet.files)
+    findMissingOperationEvidence(operation, result)
   );
 
   if (issues.length) {
@@ -52,6 +66,10 @@ export function assessAgentSubtaskCompletion(options: {
       status: "failed",
       issues,
       summary: issues.join(" "),
+      acceptance: buildAcceptanceResults({
+        task,
+        issues,
+      }),
     };
   }
 
@@ -59,6 +77,11 @@ export function assessAgentSubtaskCompletion(options: {
     status: "completed",
     issues: [],
     summary: result.content,
+    acceptance: buildAcceptanceResults({
+      task,
+      issues: [],
+      evidence: "Confirmed by child run evidence and subtask verification rules.",
+    }),
   };
 }
 
@@ -71,6 +94,7 @@ export function buildAgentSubtaskReceipt(options: {
   const { task, result, assessment, verification } = options;
   const changedFiles = result.workingSet.files
     .filter((file) => file.operation !== "read");
+  const fileShas = buildSubtaskFileShas(result, changedFiles);
   const resultingSha256 = Object.fromEntries(
     changedFiles
       .filter((file) => Boolean(file.sha256))
@@ -82,10 +106,12 @@ export function buildAgentSubtaskReceipt(options: {
     status: assessment.status,
     summary: assessment.summary.slice(0, 500),
     changedFiles,
+    fileShas,
     resultingSha256,
     exportedContracts: assessment.status === "completed"
       ? task.exportedContracts
       : [],
+    acceptance: assessment.acceptance,
     unresolvedIssues: assessment.issues,
     undoActions: result.undoPlan,
     verification,
@@ -107,8 +133,10 @@ export function buildSyntheticSubtaskVerification(options: {
 
 function findMissingOperationEvidence(
   operation: PlannedOperation,
-  files: AgentWorkingSetFile[],
+  result: AgentRunResult,
 ): string[] {
+  const files = result.workingSet.files;
+
   switch (operation.kind) {
     case "create":
       return requireFileOperation(operation.target?.path, "created", files);
@@ -119,7 +147,9 @@ function findMissingOperationEvidence(
     case "rename":
       return requireRenameOperation(operation, files);
     case "command":
+      return requireCommandEvidence(operation, result);
     case "verify":
+      return requireVerificationEvidence(operation, result);
     case "inspect":
       return [];
   }
@@ -155,4 +185,226 @@ function requireRenameOperation(
   )
     ? []
     : [`Expected renamed evidence for ${from} -> ${to}, but the child did not complete that write.`];
+}
+
+function requireCommandEvidence(
+  operation: PlannedOperation,
+  result: AgentRunResult,
+): string[] {
+  const command = operation.command;
+
+  if (!command) {
+    return [];
+  }
+
+  const matchingCommand = result.workingSet.commands.find((item) =>
+    item.command === command || item.script === command
+  );
+
+  if (!matchingCommand) {
+    return [`Expected command evidence for ${command}, but the child did not run it.`];
+  }
+
+  if (matchingCommand.timedOut) {
+    return [`Command evidence for ${command} timed out.`];
+  }
+
+  if (
+    typeof matchingCommand.exitCode === "number" &&
+    matchingCommand.exitCode !== 0
+  ) {
+    return [`Command evidence for ${command} failed with exit code ${matchingCommand.exitCode}.`];
+  }
+
+  return [];
+}
+
+function requireVerificationEvidence(
+  operation: PlannedOperation,
+  result: AgentRunResult,
+): string[] {
+  void operation;
+
+  const verificationToolNames = new Set([
+    "tests.run",
+    "git.status",
+    "git.diff",
+    "diagnostics.get",
+    "browser.preview",
+  ]);
+  const verificationSteps = result.steps.filter((step) =>
+    step.decision.type === "tool" &&
+    verificationToolNames.has(step.decision.name)
+  );
+
+  if (
+    !verificationSteps.length &&
+    !result.workingSet.git.statusRead &&
+    !result.workingSet.git.diffRead &&
+    !result.workingSet.diagnostics.read &&
+    !result.workingSet.commands.some((command) => command.tool === "tests.run")
+  ) {
+    return [
+      "Expected verification evidence, but the child did not run git, diagnostics, tests, or preview tools.",
+    ];
+  }
+
+  const failedStep = verificationSteps.find((step) => step.observation?.isError);
+
+  if (failedStep?.decision.type === "tool") {
+    return [
+      `Verification tool ${failedStep.decision.name} returned an error: ${failedStep.observation?.content ?? "No details."}`,
+    ];
+  }
+
+  const failedCommand = result.workingSet.commands.find((command) =>
+    command.tool === "tests.run" &&
+    (command.timedOut ||
+      (typeof command.exitCode === "number" && command.exitCode !== 0))
+  );
+
+  if (failedCommand) {
+    return [
+      failedCommand.timedOut
+        ? "Verification command tests.run timed out."
+        : `Verification command tests.run failed with exit code ${failedCommand.exitCode}.`,
+    ];
+  }
+
+  return [];
+}
+
+function buildAcceptanceResults(options: {
+  task: AgentSubtask;
+  issues: string[];
+  evidence?: string;
+}): AgentSubtaskAcceptanceResult[] {
+  const criteria = options.task.acceptanceCriteria.length
+    ? options.task.acceptanceCriteria
+    : options.issues;
+
+  if (!criteria.length) {
+    return [];
+  }
+
+  const status = options.issues.length ? "failed" : "passed";
+  const evidence = options.issues.length
+    ? options.issues.join(" ")
+    : options.evidence;
+
+  return criteria.map((criterion) => ({
+    criterion,
+    status,
+    evidence,
+  }));
+}
+
+function buildSubtaskFileShas(
+  result: AgentRunResult,
+  changedFiles: AgentWorkingSetFile[],
+): Record<string, AgentSubtaskFileSha> {
+  const beforeByPath = collectBeforeShas(result.steps);
+
+  return Object.fromEntries(
+    changedFiles.map((file) => {
+      const beforePath = file.from ?? file.path;
+      const sha: AgentSubtaskFileSha = {
+        before: beforeByPath.get(beforePath),
+        after: file.operation === "deleted" ? undefined : file.sha256,
+        from: file.from,
+        to: file.to,
+      };
+
+      return [file.path, compactFileSha(sha)];
+    }),
+  );
+}
+
+function collectBeforeShas(steps: AgentStep[]): Map<string, string> {
+  const beforeByPath = new Map<string, string>();
+
+  for (const step of steps) {
+    if (step.decision.type !== "tool") {
+      continue;
+    }
+
+    const metadata = step.observation?.metadata;
+    const input = getObject(step.decision.input);
+
+    if (
+      (step.decision.name === "workspace.readFile" ||
+        step.decision.name === "workspace.readRange") &&
+      metadata
+    ) {
+      const path = getString(metadata.path) ?? getString(input?.path);
+      const sha256 = getString(metadata.sha256);
+
+      if (path && sha256 && !beforeByPath.has(path)) {
+        beforeByPath.set(path, sha256);
+      }
+    }
+
+    if (step.decision.name === "workspace.applyPatch" && input) {
+      for (const change of getObjectArray(input.changes)) {
+        rememberExpectedSha(beforeByPath, change.path, change.expectedSha256);
+      }
+    }
+
+    if (step.decision.name === "workspace.deleteFile" && input) {
+      for (const file of getObjectArray(input.files)) {
+        rememberExpectedSha(beforeByPath, file.path, file.expectedSha256);
+      }
+    }
+
+    if (step.decision.name === "workspace.renameFile" && input) {
+      for (const file of getObjectArray(input.files)) {
+        rememberExpectedSha(beforeByPath, file.from, file.expectedSha256);
+      }
+    }
+  }
+
+  return beforeByPath;
+}
+
+function rememberExpectedSha(
+  beforeByPath: Map<string, string>,
+  pathValue: unknown,
+  shaValue: unknown,
+): void {
+  const path = getString(pathValue);
+  const sha256 = getString(shaValue);
+
+  if (path && sha256 && !beforeByPath.has(path)) {
+    beforeByPath.set(path, sha256);
+  }
+}
+
+function compactFileSha(value: AgentSubtaskFileSha): AgentSubtaskFileSha {
+  return {
+    ...(value.before ? { before: value.before } : {}),
+    ...(value.after ? { after: value.after } : {}),
+    ...(value.from ? { from: value.from } : {}),
+    ...(value.to ? { to: value.to } : {}),
+  };
+}
+
+function getObject(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function getObjectArray(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value)
+    ? value.filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        !Array.isArray(item),
+    )
+    : [];
+}
+
+function getString(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
 }

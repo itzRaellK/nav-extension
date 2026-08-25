@@ -23,7 +23,7 @@ Automated preflight, production build and VSIX packaging pass. The packaged exte
 
 - Done: run `npm run preflight`.
 - Done: run `npm run package`.
-- Done: build a VSIX with local `@vscode/vsce` through `npm run package:vsix`.
+- Done: build a VSIX with local `@vscode/vsce` through `npm run package:vsix`; output goes to `artifacts/vsix/`.
 - Done: install the VSIX in a fresh VS Code profile.
 - Done: confirm packaged extension id is `nav.nav@0.0.1`.
 - Done: confirm scaffold command `nav.helloWorld` is not registered.

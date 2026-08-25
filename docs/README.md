@@ -70,6 +70,7 @@ Rules:
 ### Archive
 
 - [`archive/details.md`](archive/details.md): raw historical notes and conversations. Not a source of truth.
+- [`archive/vsc-extension-quickstart.md`](archive/vsc-extension-quickstart.md): original VS Code extension scaffold notes.
 
 ## Source Of Truth
 

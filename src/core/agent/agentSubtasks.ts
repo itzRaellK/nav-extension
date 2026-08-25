@@ -59,13 +59,30 @@ export type AgentSubtaskReceiptStatus =
   | "stale"
   | "skipped";
 
+export type AgentSubtaskAcceptanceStatus = "passed" | "failed";
+
+export interface AgentSubtaskAcceptanceResult {
+  criterion: string;
+  status: AgentSubtaskAcceptanceStatus;
+  evidence?: string;
+}
+
+export interface AgentSubtaskFileSha {
+  before?: string;
+  after?: string;
+  from?: string;
+  to?: string;
+}
+
 export interface AgentSubtaskReceipt {
   taskId: string;
   status: AgentSubtaskReceiptStatus;
   summary: string;
   changedFiles: AgentWorkingSetFile[];
+  fileShas: Record<string, AgentSubtaskFileSha>;
   resultingSha256: Record<string, string>;
   exportedContracts: string[];
+  acceptance: AgentSubtaskAcceptanceResult[];
   unresolvedIssues: string[];
   undoActions: AgentUndoAction[];
   verification?: AgentVerificationReport;
@@ -362,7 +379,7 @@ export function recordAgentSubtaskReceipt(
       .map((item) => item.taskId),
   );
   const allExecutableTasksCompleted = graph.tasks
-    .filter((task) => task.primaryArtifacts.length)
+    .filter(isReceiptProducingTask)
     .every((task) => completedTaskIds.has(task.id));
 
   return updateGraphState(state, {
@@ -373,6 +390,18 @@ export function recordAgentSubtaskReceipt(
       : hasFailure ? "failed" : allExecutableTasksCompleted ? "completed" : "running",
     activeTaskId: undefined,
   });
+}
+
+function isReceiptProducingTask(task: AgentSubtask): boolean {
+  return task.primaryArtifacts.length > 0 ||
+    task.allowedTools.some((tool) =>
+      tool === "terminal.run" ||
+      tool === "tests.run" ||
+      tool === "git.status" ||
+      tool === "git.diff" ||
+      tool === "diagnostics.get" ||
+      tool === "browser.preview"
+    );
 }
 
 function toTaskStatus(status: AgentSubtaskReceiptStatus): AgentSubtaskStatus {

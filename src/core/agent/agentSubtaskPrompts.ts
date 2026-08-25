@@ -97,13 +97,22 @@ export function formatReceipt(receipt: AgentSubtaskReceipt): string {
     receipt.changedFiles.length
       ? `changed=${receipt.changedFiles.map((file) => file.path).join(",")}`
       : undefined,
-    Object.keys(receipt.resultingSha256).length
-      ? `sha=${Object.entries(receipt.resultingSha256)
-          .map(([path, sha]) => `${path}@${sha.slice(0, 12)}`)
+    Object.keys(receipt.fileShas).length
+      ? `sha=${Object.entries(receipt.fileShas)
+          .map(([path, sha]) => {
+            const before = sha.before ? sha.before.slice(0, 12) : "none";
+            const after = sha.after ? sha.after.slice(0, 12) : "none";
+            return `${path}@${before}->${after}`;
+          })
           .join(",")}`
       : undefined,
     receipt.exportedContracts.length
       ? `exports=${receipt.exportedContracts.join(",")}`
+      : undefined,
+    receipt.acceptance.length
+      ? `acceptance=${receipt.acceptance
+          .map((item) => `${item.status}:${item.criterion}`)
+          .join(";")}`
       : undefined,
     `summary=${receipt.summary}`,
   ].filter(Boolean).join(" ");

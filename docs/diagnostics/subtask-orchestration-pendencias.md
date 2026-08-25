@@ -11,7 +11,9 @@ Updated: 2026-08-25
   - `edit` precisa de evidencia `modified`;
   - `delete` precisa de evidencia `deleted`;
   - `rename` precisa de evidencia `renamed`.
-- Receipt salva arquivos tocados, SHA final quando disponivel, contratos exportados e issues.
+- `verify` agora roda como child task quando aparece no root change set.
+- Completion de `verify` exige evidencia de `git.status`, `git.diff`, `diagnostics.get`, `tests.run` ou `browser.preview`.
+- Receipt salva arquivos tocados, SHA final quando disponivel, SHA before/after, contratos exportados, acceptance criteria estruturados e issues.
 - Resume revalida SHA antes de pular receipts completos.
 - O fluxo foi parcialmente componentizado em modulos menores.
 - Testes unitarios passaram com `npm test`.
@@ -33,20 +35,14 @@ Updated: 2026-08-25
 
 Hoje existem equivalentes parciais, mas a separacao final ainda nao esta completa.
 
-3. Receipt ainda precisa ficar mais forte.
+3. Receipt/verificacao ainda podem ganhar mais granularidade.
 
-Falta:
+- SHA antes/depois explicito ja entrou.
+- Acceptance criteria aceitos/falhados em estrutura propria ja entrou.
+- `verify` ja fecha como operacao/subtask com regra propria.
+- Ainda falta detalhar acceptance por criterio especifico quando uma subtask tem varios criterios heterogeneos; hoje a avaliacao estrutural ainda e por resultado agregado da child.
 
-- SHA antes/depois explicito;
-- acceptance criteria aceitos/falhados em estrutura propria;
-- receipt mais forte por criterio de aceite, nao apenas por evidencia de write.
-
-4. Verify task ainda precisa fechar como subtask propria.
-
-- Existe verificacao por child.
-- Ainda falta endurecer `verify` como operacao/subtask com regra propria.
-
-5. Steps por subtask ainda nao estao no formato ideal.
+4. Steps por subtask ainda nao estao no formato ideal.
 
 Meta:
 
@@ -57,17 +53,27 @@ Meta:
 
 Hoje ainda esta mais largo, por exemplo child 8 em contexto 8K.
 
-6. Falta provar com E2E alvo.
+5. E2E alvo ainda nao passa com os Qwen locais instalados.
 
-Rodar e fazer passar:
+Rodada de 2026-08-25:
+
+- `qwen2.5-coder:7b`: passou edicao simples, falhou multi-file edit com 0/3 subtasks completas e falhou landing creation com 2/4 subtasks completas.
+- `qwen2.5-coder:3b`: falhou edicao simples, multi-file edit e landing creation.
+- `hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M`: falhou os 3 cenarios antes de tool use; Ollama retornou 500 porque a saida nao bateu com o formato `peg-native` esperado. Isso aponta incompatibilidade de driver/template, nao uma falha observada de execucao de subtarefas.
+- `granite4:3b`: falhou os 3 cenarios depois de entrar no runtime; repetiu `workspace.applyPatch`, completou 0/3 no multifile e 1/4 na landing.
+- `ibm/granite4.1:3b`: passou edicao simples, falhou multifile com caminho errado (`index.html` na raiz) e falhou landing com 2/4 subtasks por falta de evidencia de criacao do `script.js`.
+- `ministral-3:3b`: passou edicao simples, falhou multifile com 0/3 subtasks depois do limite de 4 steps e falhou landing com 2/4 subtasks ao tentar `workspace.createFile`, que nao existe no contrato atual.
+- `qwen3.5:4b`: passou edicao simples, falhou multifile com 0/3 subtasks por `applyPatch` fora do change set declarado, e na landing completou 4 bounded subtasks com verification passada, mas falhou o E2E por chamadas extras/repetidas fora da sequencia canonica.
+
+Ainda precisa fazer passar:
 
 - multifile HTML/CSS/JS;
 - landing page com 3 arquivos.
 
-7. Boilerplate maior ainda nao foi testado.
+6. Boilerplate maior ainda nao foi testado.
 
 - So testar depois dos dois E2Es alvo passarem.
 
 ## Resumo
 
-A arquitetura esta na direcao certa e a falha mais perigosa foi corrigida. Ainda falta finalizar componentizacao, fortalecer receipts/verificacao e provar no E2E real antes de chamar essa estrutura de final.
+A arquitetura esta na direcao certa e as falhas perigosas do contrato foram corrigidas: mutacao exige evidencia real, verify exige evidencia propria e receipts carregam SHA before/after com acceptance estruturado. As rodadas live com `qwen2.5-coder:7b`, `qwen2.5-coder:3b`, `xLAM-2-3B-fc-r`, `granite4:3b`, `ibm/granite4.1:3b`, `ministral-3:3b` e `qwen3.5:4b` ainda nao passaram nos cenarios de subtarefas. `qwen3.5:4b` chegou mais perto na landing, com verification passada, mas falhou na disciplina estrita de tools. Ainda falta finalizar componentizacao, reduzir budgets/tunar prompts, testar um modelo melhor ou criar uma rota compativel para modelos function-calling especializados antes de chamar essa estrutura de final.

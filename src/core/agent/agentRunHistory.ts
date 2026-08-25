@@ -57,6 +57,17 @@ export interface AgentRunSubtaskHistory {
     taskId: string;
     status: string;
     changedFiles: string[];
+    fileShas: Record<string, {
+      before?: string;
+      after?: string;
+      from?: string;
+      to?: string;
+    }>;
+    acceptance: Array<{
+      criterion: string;
+      status: string;
+      evidence?: string;
+    }>;
     verification?: string;
     unresolvedIssues: string[];
     completedAt: string;
@@ -132,6 +143,8 @@ function formatSubtaskHistory(
       taskId: receipt.taskId,
       status: receipt.status,
       changedFiles: receipt.changedFiles.map((file) => file.path),
+      fileShas: receipt.fileShas,
+      acceptance: receipt.acceptance,
       verification: receipt.verification
         ? `${receipt.verification.status}: ${receipt.verification.summary}`
         : undefined,

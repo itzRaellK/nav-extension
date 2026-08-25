@@ -3,6 +3,8 @@
 .vscode-test/**
 .nav-agent-e2e/**
 .tmp/**
+artifacts/**
+scripts/**
 .gitignore
 .vscode-test*.mjs
 docs/**
@@ -10,8 +12,6 @@ out/**
 src/**
 node_modules/**
 package-lock.json
-test-nvidia.mjs
-vsc-extension-quickstart.md
 
 .eslintrc*
 eslint.config.*

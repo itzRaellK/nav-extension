@@ -1,7 +1,7 @@
 # Agent Model Matrix Diagnostic
 
 Status: diagnostic
-Updated: 2026-08-24
+Updated: 2026-08-25
 
 ## Purpose
 
@@ -40,22 +40,37 @@ Capabilities describe which jobs Nav may assign to a model. They are not model-n
 
 Current response routing handles `chat`, `coder`, `agent` and `review`. `context` and `embedding` are selected by their dedicated subsystems. `reasoning`, `tool-use` and `vision` should still be recorded because they affect model choice, future workflows and operator understanding.
 
+## Result State Semantics
+
+Use these result states when a live model run fails, so model quality does not get mixed with provider/runtime compatibility:
+
+| State | Meaning |
+| --- | --- |
+| `FAIL_AGENT` | Runtime and tools were usable, but the model failed the agent contract through wrong paths, repeated calls, missing evidence, bad sequencing or step limits. |
+| `FAIL_RUNTIME` | The model did not enter the Nav tool loop because the provider/template/parser/driver could not produce a usable response shape. |
+| `FAIL_INFRA` | External infrastructure prevented evaluation, such as 429s, endpoint access, missing subscription, missing local model or network-only setup failure. |
+
 ## Results
 
 | Model | Runtime | Result | Notes |
 | --- | --- | --- | --- |
-| `qwen2.5-coder:3b` | Ollama local | Failed agent E2E | Failed the simple edit and multifile scenarios by returning JSON tool calls as final text or stopping after repeated planning. Keep as `chat`/`coder`, not `agent`, unless future prompts/drivers improve it. |
+| `qwen3.5:4b` | Ollama local | Passed focused / partial landing / `FAIL_AGENT` subtasks | Downloaded and tested on 2026-08-25. Smoke leaked thinking before the requested exact output. Passed simple edit in 26.0s with `readFile -> planChanges -> applyPatch`. Failed multifile with 0/3 subtasks after `applyPatch` fell outside the declared change set. Landing semantically completed 4 bounded subtasks with verification passed, but the E2E failed because the model made extra/repeated `planChanges` and `createFile` calls beyond the canonical expected sequence. |
+| `ministral-3:3b` | Ollama local | Passed focused / `FAIL_AGENT` subtasks | Downloaded and tested on 2026-08-25. Passed simple edit in 18.6s with `readFile -> planChanges -> applyPatch`, then failed multifile subtasks with 0/3 completed after the 4-step limit and failed landing creation with 2/4 completed after trying unavailable `workspace.createFile`. Keep as focused-agent candidate only, not subtask-approved. |
+| `ibm/granite4.1:3b` | Ollama local | Passed focused / `FAIL_AGENT` subtasks | Downloaded and tested on 2026-08-25. Passed simple edit in 14.9s with `readFile -> planChanges -> applyPatch`, then failed multifile subtasks with wrong root path (`index.html`) and landing creation with 2/4 subtasks completed. Keep as promising focused-agent candidate only, not subtask-approved. |
+| `granite4:3b` | Ollama local | `FAIL_AGENT` | Downloaded and tested on 2026-08-25. Runtime/tool compatibility worked, but the model failed all 3 live E2E scenarios: repeated `workspace.applyPatch`, 0/3 multifile subtasks and 1/4 landing subtasks before step limit. |
+| `hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M` | Ollama local | `FAIL_RUNTIME` | Downloaded and tested on 2026-08-25. The model failed all 3 live E2E scenarios before tool use because Ollama returned HTTP 500: `The model produced output that does not match the expected peg-native format`. Treat as diagnostic only until Nav has an xLAM-compatible driver/template or a reliable JSON fallback path for this error. |
+| `qwen2.5-coder:3b` | Ollama local | `FAIL_AGENT` | Failed the simple edit and both subtask scenarios in the 2026-08-25 live E2E. Keep as `chat`/`coder`, not `agent`, unless future prompts/drivers improve it. |
 | `qwen3:4b-instruct` | Ollama local | Partial / experimental | Passed simple edit E2E with `workspace.readFile -> workspace.planChanges -> workspace.applyPatch` in 154.9s. Failed multifile E2E and the landing scenario did not finish in practical time before interruption. |
-| `qwen2.5-coder:7b` | Ollama local | Passed focused / limited broad | At 8K context on RTX 3050 6 GB, completed focused edit in about 42s and recovered from partial creation to create three files in about 87s. A broad three-file rewrite reached the 12-step limit. |
+| `qwen2.5-coder:7b` | Ollama local | Passed focused / failed current subtask E2E | At 8K context on RTX 3050 6 GB, completed focused edits. The 2026-08-25 live subtask E2E passed the simple edit in 54.1s but failed multi-file edit and LAN creation subtasks. Keep as focused agent only until the subtask flow is tuned or another model replaces it. |
 | `qwen3-coder:30b` | Ollama local | Passed | Completed real edit E2E and LAN CS2 landing page creation E2E. |
 | `llama3.1:8b` | Ollama local | Failed | Repeated patch calls; runtime loop protection contained it. |
 | `deepseek-r1:8b` | Ollama local | Failed | Timed out before useful tool use in the measured environment. |
 | `gemma4:e2b` | Ollama local | Failed as agent | Good context condenser candidate, not an agent model. |
 | `north-mini-code-1.0` | Ollama local | Failed | Timed out before first useful tool call. |
-| `deepseek-v4-flash:cloud` | Ollama Cloud | Unavailable | Required subscription in the tested account. |
-| `deepseek-v4-pro:cloud` | Ollama Cloud | Unavailable | Required subscription in the tested account. |
+| `deepseek-v4-flash:cloud` | Ollama Cloud | `FAIL_INFRA` | Required subscription in the tested account. |
+| `deepseek-v4-pro:cloud` | Ollama Cloud | `FAIL_INFRA` | Required subscription in the tested account. |
 | `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA | Passed read-only | Used native `workspace.readFile` through the extension. |
-| `minimaxai/minimax-m3` | NVIDIA | Failed | Credential worked, but endpoint returned `429 Too Many Requests` before tool use. |
+| `minimaxai/minimax-m3` | NVIDIA | `FAIL_INFRA` | Credential worked, but endpoint returned `429 Too Many Requests` before tool use. |
 | `nvidia/nemotron-3-super-120b-a12b` | NVIDIA | Passed write E2E | Completed `workspace.readFile -> workspace.applyPatch -> final` in 15.6s with one approval. |
 
 ## Operational Model Lineup
@@ -79,6 +94,9 @@ This is the current intended model lineup by environment. It combines measured e
 | `qwen2.5-coder:3b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Low-budget code suggestions; not reliable enough for agent tool loops in current E2E. |
 | `qwen2.5-coder:7b` | `ollama` | `http://localhost:11434` | `chat`, `coder`, `agent`, `review`, `reasoning`, `tool-use` | Primary focused coding agent at 8K context; broad tasks should be decomposed by file. |
 | `qwen3:4b-instruct` | `ollama` | `http://localhost:11434` | `chat`, `agent`, `review`, `reasoning`, `tool-use`, `context` | Experimental lightweight agent/planner. Use for small edits with tight timeouts, not larger multifile tasks yet. |
+| `qwen3.5:4b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Experimental focused-agent/landing candidate. Passed simple edit and semantically completed landing, but is not approved for strict subtasks. |
+| `ibm/granite4.1:3b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Experimental focused-agent candidate. Passed simple edit, but is not approved for subtasks. |
+| `ministral-3:3b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Experimental focused-agent candidate. Passed simple edit, but is not approved for subtasks. |
 | `nomic-embed-text` | `ollama` | `http://localhost:11434` | `embedding` | NavBrain semantic embeddings. |
 
 ### NVIDIA Cloud
@@ -143,10 +161,128 @@ Example `nav.models` shape:
 - Capability labels are necessary but not sufficient; the runtime must observe actual tool use.
 - Local coding models can work when the prompt, tool schemas and loop boundaries are strict.
 - Native tool calling improved reliability and latency compared with text-only JSON protocol.
+- Function-calling tuned GGUFs may still be incompatible with Ollama's native tool parser. `xLAM-2-3B-fc-r` is a good example: the model is function-calling specialized, but the current Ollama/native-tools route fails at provider format validation before Nav can evaluate task quality.
 - An 8K context keeps more of the 7B model on a 6 GB GPU, but context control does not replace task decomposition for broad rewrites.
 - Compact receipts, targeted rereads and one-primary-file subtasks are the preferred path for multi-file local-agent quality.
 - The runtime correctly rejected repeated or false progress.
 - Cloud models need account/access validation before being treated as fallback.
+
+## 2026-08-25 Subtask E2E Retest
+
+Command:
+
+```powershell
+$env:NAV_AGENT_E2E_PROVIDER='ollama'
+$env:NAV_AGENT_E2E_MODELS='qwen2.5-coder:7b,qwen2.5-coder:3b'
+$env:NAV_AGENT_E2E_CONTEXT_WINDOW='8192'
+$env:NAV_AGENT_E2E_MAX_TOKENS='2048'
+$env:NAV_AGENT_E2E_TIMEOUT_MS='240000'
+npm run test:agent:e2e
+```
+
+Result: 1 passing, 5 failing.
+
+| Model | Simple edit | Multi-file edit subtasks | LAN creation subtasks | Recommendation |
+| --- | --- | --- | --- | --- |
+| `qwen2.5-coder:7b` | PASS, 54.1s, exact `readFile -> planChanges -> applyPatch` | FAIL, 0/3 completed, child hit 8-step limit | FAIL, 2/4 completed, repeated same tool call more than 2 times | Usable for focused edits only; not approved for current subtask E2E. |
+| `qwen2.5-coder:3b` | FAIL, max_steps after wrong/repeated sequence | FAIL, 0/3 completed, tried unavailable `workspace.createFile` during edit-only subtask | FAIL, 0/4 completed, hit 8-step limit | Do not mark as `agent` or `tool-use`; keep as lightweight chat/coder only. |
+
+The VS Code test host could not reach the internet to resolve versions, but it used the already installed `.vscode-test` host and completed the live Ollama run.
+
+## 2026-08-25 xLAM Native Tool E2E
+
+Command:
+
+```powershell
+ollama pull hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M
+$env:NAV_AGENT_E2E_PROVIDER='ollama'
+$env:NAV_AGENT_E2E_MODELS='hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M'
+$env:NAV_AGENT_E2E_CONTEXT_WINDOW='8192'
+$env:NAV_AGENT_E2E_MAX_TOKENS='2048'
+$env:NAV_AGENT_E2E_TIMEOUT_MS='240000'
+npm run test:agent:e2e
+```
+
+Result: 0 passing, 3 failing.
+
+| Model | Simple edit | Multi-file edit subtasks | LAN creation subtasks | Recommendation |
+| --- | --- | --- | --- | --- |
+| `hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M` | FAIL, provider 500 before tools | FAIL, 0/3 completed, provider 500 before tools | FAIL, 0/4 completed, provider 500 before tools | Do not mark as `agent` or `tool-use` in the current Ollama native-tools runtime. Retest only with an xLAM-compatible prompt/template/driver or a fallback that treats this Ollama format error as non-native. |
+
+Smoke note: a plain `ollama run` prompt asking for `XLAM OK` produced a function-call shaped response instead of plain text (`name: "XLAM OK"`). That reinforces that the model is heavily biased toward function-call syntax, but not currently aligned with Ollama's `peg-native` parser for this route.
+
+## 2026-08-25 Granite 4 / 4.1 3B E2E
+
+Commands:
+
+```powershell
+ollama pull granite4:3b
+$env:NAV_AGENT_E2E_PROVIDER='ollama'
+$env:NAV_AGENT_E2E_MODELS='granite4:3b'
+$env:NAV_AGENT_E2E_CONTEXT_WINDOW='8192'
+$env:NAV_AGENT_E2E_MAX_TOKENS='2048'
+$env:NAV_AGENT_E2E_TIMEOUT_MS='240000'
+npm run test:agent:e2e
+
+ollama pull ibm/granite4.1:3b
+$env:NAV_AGENT_E2E_MODELS='ibm/granite4.1:3b'
+npm run test:agent:e2e
+```
+
+Result:
+
+| Model | Simple edit | Multi-file edit subtasks | LAN creation subtasks | Recommendation |
+| --- | --- | --- | --- | --- |
+| `granite4:3b` | FAIL, repeated `workspace.applyPatch` after `readFile -> planChanges -> applyPatch` | FAIL, 0/3 completed, repeated same tool call more than 2 times | FAIL, 1/4 completed, child hit 8-step limit | `FAIL_AGENT`; runtime-compatible but not reliable enough for the current agent/subtask contract. |
+| `ibm/granite4.1:3b` | PASS, 14.9s, `readFile -> planChanges -> applyPatch`, 1 approval | FAIL, 0/3 completed, tried `index.html` at repository root and hit 3 consecutive tool errors | FAIL, 2/4 completed, verification rejected missing `script.js` create evidence | Better than Granite 4.0 and worth keeping as focused-agent candidate, but not subtask-approved. |
+
+## 2026-08-25 Ministral 3 3B E2E
+
+Commands:
+
+```powershell
+ollama pull ministral-3:3b
+"Reply only with: MINISTRAL3 OK" | ollama run ministral-3:3b
+$env:NAV_AGENT_E2E_PROVIDER='ollama'
+$env:NAV_AGENT_E2E_MODELS='ministral-3:3b'
+$env:NAV_AGENT_E2E_CONTEXT_WINDOW='8192'
+$env:NAV_AGENT_E2E_MAX_TOKENS='2048'
+$env:NAV_AGENT_E2E_TIMEOUT_MS='240000'
+npm run test:agent:e2e
+```
+
+Result: 1 passing, 2 failing.
+
+| Model | Simple edit | Multi-file edit subtasks | LAN creation subtasks | Recommendation |
+| --- | --- | --- | --- | --- |
+| `ministral-3:3b` | PASS, 18.6s, exact `readFile -> planChanges -> applyPatch`, 1 approval | FAIL, 0/3 completed, stopped after the 4-step limit | FAIL, 2/4 completed, tried unavailable `workspace.createFile` | Runtime-compatible and usable for focused edits, but not reliable enough for the current subtask contract. |
+
+Interpretation: this is a real `FAIL_AGENT` for subtasks, not `FAIL_RUNTIME`. The model enters the Ollama native-tools path and completes a simple write, but it still does not consistently obey the Nav subtask/tool contract.
+
+## 2026-08-25 Qwen 3.5 4B E2E
+
+Commands:
+
+```powershell
+ollama pull qwen3.5:4b
+"Reply only with: QWEN35 OK" | ollama run qwen3.5:4b
+$env:NAV_AGENT_E2E_PROVIDER='ollama'
+$env:NAV_AGENT_E2E_MODELS='qwen3.5:4b'
+$env:NAV_AGENT_E2E_CONTEXT_WINDOW='8192'
+$env:NAV_AGENT_E2E_MAX_TOKENS='2048'
+$env:NAV_AGENT_E2E_TIMEOUT_MS='240000'
+npm run test:agent:e2e
+```
+
+Result: 1 passing, 2 failing.
+
+| Model | Simple edit | Multi-file edit subtasks | LAN creation subtasks | Recommendation |
+| --- | --- | --- | --- | --- |
+| `qwen3.5:4b` | PASS, 26.0s, `readFile -> planChanges -> applyPatch`, 1 approval | FAIL, 0/3 completed, stopped after 3 consecutive tool errors because `applyPatch` was outside the declared change set | FAIL at strict assertion, but runtime completed 4 bounded subtasks and verification passed in 347.8s; extra/repeated `planChanges` and `createFile` calls broke the expected sequence | Best lightweight result so far for landing behavior, but still not approved for strict subtask routing. |
+
+Smoke note: a plain `ollama run` prompt asking for `QWEN35 OK` eventually returned the requested string, but first emitted a visible "Thinking Process" section. Treat exact-output chat compliance as partial unless `think: false` or a better template suppresses it.
+
+Interpretation: this is not a runtime incompatibility. Qwen 3.5 4B can enter native tools and complete focused edits. It also came closest on landing creation, but still lacks deterministic tool discipline for the current Nav E2E.
 
 ## Reproduction
 

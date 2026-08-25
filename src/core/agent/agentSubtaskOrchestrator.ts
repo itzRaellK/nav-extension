@@ -635,7 +635,10 @@ function isExecutableSubtask(
   return task.operationIds
     .map((id) => operationsById.get(id))
     .some((operation) =>
-      operation && isWorkspaceMutationOperation(operation.source)
+      operation &&
+      (isWorkspaceMutationOperation(operation.source) ||
+        operation.kind === "command" ||
+        operation.kind === "verify")
     );
 }
 
@@ -654,7 +657,7 @@ async function validateCompletedReceiptFreshness(
 ): Promise<string[]> {
   const issues: string[] = [];
 
-  for (const [path, expectedSha] of Object.entries(receipt.resultingSha256)) {
+  for (const [path, expectedSha] of Object.entries(getReceiptAfterShas(receipt))) {
     const currentSha = await readCurrentSha(request, path);
 
     if (!currentSha) {
@@ -695,7 +698,7 @@ async function validateDependencyReceipts(
       continue;
     }
 
-    for (const [path, expectedSha] of Object.entries(receipt.resultingSha256)) {
+    for (const [path, expectedSha] of Object.entries(getReceiptAfterShas(receipt))) {
       const currentSha = await readCurrentSha(request, path);
 
       if (!currentSha) {
@@ -746,6 +749,19 @@ async function readCurrentSha(
   }
 }
 
+function getReceiptAfterShas(
+  receipt: AgentSubtaskReceipt,
+): Record<string, string> {
+  const afterShas = Object.fromEntries(
+    Object.entries(receipt.fileShas)
+      .flatMap(([path, sha]) => sha.after ? [[path, sha.after]] : []),
+  );
+
+  return Object.keys(afterShas).length
+    ? afterShas
+    : receipt.resultingSha256;
+}
+
 function mergeSubtaskResult(
   previous: AgentRunResult,
   next: AgentRunResult,
@@ -790,8 +806,14 @@ function buildBlockedReceipt(
     status: invalidation.status,
     summary: invalidation.issues.join(" "),
     changedFiles: [],
+    fileShas: {},
     resultingSha256: {},
     exportedContracts: [],
+    acceptance: invalidation.issues.map((issue) => ({
+      criterion: "Dependency readiness",
+      status: "failed",
+      evidence: issue,
+    })),
     unresolvedIssues: invalidation.issues,
     undoActions: [],
     completedAt: new Date().toISOString(),

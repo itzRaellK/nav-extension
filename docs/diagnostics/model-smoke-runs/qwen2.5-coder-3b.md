@@ -29,6 +29,8 @@ Recommendation: Keep for chat/coder/context experiments, but do not mark as `age
 
 Strongest use: Code suggestions, explanations, and focused single-file programming help.
 
+2026-08-25 subtask retest: `npm run test:agent:e2e` with `NAV_AGENT_E2E_MODELS='qwen2.5-coder:7b,qwen2.5-coder:3b'` confirmed this model still should not be marked as `agent`. It failed the simple edit with `max_steps`, failed multi-file edit subtasks after trying unavailable `workspace.createFile`, and failed LAN creation subtasks with `max_steps`.
+
 | Scenario | Status | Time | Summary |
 | --- | --- | ---: | --- |
 | chat | PASS | 3.1s | Answered a minimal chat prompt. |
