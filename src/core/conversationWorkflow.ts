@@ -9,6 +9,7 @@ const AUTO_WORKFLOW_BY_INTENT: Record<
 > = {
   chat: "chat",
   coder: "chat",
+  shadow: "shadow",
   review: "chat",
   agent: "agent",
 };
@@ -41,7 +42,7 @@ export function resolveRoutedIntent(
   }
 
   if (requestedMode === "shadow") {
-    return detectedIntent === "review" ? "review" : "coder";
+    return "shadow";
   }
 
   if (requestedMode === "chat" && detectedIntent === "agent") {

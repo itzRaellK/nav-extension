@@ -2,6 +2,7 @@ import {
   AgentChangeSet,
   AgentChangeSetOperation,
   AgentChangeSetOperationKind,
+  AgentRuntimeBudget,
   AgentRunStatus,
   AgentUndoAction,
   AgentWorkingSetFile,
@@ -43,6 +44,7 @@ export interface AgentSubtask {
   goal: string;
   operationIds: string[];
   primaryArtifacts: ArtifactRef[];
+  writeSet: string[];
   dependencyIds: string[];
   requiredContracts: string[];
   exportedContracts: string[];
@@ -50,6 +52,7 @@ export interface AgentSubtask {
   allowedTools: string[];
   contextBudget: AgentPromptBudgetOptions;
   maxSteps: number;
+  runtimeBudget: AgentRuntimeBudget;
   status: AgentSubtaskStatus;
 }
 
@@ -102,6 +105,7 @@ export interface OrchestrationBudget {
   maxArtifactsPerTask: number;
   maxRootSteps: number;
   maxChildSteps: number;
+  childRuntimeBudget: AgentRuntimeBudget;
   contextBudget: AgentPromptBudgetOptions;
 }
 
@@ -138,10 +142,16 @@ export interface AgentTaskGraphValidationResult {
   errors: string[];
 }
 
+export interface AgentRunnableSubtaskBatch {
+  taskIds: string[];
+  writeSet: string[];
+}
+
 export interface AgentTaskSizingPolicy {
   maxArtifactsPerTask: number;
   maxSteps: number;
   contextBudget: AgentPromptBudgetOptions;
+  runtimeBudget: AgentRuntimeBudget;
 }
 
 const DEFAULT_MAX_CHILD_COUNT = 12;
@@ -173,6 +183,9 @@ export function buildAgentTaskGraphFromChangeSet(
       DEFAULT_MAX_ARTIFACTS_PER_TASK,
     maxRootSteps: options.maxRootSteps ?? DEFAULT_MAX_ROOT_STEPS,
     maxChildSteps: options.maxChildSteps ?? DEFAULT_MAX_CHILD_STEPS,
+    childRuntimeBudget: buildDefaultRuntimeBudget(
+      options.maxChildSteps ?? DEFAULT_MAX_CHILD_STEPS,
+    ),
     contextBudget,
   };
   const artifactHints = new Map(
@@ -207,6 +220,7 @@ export function buildAgentTaskGraphFromChangeSet(
       operation,
       [...dependencyIds],
       budget.maxChildSteps,
+      budget.childRuntimeBudget,
       budget.contextBudget,
     );
     tasks.push(task);
@@ -313,6 +327,14 @@ export function validateAgentTaskGraph(
         );
       }
     }
+
+    for (const path of task.writeSet) {
+      if (!rootOwnedPaths.has(path)) {
+        errors.push(
+          `Task ${task.id} writes ${path}, which is outside the root change set.`,
+        );
+      }
+    }
   }
 
   for (const operation of graph.operations) {
@@ -383,7 +405,7 @@ export function recordAgentSubtaskReceipt(
     .every((task) => completedTaskIds.has(task.id));
 
   return updateGraphState(state, {
-    graph,
+    graph: unlockReadyTasks(graph, nextReceipts),
     receipts: nextReceipts,
     status: hasBlocked
       ? "blocked"
@@ -492,6 +514,7 @@ function toSubtask(
   operation: PlannedOperation,
   dependencyIds: string[],
   maxSteps: number,
+  runtimeBudget: AgentRuntimeBudget,
   contextBudget: AgentPromptBudgetOptions,
 ): AgentSubtask {
   const targetPath = operation.target?.path;
@@ -507,6 +530,7 @@ function toSubtask(
     goal: `${title}: ${operation.reason}`,
     operationIds: [operation.id],
     primaryArtifacts,
+    writeSet: getPlannedOperationPaths(operation),
     dependencyIds,
     requiredContracts: dependencyIds.map((id) => `${id}.result`),
     exportedContracts: [`${taskId}.result`, `${operation.id}.result`],
@@ -514,6 +538,7 @@ function toSubtask(
     allowedTools: getAllowedTools(operation),
     contextBudget,
     maxSteps,
+    runtimeBudget,
     status: dependencyIds.length ? "pending" : "ready",
   };
 }
@@ -624,6 +649,7 @@ function mergeTaskGroup(
     goal: `Update ${role}: ${group.map((task) => task.goal).join(" ")}`,
     operationIds,
     primaryArtifacts: artifacts,
+    writeSet: uniqueStrings(group.flatMap((task) => task.writeSet)),
     dependencyIds,
     requiredContracts: dependencyIds.map((id) => `${id}.result`),
     exportedContracts: uniqueStrings([
@@ -635,8 +661,126 @@ function mergeTaskGroup(
     ),
     allowedTools,
     maxSteps: Math.max(...group.map((task) => task.maxSteps)),
+    runtimeBudget: mergeRuntimeBudgets(group.map((task) => task.runtimeBudget)),
     status: dependencyIds.length ? "pending" : "ready",
   };
+}
+
+export function getRunnableSubtaskBatches(
+  graph: AgentTaskGraph,
+  receipts: AgentSubtaskReceipt[] = [],
+): AgentRunnableSubtaskBatch[] {
+  const completedTaskIds = new Set(
+    receipts
+      .filter((receipt) => receipt.status === "completed")
+      .map((receipt) => receipt.taskId),
+  );
+  const unresolvedTaskIds = new Set(
+    receipts
+      .filter((receipt) => receipt.status !== "completed")
+      .map((receipt) => receipt.taskId),
+  );
+  const runnable = graph.tasks.filter((task) =>
+    !completedTaskIds.has(task.id) &&
+    !unresolvedTaskIds.has(task.id) &&
+    task.dependencyIds.every((id) => completedTaskIds.has(id))
+  );
+  const batches: AgentRunnableSubtaskBatch[] = [];
+
+  for (const task of runnable) {
+    const writeSet = task.writeSet;
+    let batch = batches.find((candidate) =>
+      areDisjoint(candidate.writeSet, writeSet)
+    );
+
+    if (!batch) {
+      batch = {
+        taskIds: [],
+        writeSet: [],
+      };
+      batches.push(batch);
+    }
+
+    batch.taskIds.push(task.id);
+    batch.writeSet = uniqueStrings([...batch.writeSet, ...writeSet]);
+  }
+
+  return batches;
+}
+
+function unlockReadyTasks(
+  graph: AgentTaskGraph,
+  receipts: AgentSubtaskReceipt[],
+): AgentTaskGraph {
+  const completedTaskIds = new Set(
+    receipts
+      .filter((receipt) => receipt.status === "completed")
+      .map((receipt) => receipt.taskId),
+  );
+
+  return {
+    ...graph,
+    tasks: graph.tasks.map((task) => {
+      if (task.status !== "pending") {
+        return task;
+      }
+
+      return task.dependencyIds.every((id) => completedTaskIds.has(id))
+        ? { ...task, status: "ready" }
+        : task;
+    }),
+  };
+}
+
+function areDisjoint(left: string[], right: string[]): boolean {
+  const leftSet = new Set(left);
+  return right.every((item) => !leftSet.has(item));
+}
+
+function buildDefaultRuntimeBudget(maxSteps: number): AgentRuntimeBudget {
+  return {
+    maxModelTurns: maxSteps,
+    maxReadOps: Math.max(12, maxSteps * 3),
+    maxMutations: Math.max(1, Math.ceil(maxSteps / 2)),
+    maxVerificationCycles: 3,
+    maxRecoveries: 2,
+    maxRepeatedEquivalentActions: 2,
+  };
+}
+
+function mergeRuntimeBudgets(budgets: AgentRuntimeBudget[]): AgentRuntimeBudget {
+  return {
+    maxModelTurns: maxOf(budgets, "maxModelTurns"),
+    maxReadOps: sumOf(budgets, "maxReadOps"),
+    maxMutations: sumOf(budgets, "maxMutations"),
+    maxVerificationCycles: sumOf(budgets, "maxVerificationCycles"),
+    maxRecoveries: maxOf(budgets, "maxRecoveries"),
+    maxRepeatedEquivalentActions: maxOf(budgets, "maxRepeatedEquivalentActions"),
+  };
+}
+
+function maxOf(
+  budgets: AgentRuntimeBudget[],
+  key: keyof AgentRuntimeBudget,
+): number | undefined {
+  const values = budgets
+    .map((budget) => budget[key])
+    .filter((value): value is number => typeof value === "number");
+
+  return values.length ? Math.max(...values) : undefined;
+}
+
+function sumOf(
+  budgets: AgentRuntimeBudget[],
+  key: keyof AgentRuntimeBudget,
+): number | undefined {
+  const values = budgets
+    .map((budget) => budget[key])
+    .filter((value): value is number => typeof value === "number");
+
+  return values.length
+    ? values.reduce((sum, value) => sum + value, 0)
+    : undefined;
 }
 
 function rewriteTaskDependencies(

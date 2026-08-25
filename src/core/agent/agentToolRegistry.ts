@@ -96,6 +96,12 @@ export class AgentToolRegistry {
           ...this.tools.keys(),
         ].join(", ")}.`,
         isError: true,
+        metadata: {
+          code: "ERR_UNKNOWN_TOOL",
+          unknownTool: true,
+          requestedToolName: name,
+          availableTools: [...this.tools.keys()],
+        },
       };
     }
 
@@ -119,6 +125,7 @@ export class AgentToolRegistry {
         ),
         isError: true,
         metadata: {
+          code: "ERR_TOOL_INPUT_INVALID",
           toolInputError: true,
           tool: resolvedName,
         },
@@ -152,12 +159,28 @@ export class AgentToolRegistry {
         throw new AgentRunCanceledError();
       }
 
+      const message = error instanceof Error ? error.message : "Agent tool failed.";
+      const code = getToolExecutionErrorCode(message);
+
       return limitObservation({
-        content: error instanceof Error ? error.message : "Agent tool failed.",
+        content: message,
         isError: true,
+        metadata: code ? { code } : undefined,
       });
     }
   }
+}
+
+function getToolExecutionErrorCode(message: string): string | undefined {
+  if (/changed (?:after|since)|expected .*received|stale sha/i.test(message)) {
+    return "ERR_STALE_SHA";
+  }
+
+  if (/unavailable in this host/i.test(message)) {
+    return "ERR_TOOL_UNAVAILABLE";
+  }
+
+  return undefined;
 }
 
 function limitObservation(result: AgentToolResult): AgentToolResult {

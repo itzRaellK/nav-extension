@@ -164,6 +164,8 @@ function createRunResult(
       deniedApprovals: 0,
       autoApprovals: 0,
       reusedReadObservations: 0,
+      repeatedToolRecoveries: 0,
+      budgetExhaustions: 0,
     },
   };
 }

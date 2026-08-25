@@ -521,6 +521,26 @@ suite("Agent runtime", () => {
       },
     );
     assert.deepStrictEqual(
+      parseAgentDecision(
+        '<tool_call>{"name":"workspace.readFile","arguments":{"path":"src/a.ts"}}</tool_call>',
+      ),
+      {
+        type: "tool",
+        name: "workspace.readFile",
+        input: { path: "src/a.ts" },
+      },
+    );
+    assert.deepStrictEqual(
+      parseAgentDecision(
+        '<function_call><name>workspace.readFile</name><arguments>{"path":"src/b.ts"}</arguments></function_call>',
+      ),
+      {
+        type: "tool",
+        name: "workspace.readFile",
+        input: { path: "src/b.ts" },
+      },
+    );
+    assert.deepStrictEqual(
       parseAgentDecision('{"type":"tool","name":"x"}'),
       {
         type: "tool",
@@ -1283,6 +1303,7 @@ suite("Agent runtime", () => {
       result.steps[0].observation?.content ?? "",
       /Unknown tool: workspace\.missing/,
     );
+    assert.strictEqual(result.steps[0].observation?.metadata?.code, "ERR_UNKNOWN_TOOL");
   });
 
   test("stops a repeated identical tool loop", async () => {
@@ -1308,6 +1329,93 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.steps.length, 2);
     assert.strictEqual(executions.length, 2);
     assert.match(result.content, /repeating the same tool call/i);
+  });
+
+  test("returns already-applied observations for repeated confirmed mutations", async () => {
+    let applyExecutions = 0;
+    const changeSet = {
+      summary: "Edit the app file.",
+      operations: [
+        {
+          kind: "edit" as const,
+          path: "src/app.ts",
+          reason: "Update app behavior.",
+        },
+      ],
+      verification: ["Inspect diff."],
+    };
+    const repeatedApply: AgentDecision = {
+      type: "tool",
+      name: "workspace.applyPatch",
+      input: {
+        changes: [
+          {
+            path: "src/app.ts",
+            expectedSha256: "a".repeat(64),
+            edits: [{ oldText: "before", newText: "after" }],
+          },
+        ],
+      },
+    };
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: changeSet,
+      },
+      repeatedApply,
+      repeatedApply,
+      repeatedApply,
+      {
+        type: "final",
+        content: "Recovered after duplicate mutation.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        createMetadataTool("workspace.planChanges", { changeSet }),
+        {
+          name: "workspace.applyPatch",
+          description: "Apply a fake patch.",
+          risk: "write",
+          requiresChangeSet: true,
+          inputSchema: { type: "object" },
+          execute: async () => {
+            applyExecutions += 1;
+            return {
+              content: "Edited src/app.ts.",
+              metadata: {
+                files: ["src/app.ts"],
+              },
+            };
+          },
+        },
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Edit with a duplicate tool call",
+      autonomy: "autoEdit",
+      maxSteps: 6,
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(applyExecutions, 2);
+    assert.strictEqual(result.metrics?.repeatedToolRecoveries, 1);
+    assert.strictEqual(result.metrics?.repeatedToolLoopStops, 0);
+    assert.strictEqual(result.steps[3].observation?.isError, undefined);
+    assert.strictEqual(
+      result.steps[3].observation?.metadata?.code,
+      "ERR_ALREADY_APPLIED",
+    );
+    assert.deepStrictEqual(result.workingSet.files, [
+      {
+        path: "src/app.ts",
+        operation: "modified",
+        sha256: undefined,
+      },
+    ]);
   });
 
   test("honors cancellation before asking the model for a decision", async () => {
@@ -2158,7 +2266,133 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.status, "failed");
     assert.strictEqual(result.steps[1].observation?.isError, true);
     assert.match(result.steps[1].observation?.content ?? "", /outside the declared change set/);
+    assert.strictEqual(
+      result.steps[1].observation?.metadata?.code,
+      "ERR_PATH_NOT_DECLARED",
+    );
     assert.strictEqual(result.changeSet?.operations[0].path, "src/app.ts");
+  });
+
+  test("blocks workspace mutations with a stale change set capability id", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          id: "cs_current",
+          summary: "Edit the app file.",
+          operations: [
+            {
+              kind: "edit",
+              path: "src/app.ts",
+              reason: "Update app behavior.",
+            },
+          ],
+        },
+      },
+      {
+        type: "tool",
+        name: "workspace.applyPatch",
+        input: {
+          changeSetId: "cs_old",
+          changes: [
+            {
+              path: "src/app.ts",
+              expectedSha256: hashText("before\n"),
+              edits: [{ oldText: "before", newText: "after" }],
+            },
+          ],
+        },
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry(createWorkspaceWriteTools({
+        readFile: async () => ({
+          resource: "memory:src/app.ts",
+          displayPath: "src/app.ts",
+          text: "before\n",
+        }),
+        applyFiles: async () => {
+          throw new Error("patch should be blocked before execution");
+        },
+      })),
+    );
+
+    const result = await runtime.run({
+      goal: "Try a stale change set",
+      autonomy: "autoEdit",
+    });
+
+    assert.strictEqual(result.status, "failed");
+    assert.strictEqual(
+      result.steps[1].observation?.metadata?.code,
+      "ERR_CHANGESET_MISMATCH",
+    );
+    assert.strictEqual(result.evaluation?.compliance.status, "failed");
+  });
+
+  test("enforces separate mutation budgets", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Create two files.",
+          operations: [
+            {
+              kind: "create",
+              path: "a.txt",
+              reason: "Create A.",
+            },
+            {
+              kind: "create",
+              path: "b.txt",
+              reason: "Create B.",
+            },
+          ],
+        },
+      },
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: { files: [{ path: "a.txt", content: "A\n" }] },
+      },
+      {
+        type: "tool",
+        name: "workspace.createFile",
+        input: { files: [{ path: "b.txt", content: "B\n" }] },
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry(createWorkspaceWriteTools({
+        readFile: async () => {
+          throw new Error("read should not run");
+        },
+        applyFiles: async () => {
+          throw new Error("patch should not run");
+        },
+        createFiles: async () => undefined,
+      })),
+    );
+
+    const result = await runtime.run({
+      goal: "Create two files",
+      autonomy: "autoEdit",
+      budget: {
+        maxModelTurns: 5,
+        maxMutations: 1,
+      },
+    });
+
+    assert.strictEqual(result.status, "failed");
+    assert.strictEqual(
+      result.steps[2].observation?.metadata?.code,
+      "ERR_BUDGET_EXCEEDED",
+    );
+    assert.strictEqual(result.metrics?.budgetExhaustions, 1);
+    assert.strictEqual(result.evaluation?.compliance.status, "failed");
   });
 
   test("blocks terminal commands outside declared command operations", async () => {
@@ -2396,6 +2630,7 @@ suite("Agent runtime", () => {
     assert.ok(tool);
     const result = await tool.execute(
       {
+        changeSetId: "cs_patch",
         changes: [
           {
             path: "src/value.ts",
@@ -2420,6 +2655,13 @@ suite("Agent runtime", () => {
 
     assert.strictEqual(text, "export const value = 2;\n");
     assert.strictEqual(result.isError, undefined);
+    assert.deepStrictEqual(result.metadata?.operations, [
+      {
+        kind: "edit",
+        path: "src/value.ts",
+        changeSetId: "cs_patch",
+      },
+    ]);
     assert.match(result.content, /Edited 1 file/);
     assert.deepStrictEqual(result.undoActions, [
       {
@@ -2495,6 +2737,7 @@ suite("Agent runtime", () => {
     assert.ok(tool);
     const result = await tool.execute(
       {
+        changeSetId: "cs_create",
         files: [
           {
             path: "index.html",
@@ -2516,6 +2759,18 @@ suite("Agent runtime", () => {
     );
 
     assert.strictEqual(result.isError, undefined);
+    assert.deepStrictEqual(result.metadata?.operations, [
+      {
+        kind: "create",
+        path: "index.html",
+        changeSetId: "cs_create",
+      },
+      {
+        kind: "create",
+        path: "styles.css",
+        changeSetId: "cs_create",
+      },
+    ]);
     assert.strictEqual(created.get("index.html"), "<!doctype html>\n<title>LAN CS2</title>\n");
     assert.strictEqual(created.get("styles.css"), "body { margin: 0; }\n");
     assert.match(result.content, /Created 2 file/);
@@ -2609,6 +2864,7 @@ suite("Agent runtime", () => {
     assert.ok(tool);
     const result = await tool.execute(
       {
+        changeSetId: "cs_delete",
         files: [{ path: "old.html", expectedSha256 }],
       },
       {
@@ -2618,6 +2874,13 @@ suite("Agent runtime", () => {
     );
 
     assert.strictEqual(result.isError, undefined);
+    assert.deepStrictEqual(result.metadata?.operations, [
+      {
+        kind: "delete",
+        path: "old.html",
+        changeSetId: "cs_delete",
+      },
+    ]);
     assert.deepStrictEqual(deleted, ["old.html"]);
     assert.deepStrictEqual(result.undoActions, [
       {
@@ -2651,6 +2914,7 @@ suite("Agent runtime", () => {
     assert.ok(tool);
     const result = await tool.execute(
       {
+        changeSetId: "cs_rename",
         files: [
           {
             from: "old.html",
@@ -2666,6 +2930,14 @@ suite("Agent runtime", () => {
     );
 
     assert.strictEqual(result.isError, undefined);
+    assert.deepStrictEqual(result.metadata?.operations, [
+      {
+        kind: "rename",
+        from: "old.html",
+        to: "public/index.html",
+        changeSetId: "cs_rename",
+      },
+    ]);
     assert.deepStrictEqual(renamed, [
       { from: "old.html", to: "public/index.html" },
     ]);

@@ -26,6 +26,12 @@ export function interpretAgentTextDecision(
   content: string,
   tools: AgentToolDescriptor[] = [],
 ): AgentDecision {
+  const dialectDecision = interpretToolDialectDecisions(content, tools)[0];
+
+  if (dialectDecision) {
+    return dialectDecision;
+  }
+
   const parsed = parseJsonObject(content);
 
   if (parsed.type === "final") {
@@ -89,6 +95,12 @@ export function interpretAgentTextDecisions(
   content: string,
   tools: AgentToolDescriptor[] = [],
 ): AgentDecision[] {
+  const dialectDecisions = interpretToolDialectDecisions(content, tools);
+
+  if (dialectDecisions.length) {
+    return dialectDecisions;
+  }
+
   const jsonObjects = extractTopLevelJsonObjects(content);
 
   if (!jsonObjects.length) {
@@ -98,6 +110,71 @@ export function interpretAgentTextDecisions(
   return jsonObjects.map((jsonObject) =>
     interpretAgentTextDecision(jsonObject, tools),
   );
+}
+
+function interpretToolDialectDecisions(
+  content: string,
+  tools: AgentToolDescriptor[],
+): Array<Extract<AgentDecision, { type: "tool" }>> {
+  return [
+    ...extractHermesToolCalls(content),
+    ...extractXmlFunctionCalls(content),
+  ].map((call) => ({
+    type: "tool" as const,
+    name: call.name,
+    input: tryNormalizeToolInput(call.name, call.input, tools),
+  }));
+}
+
+function extractHermesToolCalls(
+  content: string,
+): Array<{ name: string; input: unknown }> {
+  return [...content.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi)]
+    .flatMap((match) => {
+      const parsed = parsePossiblyEscapedJson(match[1]?.trim() ?? "");
+
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return [];
+      }
+
+      const record = parsed as Record<string, unknown>;
+      const name = typeof record.name === "string"
+        ? record.name
+        : getFunctionRecord(record)?.name;
+
+      if (typeof name !== "string" || !name.trim()) {
+        return [];
+      }
+
+      return [{
+        name: name.trim(),
+        input: record.arguments ?? record.input ??
+          getFunctionRecord(record)?.arguments ?? {},
+      }];
+    });
+}
+
+function extractXmlFunctionCalls(
+  content: string,
+): Array<{ name: string; input: unknown }> {
+  return [...content.matchAll(/<function_call>\s*([\s\S]*?)\s*<\/function_call>/gi)]
+    .flatMap((match) => {
+      const body = match[1] ?? "";
+      const name = body.match(/<name>\s*([\s\S]*?)\s*<\/name>/i)?.[1]?.trim();
+
+      if (!name) {
+        return [];
+      }
+
+      const rawArguments = body.match(
+        /<arguments>\s*([\s\S]*?)\s*<\/arguments>/i,
+      )?.[1]?.trim();
+      const input = rawArguments
+        ? parsePossiblyEscapedJson(rawArguments) ?? {}
+        : {};
+
+      return [{ name, input }];
+    });
 }
 
 export function interpretNativeAgentResponse(

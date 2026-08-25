@@ -172,6 +172,7 @@
                     "chat",
                     "context",
                     "coder",
+                    "shadow",
                     "agent",
                     "review",
                     "reasoning",

@@ -133,6 +133,7 @@ async function runChildTask(
     signal: request.signal,
     autonomy: request.autonomy,
     maxSteps: task.maxSteps,
+    budget: task.runtimeBudget,
     onActivity: request.onActivity,
     requestApproval: request.requestApproval,
   });
@@ -196,6 +197,11 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
       signal: options.request.signal,
       autonomy: options.request.autonomy,
       maxSteps: Math.max(2, Math.ceil(options.task.maxSteps / 2)),
+      budget: {
+        ...options.task.runtimeBudget,
+        maxModelTurns: Math.max(2, Math.ceil(options.task.maxSteps / 2)),
+        maxRecoveries: 1,
+      },
       onActivity: options.request.onActivity,
       requestApproval: options.request.requestApproval,
     });

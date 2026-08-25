@@ -2,6 +2,7 @@ export type ModelCapability =
   | "chat"
   | "context"
   | "coder"
+  | "shadow"
   | "agent"
   | "review"
   | "reasoning"
@@ -136,6 +137,146 @@ export const SUGGESTED_MODEL_PROFILES: ModelProfile[] = [
     notes:
       "Local Ollama embedding model for NavBrain semantic search. Requires nomic-embed-text to be installed in Ollama.",
     endpoint: "http://localhost:11434",
+  },
+  {
+    id: "qwen3.5:4b",
+    label: "Qwen 3.5 4B Shadow Tutor",
+    provider: "ollama",
+    capabilities: ["chat", "coder", "shadow", "reasoning"],
+    contextWindow: 8_192,
+    maxTokens: 2_048,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Compact local shadow-mode tutor for guided code drafts, components, hooks, and repository-aware explanations. Not approved for strict agent subtasks. Requires ollama pull qwen3.5:4b.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.25,
+      top_p: 0.9,
+      think: false,
+      num_ctx: 8192,
+      keep_alive: "10m",
+    },
+  },
+  {
+    id: "qwen3.5:2b",
+    label: "Qwen 3.5 2B Shadow Tutor",
+    provider: "ollama",
+    capabilities: ["chat", "coder", "shadow", "reasoning"],
+    contextWindow: 4_096,
+    maxTokens: 1_536,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Ultra-light local Shadow tutor candidate for fast guided drafts and quick code explanations. Not approved for strict agent subtasks. Requires ollama pull qwen3.5:2b.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.25,
+      top_p: 0.9,
+      think: false,
+      num_ctx: 4096,
+      keep_alive: "10m",
+    },
+  },
+  {
+    id: "phi4-mini:3.8b-q4_K_M",
+    label: "Phi-4 Mini 3.8B Shadow Tutor",
+    provider: "ollama",
+    capabilities: ["chat", "coder", "shadow", "review", "reasoning"],
+    contextWindow: 8_192,
+    maxTokens: 2_048,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Compact local Shadow tutor candidate for production-oriented code drafts, explanation, review, and general instruction following. Not approved for strict agent subtasks. Requires ollama pull phi4-mini:3.8b-q4_K_M.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.25,
+      top_p: 0.9,
+      think: false,
+      num_ctx: 8192,
+      keep_alive: "10m",
+    },
+  },
+  {
+    id: "hf.co/Hob-forge/smeagle-4b:Q4_K_M",
+    label: "Smeagle 4B Shadow Tutor",
+    provider: "ollama",
+    capabilities: ["chat", "coder", "shadow", "review", "reasoning"],
+    contextWindow: 8_192,
+    maxTokens: 2_048,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Local Shadow tutor candidate based on Qwen 3.5 4B with SWE/agentic fine-tuning. Good candidate for guided code drafts and anti-loop behavior, but not approved for strict agent subtasks. Requires ollama pull hf.co/Hob-forge/smeagle-4b:Q4_K_M.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.25,
+      top_p: 0.9,
+      think: false,
+      num_ctx: 8192,
+      keep_alive: "10m",
+    },
+  },
+  {
+    id: "granite4:3b",
+    label: "Granite 4 3B Shadow Tutor",
+    provider: "ollama",
+    capabilities: ["chat", "coder", "shadow", "review", "reasoning"],
+    contextWindow: 8_192,
+    maxTokens: 2_048,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Compact local Shadow tutor candidate for instruction following, code explanation, and general coding drafts. Not approved for strict agent subtasks. Requires ollama pull granite4:3b.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.25,
+      top_p: 0.9,
+      think: false,
+      num_ctx: 8192,
+      keep_alive: "10m",
+    },
+  },
+  {
+    id: "ministral-3:3b",
+    label: "Ministral 3 3B Shadow Tutor",
+    provider: "ollama",
+    capabilities: ["chat", "coder", "shadow", "review", "reasoning"],
+    contextWindow: 8_192,
+    maxTokens: 2_048,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Compact local Shadow tutor candidate for general coding, structured instruction following, and educational drafts. Not approved for strict agent subtasks. Requires ollama pull ministral-3:3b.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.25,
+      top_p: 0.9,
+      think: false,
+      num_ctx: 8192,
+      keep_alive: "10m",
+    },
+  },
+  {
+    id: "hf.co/RefinedNeuro/RefinedToolCallV5-3b:Q6_K",
+    label: "RefinedToolCall V5 3B Shadow Tutor",
+    provider: "ollama",
+    capabilities: ["chat", "coder", "shadow", "reasoning"],
+    contextWindow: 8_192,
+    maxTokens: 2_048,
+    timeoutMs: 180_000,
+    status: "available",
+    notes:
+      "Local Shadow tutor candidate specialized around tool discipline and multi-turn recovery. Kept out of strict agent routing until Nav E2Es approve it. Requires ollama pull hf.co/RefinedNeuro/RefinedToolCallV5-3b:Q6_K.",
+    endpoint: "http://localhost:11434",
+    requestOptions: {
+      temperature: 0.25,
+      top_p: 0.9,
+      think: false,
+      num_ctx: 8192,
+      keep_alive: "10m",
+    },
   },
   {
     id: "qwen2.5-coder:3b",

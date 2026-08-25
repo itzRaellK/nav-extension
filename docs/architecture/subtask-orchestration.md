@@ -30,6 +30,45 @@ budgets                     diff and diagnostics            unresolved issues
 
 These layers must not be collapsed into one growing transcript.
 
+## Transactional Runtime Task List
+
+The subtask architecture should be implemented as a transactional runtime for agents:
+
+```text
+LLM decides intent.
+Runtime decides what is allowed.
+Workspace executes.
+Verifier decides whether the task is done.
+```
+
+Progress checklist:
+
+- [x] Represent subtasks as real runtime objects with objective, operation scope, dependencies, allowed tools, acceptance criteria and budgets.
+- [x] Scope child tools and mutation paths from the root change set instead of relying only on prompt instructions.
+- [x] Require a root `workspace.planChanges` before mutation and reject writes outside the declared operations.
+- [x] Require confirmed mutation evidence before a mutation subtask can complete.
+- [x] Require focused verification evidence for `verify` subtasks.
+- [x] Store compact receipts with changed files, before/after SHA metadata, acceptance criteria and unresolved issues.
+- [x] Revalidate receipt SHA values before resume/skip.
+- [x] Return typed recoverable tool errors for unknown tools, invalid inputs, missing change sets, undeclared paths and already-applied duplicate mutations.
+- [x] Treat repeated confirmed workspace mutations as idempotent observations before declaring a loop failure.
+- [x] Update the landing live E2E to check safety/correctness invariants instead of an exact tool-call choreography.
+- [x] Split budgets by kind of cost: model turns, reads, mutations, verification cycles, recovery attempts and repeated equivalent actions.
+- [x] Promote `ChangeSet` into an explicit capability ID passed to mutation tools. The field is optional for backward compatibility, but validated when present.
+- [x] Fold create/update/delete into a single transactional metadata contract. Existing write tools remain separate primitives, but all emit common `operations` metadata.
+- [x] Add a provider-level tool-call normalizer for dialects such as Ollama native tools, Hermes `<tool_call>` and XML/function-call variants.
+- [x] Split E2E reporting into hard compliance failures and softer efficiency/quality scores.
+- [x] Add runtime dependency gating for parallel-ready subtasks with disjoint write sets.
+
+The design rule is: flexible strategy, rigid invariants. Extra reads, revised plans or one duplicate confirmed mutation can be tolerated. Scope violations, stale SHA writes, missing change-set coverage and unverified completion remain hard failures.
+
+Implementation notes:
+
+- `AgentRuntimeBudget` separates `maxModelTurns`, `maxReadOps`, `maxMutations`, `maxVerificationCycles`, `maxRecoveries` and `maxRepeatedEquivalentActions`.
+- `AgentRunEvaluation` reports hard `compliance` separately from `efficiency.score`, redundant calls and recovery cycles.
+- `workspace.planChanges` returns `changeSetId`; write tools accept `changeSetId` and all confirmed mutations emit common operation metadata.
+- `AgentSubtask.writeSet` and `getRunnableSubtaskBatches` identify ready tasks that can run together when their write sets do not overlap.
+
 ## System Position
 
 ```text

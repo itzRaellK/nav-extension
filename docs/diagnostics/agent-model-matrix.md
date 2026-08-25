@@ -30,6 +30,7 @@ Capabilities describe which jobs Nav may assign to a model. They are not model-n
 | --- | --- | --- |
 | `chat` | General assistant responses. | Direct response capability for chat intent and fallback when no specialized response model matches. |
 | `coder` | Code generation, debugging and implementation guidance. | Direct response capability for coder intent. |
+| `shadow` | Read-only tutor/code-draft mode: generates complete code with teaching guidance and repository-aware comments, but does not apply workspace changes. | Preferred route for Shadow Mode. Falls back to `coder` and then `chat` when no dedicated shadow model is configured. |
 | `agent` | Full repository agent loop: plan, call tools, read/write files, verify, review and summarize. | Direct response capability for agent intent. |
 | `review` | Code review, risk analysis and debugging pass. | Direct response capability for review intent. |
 | `reasoning` | Strong planning, analysis and multi-step reasoning. | Used as a quality signal for orchestration/model ordering; not a standalone user workflow today. |
@@ -38,7 +39,7 @@ Capabilities describe which jobs Nav may assign to a model. They are not model-n
 | `context` | Context condenser model. It rewrites conversation/repository evidence into compact continuity. | Selected by the context pipeline, not by normal chat/agent routing. |
 | `embedding` | Embedding model for NavBrain semantic vectors. | Selected by NavBrain embedding profile logic, not by normal chat/agent routing. |
 
-Current response routing handles `chat`, `coder`, `agent` and `review`. `context` and `embedding` are selected by their dedicated subsystems. `reasoning`, `tool-use` and `vision` should still be recorded because they affect model choice, future workflows and operator understanding.
+Current response routing handles `chat`, `coder`, `shadow`, `agent` and `review`. `context` and `embedding` are selected by their dedicated subsystems. `reasoning`, `tool-use` and `vision` should still be recorded because they affect model choice, future workflows and operator understanding.
 
 ## Result State Semantics
 
@@ -54,11 +55,13 @@ Use these result states when a live model run fails, so model quality does not g
 
 | Model | Runtime | Result | Notes |
 | --- | --- | --- | --- |
-| `qwen3.5:4b` | Ollama local | Passed focused / partial landing / `FAIL_AGENT` subtasks | Downloaded and tested on 2026-08-25. Smoke leaked thinking before the requested exact output. Passed simple edit in 26.0s with `readFile -> planChanges -> applyPatch`. Failed multifile with 0/3 subtasks after `applyPatch` fell outside the declared change set. Landing semantically completed 4 bounded subtasks with verification passed, but the E2E failed because the model made extra/repeated `planChanges` and `createFile` calls beyond the canonical expected sequence. |
+| `hf.co/Hob-forge/smeagle-4b:Q4_K_M` | Ollama local | Passed focused / `FAIL_AGENT` subtasks | Downloaded and tested on 2026-08-25 after the transactional runtime changes. Passed simple edit in 25.5s with `readFile -> planChanges -> applyPatch`, compliance passed and efficiency 100. Failed multifile and landing subtasks with 0 completed after recovery budget exhaustion. Best candidate in this batch, but not subtask-approved. |
+| `hf.co/RefinedNeuro/RefinedToolCallV5-3b:Q6_K` | Ollama local | `FAIL_AGENT` | Downloaded and tested on 2026-08-25 after the transactional runtime changes. Runtime compatibility worked, but the simple edit completed without mutation after `readFile -> readFile`; multifile and landing subtasks failed with recovery budget exhaustion. |
+| `qwen3.5:4b` | Ollama local | Passed focused / partial landing / `FAIL_AGENT` subtasks | Downloaded and tested on 2026-08-25. Smoke leaked thinking before the requested exact output. Passed simple edit in 26.0s with `readFile -> planChanges -> applyPatch`. Failed multifile with 0/3 subtasks after `applyPatch` fell outside the declared change set. Landing semantically completed 4 bounded subtasks with verification passed, but the E2E failed because the model made extra/repeated `planChanges` and `createFile` calls beyond the canonical expected sequence. Configured as the preferred lightweight `shadow` tutor/coder, not as a strict subtask agent. |
 | `ministral-3:3b` | Ollama local | Passed focused / `FAIL_AGENT` subtasks | Downloaded and tested on 2026-08-25. Passed simple edit in 18.6s with `readFile -> planChanges -> applyPatch`, then failed multifile subtasks with 0/3 completed after the 4-step limit and failed landing creation with 2/4 completed after trying unavailable `workspace.createFile`. Keep as focused-agent candidate only, not subtask-approved. |
 | `ibm/granite4.1:3b` | Ollama local | Passed focused / `FAIL_AGENT` subtasks | Downloaded and tested on 2026-08-25. Passed simple edit in 14.9s with `readFile -> planChanges -> applyPatch`, then failed multifile subtasks with wrong root path (`index.html`) and landing creation with 2/4 subtasks completed. Keep as promising focused-agent candidate only, not subtask-approved. |
 | `granite4:3b` | Ollama local | `FAIL_AGENT` | Downloaded and tested on 2026-08-25. Runtime/tool compatibility worked, but the model failed all 3 live E2E scenarios: repeated `workspace.applyPatch`, 0/3 multifile subtasks and 1/4 landing subtasks before step limit. |
-| `hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M` | Ollama local | `FAIL_RUNTIME` | Downloaded and tested on 2026-08-25. The model failed all 3 live E2E scenarios before tool use because Ollama returned HTTP 500: `The model produced output that does not match the expected peg-native format`. Treat as diagnostic only until Nav has an xLAM-compatible driver/template or a reliable JSON fallback path for this error. |
+| `hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M` | Ollama local | `FAIL_RUNTIME` | Downloaded and tested on 2026-08-25, then retested after the AgentDecisionInterpreter dialect normalizer. The model failed all 3 live E2E scenarios before tool use because Ollama returned HTTP 500: `The model produced output that does not match the expected peg-native format`. The textual normalizer did not run because the provider failed before returning content. Treat as diagnostic only until Nav has an xLAM-compatible driver/template or a reliable non-native-tools fallback path for this error. |
 | `qwen2.5-coder:3b` | Ollama local | `FAIL_AGENT` | Failed the simple edit and both subtask scenarios in the 2026-08-25 live E2E. Keep as `chat`/`coder`, not `agent`, unless future prompts/drivers improve it. |
 | `qwen3:4b-instruct` | Ollama local | Partial / experimental | Passed simple edit E2E with `workspace.readFile -> workspace.planChanges -> workspace.applyPatch` in 154.9s. Failed multifile E2E and the landing scenario did not finish in practical time before interruption. |
 | `qwen2.5-coder:7b` | Ollama local | Passed focused / failed current subtask E2E | At 8K context on RTX 3050 6 GB, completed focused edits. The 2026-08-25 live subtask E2E passed the simple edit in 54.1s but failed multi-file edit and LAN creation subtasks. Keep as focused agent only until the subtask flow is tuned or another model replaces it. |
@@ -94,7 +97,7 @@ This is the current intended model lineup by environment. It combines measured e
 | `qwen2.5-coder:3b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Low-budget code suggestions; not reliable enough for agent tool loops in current E2E. |
 | `qwen2.5-coder:7b` | `ollama` | `http://localhost:11434` | `chat`, `coder`, `agent`, `review`, `reasoning`, `tool-use` | Primary focused coding agent at 8K context; broad tasks should be decomposed by file. |
 | `qwen3:4b-instruct` | `ollama` | `http://localhost:11434` | `chat`, `agent`, `review`, `reasoning`, `tool-use`, `context` | Experimental lightweight agent/planner. Use for small edits with tight timeouts, not larger multifile tasks yet. |
-| `qwen3.5:4b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Experimental focused-agent/landing candidate. Passed simple edit and semantically completed landing, but is not approved for strict subtasks. |
+| `qwen3.5:4b` | `ollama` | `http://localhost:11434` | `chat`, `coder`, `shadow`, `reasoning` | Preferred local Shadow Mode tutor/coder. Passed simple edit and semantically completed landing, but is not approved for strict subtasks. |
 | `ibm/granite4.1:3b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Experimental focused-agent candidate. Passed simple edit, but is not approved for subtasks. |
 | `ministral-3:3b` | `ollama` | `http://localhost:11434` | `chat`, `coder` | Experimental focused-agent candidate. Passed simple edit, but is not approved for subtasks. |
 | `nomic-embed-text` | `ollama` | `http://localhost:11434` | `embedding` | NavBrain semantic embeddings. |
@@ -283,6 +286,45 @@ Result: 1 passing, 2 failing.
 Smoke note: a plain `ollama run` prompt asking for `QWEN35 OK` eventually returned the requested string, but first emitted a visible "Thinking Process" section. Treat exact-output chat compliance as partial unless `think: false` or a better template suppresses it.
 
 Interpretation: this is not a runtime incompatibility. Qwen 3.5 4B can enter native tools and complete focused edits. It also came closest on landing creation, but still lacks deterministic tool discipline for the current Nav E2E.
+
+## 2026-08-25 Post-Transactional Runtime Batch
+
+Commands:
+
+```powershell
+ollama pull hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M
+$env:NAV_AGENT_E2E_PROVIDER='ollama'
+$env:NAV_AGENT_E2E_MODELS='hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M'
+$env:NAV_AGENT_E2E_CONTEXT_WINDOW='8192'
+$env:NAV_AGENT_E2E_MAX_TOKENS='2048'
+$env:NAV_AGENT_E2E_TIMEOUT_MS='240000'
+npm run test:agent:e2e
+ollama rm hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M
+
+ollama pull hf.co/Hob-forge/smeagle-4b:Q4_K_M
+$env:NAV_AGENT_E2E_MODELS='hf.co/Hob-forge/smeagle-4b:Q4_K_M'
+npm run test:agent:e2e
+ollama rm hf.co/Hob-forge/smeagle-4b:Q4_K_M
+
+ollama pull hf.co/RefinedNeuro/RefinedToolCallV5-3b:Q6_K
+$env:NAV_AGENT_E2E_MODELS='hf.co/RefinedNeuro/RefinedToolCallV5-3b:Q6_K'
+npm run test:agent:e2e
+ollama rm hf.co/RefinedNeuro/RefinedToolCallV5-3b:Q6_K
+```
+
+Result:
+
+| Model | Simple edit | Multi-file edit subtasks | LAN creation subtasks | Classification |
+| --- | --- | --- | --- | --- |
+| `hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:Q4_K_M` | FAIL, provider 500 before tools | FAIL, provider 500 before tools | FAIL, provider 500 before tools | `FAIL_RUNTIME` |
+| `hf.co/Hob-forge/smeagle-4b:Q4_K_M` | PASS, 25.5s, exact `readFile -> planChanges -> applyPatch`, compliance passed, efficiency 100 | FAIL, 0/3 completed, recovery budget exhausted at limit 2 | FAIL, 0/4 completed, recovery budget exhausted at limit 2 | Focused PASS / `FAIL_AGENT` subtasks |
+| `hf.co/RefinedNeuro/RefinedToolCallV5-3b:Q6_K` | FAIL, reported completed after `readFile -> readFile` without mutation; efficiency 92 due 1 redundant call | FAIL, 0/3 completed, recovery budget exhausted at limit 1 | FAIL, 0/4 completed, recovery budget exhausted at limit 1 | `FAIL_AGENT` |
+
+Interpretation:
+
+- xLAM still needs provider/adapter work. The runtime-side textual dialect normalizer did not get a chance to run because Ollama native tools rejected the model output first.
+- Smeagle is the strongest model in this batch. It proves native tool compatibility and clean focused mutation, but the subtask contract still triggers recoveries until the runtime budget stops it.
+- RefinedToolCallV5 did not show the expected Hermes/tool discipline through the current Ollama native-tools route. It may need a non-native Hermes envelope path to be evaluated fairly, but it is not approved in the current runtime.
 
 ## Reproduction
 

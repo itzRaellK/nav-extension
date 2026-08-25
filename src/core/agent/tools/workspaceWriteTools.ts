@@ -130,6 +130,7 @@ function createPlanChangesTool(): AgentTool {
       type: "object",
       required: ["summary", "operations"],
       properties: {
+        id: { type: "string", minLength: 1 },
         summary: { type: "string", minLength: 1 },
         risk: {
           type: "string",
@@ -190,12 +191,14 @@ function createPlanChangesTool(): AgentTool {
       return {
         content: [
           `Change set planned: ${changeSet.summary}`,
+          `changeSetId: ${changeSet.id}`,
           operationSummary,
           changeSet.verification.length
             ? `Verification:\n${changeSet.verification.map((item) => `- ${item}`).join("\n")}`
             : undefined,
         ].filter((value): value is string => Boolean(value)).join("\n"),
         metadata: {
+          changeSetId: changeSet.id,
           changeSet,
         },
       };
@@ -222,6 +225,7 @@ function createApplyPatchTool(host: WorkspacePatchHost): AgentTool {
       type: "object",
       required: ["changes"],
       properties: {
+        changeSetId: { type: "string", minLength: 1 },
         changes: {
           type: "array",
           minItems: 1,
@@ -306,6 +310,11 @@ function createApplyPatchTool(host: WorkspacePatchHost): AgentTool {
         content: `Edited ${prepared.length} file(s). Diff:\n${diff}`,
         metadata: {
           files: prepared.map((change) => change.path),
+          operations: prepared.map((change) => ({
+            kind: "edit",
+            path: change.path,
+            changeSetId: getOptionalTopLevelString(input, "changeSetId"),
+          })),
           additions: totals.additions,
           deletions: totals.deletions,
           diff,
@@ -340,6 +349,7 @@ function createCreateFileTool(host: WorkspacePatchHost): AgentTool {
       type: "object",
       required: ["files"],
       properties: {
+        changeSetId: { type: "string", minLength: 1 },
         files: {
           type: "array",
           minItems: 1,
@@ -432,6 +442,11 @@ function createCreateFileTool(host: WorkspacePatchHost): AgentTool {
         content: `Created ${files.length} file(s):\n${files.map((file) => file.path).join("\n")}`,
         metadata: {
           files: files.map((file) => file.path),
+          operations: files.map((file) => ({
+            kind: "create",
+            path: file.path,
+            changeSetId: getOptionalTopLevelString(input, "changeSetId"),
+          })),
         },
         undoActions,
       };
@@ -458,6 +473,7 @@ function createRenameFileTool(host: WorkspacePatchHost): AgentTool {
       type: "object",
       required: ["files"],
       properties: {
+        changeSetId: { type: "string", minLength: 1 },
         files: {
           type: "array",
           minItems: 1,
@@ -526,6 +542,12 @@ function createRenameFileTool(host: WorkspacePatchHost): AgentTool {
             from: file.from,
             to: file.to,
           })),
+          operations: files.map((file) => ({
+            kind: "rename",
+            from: file.from,
+            to: file.to,
+            changeSetId: getOptionalTopLevelString(input, "changeSetId"),
+          })),
         },
         undoActions: files.map((file) => ({
           type: "renameFile",
@@ -556,6 +578,7 @@ function createDeleteFileTool(host: WorkspacePatchHost): AgentTool {
       type: "object",
       required: ["files"],
       properties: {
+        changeSetId: { type: "string", minLength: 1 },
         files: {
           type: "array",
           minItems: 1,
@@ -644,6 +667,11 @@ function createDeleteFileTool(host: WorkspacePatchHost): AgentTool {
         content: `Deleted ${files.length} file(s):\n${files.map((file) => file.path).join("\n")}`,
         metadata: {
           files: files.map((file) => file.path),
+          operations: files.map((file) => ({
+            kind: "delete",
+            path: file.path,
+            changeSetId: getOptionalTopLevelString(input, "changeSetId"),
+          })),
         },
         undoActions: snapshots.map((snapshot) => ({
           type: "writeFile",
@@ -937,6 +965,11 @@ function parseChangeSet(input: unknown): AgentChangeSet {
   }
 
   return {
+    id: getOptionalString(parsed, "id") ?? buildChangeSetId({
+      summary,
+      operations,
+      verification,
+    }),
     summary,
     operations,
     risk: risk as AgentChangeSet["risk"],
@@ -1167,6 +1200,25 @@ function getOptionalString(
   }
 
   return value;
+}
+
+function getOptionalTopLevelString(
+  input: unknown,
+  key: string,
+): string | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return undefined;
+  }
+
+  const value = (input as Record<string, unknown>)[key];
+
+  return typeof value === "string" && value.trim()
+    ? value.trim()
+    : undefined;
+}
+
+function buildChangeSetId(changeSet: Omit<AgentChangeSet, "id" | "risk">): string {
+  return `cs_${hashText(JSON.stringify(changeSet)).slice(0, 12)}`;
 }
 
 function normalizeOpenLabel(value: string | undefined): string | undefined {

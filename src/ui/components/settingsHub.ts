@@ -588,6 +588,7 @@ export function renderSettingsHub(): string {
                       <label><input type="checkbox" name="capabilities" value="chat" /> chat</label>
                       <label><input type="checkbox" name="capabilities" value="context" /> context</label>
                       <label><input type="checkbox" name="capabilities" value="coder" /> coder</label>
+                      <label><input type="checkbox" name="capabilities" value="shadow" /> shadow</label>
                       <label><input type="checkbox" name="capabilities" value="agent" /> agent</label>
                       <label><input type="checkbox" name="capabilities" value="review" /> review</label>
                       <label><input type="checkbox" name="capabilities" value="reasoning" /> reasoning</label>

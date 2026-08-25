@@ -113,7 +113,7 @@ suite("Live agent loop", () => {
       const elapsedMs = Date.now() - startedAt;
 
       console.log(
-        `[agent-live-e2e] provider=${liveProfile.provider} model=${modelId} status=${result.status} elapsedMs=${elapsedMs} tools=${toolNames.join(",") || "none"} approvals=${approvals.length} content=${JSON.stringify(result.content.slice(0, 240))}`,
+        `[agent-live-e2e] provider=${liveProfile.provider} model=${modelId} status=${result.status} elapsedMs=${elapsedMs} tools=${toolNames.join(",") || "none"} approvals=${approvals.length} ${formatEvaluationLog(result)} content=${JSON.stringify(result.content.slice(0, 240))}`,
       );
 
       assert.strictEqual(
@@ -346,7 +346,7 @@ suite("Live agent loop", () => {
         const elapsedMs = Date.now() - startedAt;
 
         console.log(
-          `[agent-live-e2e] provider=${liveProfile.provider} model=${modelId} scenario=multifile status=${runnerResult.status} elapsedMs=${elapsedMs} tools=${toolNames.join(",") || "none"} approvals=${approvals.length} verification=${runnerResult.verification?.status ?? "none"} review=${runnerResult.review?.status ?? "none"} content=${JSON.stringify(runnerResult.responseContent.slice(0, 240))}`,
+          `[agent-live-e2e] provider=${liveProfile.provider} model=${modelId} scenario=multifile status=${runnerResult.status} elapsedMs=${elapsedMs} tools=${toolNames.join(",") || "none"} approvals=${approvals.length} verification=${runnerResult.verification?.status ?? "none"} review=${runnerResult.review?.status ?? "none"} ${formatEvaluationLog(runnerResult.result)} content=${JSON.stringify(runnerResult.responseContent.slice(0, 240))}`,
         );
 
         assert.strictEqual(
@@ -516,7 +516,7 @@ suite("Live agent loop", () => {
         const elapsedMs = Date.now() - startedAt;
 
         console.log(
-          `[agent-live-e2e] provider=${liveProfile.provider} model=${modelId} scenario=landing status=${runnerResult.status} elapsedMs=${elapsedMs} tools=${toolNames.join(",") || "none"} approvals=${approvals.length} verification=${runnerResult.verification?.status ?? "none"} content=${JSON.stringify(runnerResult.responseContent.slice(0, 240))}`,
+          `[agent-live-e2e] provider=${liveProfile.provider} model=${modelId} scenario=landing status=${runnerResult.status} elapsedMs=${elapsedMs} tools=${toolNames.join(",") || "none"} approvals=${approvals.length} verification=${runnerResult.verification?.status ?? "none"} ${formatEvaluationLog(runnerResult.result)} content=${JSON.stringify(runnerResult.responseContent.slice(0, 240))}`,
         );
 
         assert.strictEqual(
@@ -524,18 +524,29 @@ suite("Live agent loop", () => {
           "completed",
           formatLiveResultFailure(runnerResult.result),
         );
-        assert.deepStrictEqual(toolNames, [
-          "workspace.planChanges",
-          "workspace.createFile",
-          "workspace.planChanges",
-          "workspace.createFile",
-          "workspace.planChanges",
-          "workspace.createFile",
-        ]);
+        assert.ok(
+          toolNames.includes("workspace.planChanges"),
+          "The agent did not declare a change set before creating files.",
+        );
+        assert.ok(
+          toolNames.includes("workspace.createFile"),
+          "The agent did not create files through the workspace gateway.",
+        );
+        assert.ok(
+          toolNames.every((name) =>
+            name === "workspace.planChanges" || name === "workspace.createFile"
+          ),
+          `Landing creation used unexpected tool(s): ${toolNames.join(", ")}`,
+        );
         assert.strictEqual(
           runnerResult.verification?.status,
           "passed",
           formatVerificationFailure(runnerResult),
+        );
+        assert.strictEqual(
+          runnerResult.result.evaluation?.compliance.status,
+          "passed",
+          `Compliance violations: ${runnerResult.result.evaluation?.compliance.violations.join(", ")}`,
         );
         const indexContent = await readWorkspaceText(
           vscode.Uri.joinPath(fixtureDirectory, "index.html"),
@@ -559,6 +570,10 @@ suite("Live agent loop", () => {
         assert.match(scriptContent, /IntersectionObserver/);
         assert.match(scriptContent, /querySelectorAll/);
         assert.match(scriptContent, /\.fade-in/);
+        assert.deepStrictEqual(
+          getMutatedWorkspacePaths(runnerResult.result),
+          [indexPath, scriptPath, stylesPath].sort(),
+        );
         assert.match(runnerResult.responseContent, /index\.html/i);
         assert.match(runnerResult.responseContent, /styles\.css/i);
         assert.match(runnerResult.responseContent, /script\.js/i);
@@ -610,6 +625,29 @@ function formatVerificationFailure(
       ].join("\n"),
     ),
   ].join("\n\n");
+}
+
+function getMutatedWorkspacePaths(result: AgentRunResult): string[] {
+  return [...new Set(
+    result.workingSet.files
+      .filter((file) => file.operation !== "read")
+      .map((file) => file.path),
+  )].sort();
+}
+
+function formatEvaluationLog(result: AgentRunResult): string {
+  const evaluation = result.evaluation;
+
+  if (!evaluation) {
+    return "compliance=none efficiency=none";
+  }
+
+  return [
+    `compliance=${evaluation.compliance.status}`,
+    `efficiency=${evaluation.efficiency.score}`,
+    `redundant=${evaluation.efficiency.redundantToolCalls}`,
+    `recoveries=${evaluation.efficiency.recoveryCycles}`,
+  ].join(" ");
 }
 
 async function deleteFixtureRootIfEmpty(fixtureRoot: vscode.Uri): Promise<void> {

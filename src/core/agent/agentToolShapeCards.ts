@@ -4,6 +4,7 @@ const TOOL_SHAPE_CARDS: Record<string, string> = {
   "workspace.planChanges": [
     "workspace.planChanges input:",
     "{",
+    '  "id": "optional stable change set id",',
     '  "summary": "short root or subtask summary",',
     '  "operations": [',
     '    { "kind": "create|edit|rename|delete|command|verify", "path": "relative/path", "reason": "why" }',
@@ -15,6 +16,7 @@ const TOOL_SHAPE_CARDS: Record<string, string> = {
   "workspace.applyPatch": [
     "workspace.applyPatch input:",
     "{",
+    '  "changeSetId": "optional id returned by workspace.planChanges",',
     '  "changes": [',
     "    {",
     '      "path": "relative/path",',
@@ -30,6 +32,7 @@ const TOOL_SHAPE_CARDS: Record<string, string> = {
   "workspace.createFile": [
     "workspace.createFile input:",
     "{",
+    '  "changeSetId": "optional id returned by workspace.planChanges",',
     '  "files": [',
     '    { "path": "relative/path", "content": "complete file content", "overwrite": false }',
     "  ]",
@@ -39,6 +42,7 @@ const TOOL_SHAPE_CARDS: Record<string, string> = {
   "workspace.renameFile": [
     "workspace.renameFile input:",
     "{",
+    '  "changeSetId": "optional id returned by workspace.planChanges",',
     '  "files": [',
     '    { "from": "old/path", "to": "new/path", "expectedSha256": "optional 64-char sha" }',
     "  ]",
@@ -48,6 +52,7 @@ const TOOL_SHAPE_CARDS: Record<string, string> = {
   "workspace.deleteFile": [
     "workspace.deleteFile input:",
     "{",
+    '  "changeSetId": "optional id returned by workspace.planChanges",',
     '  "files": [',
     '    { "path": "relative/path", "expectedSha256": "optional 64-char sha" }',
     "  ]",

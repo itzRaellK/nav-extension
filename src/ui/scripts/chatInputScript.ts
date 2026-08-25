@@ -1642,6 +1642,7 @@ export function renderChatInputScript(): string {
             }
 
             function replaceMessages(messages) {
+                clearTransientStatus();
                 messagesContainer.replaceChildren();
                 activityDock.replaceChildren();
                 activityDock.hidden = true;
@@ -1655,6 +1656,16 @@ export function renderChatInputScript(): string {
 
                 updateEmptyState();
                 scrollToBottom();
+            }
+
+            function clearTransientStatus() {
+                currentStatusText = '';
+                clearStatusState();
+
+                if (!currentBusy) {
+                    statusElement.hidden = true;
+                    statusElement.textContent = '';
+                }
             }
 
             function setBusy(isBusy, statusText) {
@@ -2133,7 +2144,7 @@ export function renderChatInputScript(): string {
                 configuredChatModels = models;
                 const availableModels = models.filter((model) => {
                     const supportsResponse = model.capabilities.some(
-                        (capability) => ['chat', 'coder', 'agent', 'review'].includes(capability)
+                        (capability) => ['chat', 'coder', 'shadow', 'agent', 'review'].includes(capability)
                     );
                     const supportsAgent = model.capabilities.some(
                         (capability) => ['agent', 'tool-use'].includes(capability)

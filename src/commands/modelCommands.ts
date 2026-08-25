@@ -24,6 +24,7 @@ const MODEL_CAPABILITIES: ModelCapability[] = [
   "chat",
   "context",
   "coder",
+  "shadow",
   "agent",
   "review",
   "reasoning",

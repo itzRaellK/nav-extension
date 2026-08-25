@@ -27,8 +27,8 @@ suite("Conversation workflow", () => {
   });
 
   test("shadow mode uses a read-only shadow workflow", () => {
-    assert.strictEqual(resolveRoutedIntent("shadow", "agent"), "coder");
-    assert.strictEqual(resolveRoutedIntent("shadow", "review"), "review");
-    assert.strictEqual(resolveConversationWorkflow("shadow", "agent"), "shadow");
+    assert.strictEqual(resolveRoutedIntent("shadow", "agent"), "shadow");
+    assert.strictEqual(resolveRoutedIntent("shadow", "review"), "shadow");
+    assert.strictEqual(resolveConversationWorkflow("shadow", "shadow"), "shadow");
   });
 });

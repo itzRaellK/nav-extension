@@ -68,6 +68,8 @@ Failure:
 llama-server chat error: map[code:500 message:The model produced output that does not match the expected peg-native format type:server_error]
 ```
 
+Retest after the transactional runtime and `AgentDecisionInterpreter` XML/Hermes normalization produced the same result: 0 passing, 3 failing. The failure still occurs inside Ollama native tool parsing before Nav receives assistant content, so the textual normalizer cannot inspect or repair this output.
+
 ## Interpretation
 
 This does not prove the model lacks agent skill. It proves the current Nav + Ollama native-tools path cannot evaluate it yet. The failure happens before Nav receives any usable tool call, so it is a provider/tool-format compatibility failure.

@@ -176,10 +176,20 @@ export interface AgentChangeSetOperation {
 }
 
 export interface AgentChangeSet {
+  id?: string;
   summary: string;
   operations: AgentChangeSetOperation[];
   risk?: "low" | "medium" | "high";
   verification: string[];
+}
+
+export interface AgentRuntimeBudget {
+  maxModelTurns?: number;
+  maxReadOps?: number;
+  maxMutations?: number;
+  maxVerificationCycles?: number;
+  maxRecoveries?: number;
+  maxRepeatedEquivalentActions?: number;
 }
 
 export interface AgentWorkingSet {
@@ -195,6 +205,22 @@ export interface AgentWorkingSet {
   };
   commands: AgentWorkingSetCommand[];
   changeSet?: AgentChangeSet;
+}
+
+export type AgentRunComplianceStatus = "passed" | "failed";
+
+export interface AgentRunEvaluation {
+  compliance: {
+    status: AgentRunComplianceStatus;
+    violations: string[];
+  };
+  efficiency: {
+    score: number;
+    redundantToolCalls: number;
+    recoveryCycles: number;
+    toolCalls: number;
+    modelTurns: number;
+  };
 }
 
 export type AgentUndoAction =
@@ -233,6 +259,7 @@ export interface AgentRunRequest {
   context?: string;
   signal?: AbortSignal;
   maxSteps?: number;
+  budget?: AgentRuntimeBudget;
   autonomy?: AgentAutonomyPreset;
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
@@ -250,6 +277,7 @@ export interface AgentRunResult {
   changeSet?: AgentChangeSet;
   failure?: AgentRunFailure;
   metrics?: AgentRunMetrics;
+  evaluation?: AgentRunEvaluation;
 }
 
 export interface AgentRunFailure {
@@ -276,6 +304,8 @@ export interface AgentRunMetrics {
   deniedApprovals: number;
   autoApprovals: number;
   reusedReadObservations: number;
+  repeatedToolRecoveries: number;
+  budgetExhaustions: number;
   providerErrorCategory?: AIProviderErrorCategory;
   providerErrorStatusCode?: number;
   providerRetryAfterMs?: number;

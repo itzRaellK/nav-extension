@@ -9,9 +9,11 @@ import {
   AgentChangeSetOperation,
   AgentDecision,
   AgentRunFailure,
+  AgentRunEvaluation,
   AgentRunMetrics,
   AgentRunRequest,
   AgentRunResult,
+  AgentRuntimeBudget,
   AgentStep,
   AgentTool,
   AgentToolDescriptor,
@@ -63,14 +65,20 @@ export class AgentRuntime {
       deniedApprovals: 0,
       autoApprovals: 0,
       reusedReadObservations: 0,
+      repeatedToolRecoveries: 0,
+      budgetExhaustions: 0,
       providerRetryCount: 0,
     };
     const autonomy = request.autonomy ?? "ask";
     let runtimeGuidance: string | undefined;
     const maxSteps = Math.min(
       50,
-      Math.max(1, request.maxSteps ?? DEFAULT_MAX_STEPS),
+      Math.max(
+        1,
+        request.budget?.maxModelTurns ?? request.maxSteps ?? DEFAULT_MAX_STEPS,
+      ),
     );
+    const runtimeBudget = normalizeRuntimeBudget(request.budget, maxSteps);
 
     try {
       for (let index = 0; index < maxSteps; index += 1) {
@@ -199,6 +207,40 @@ export class AgentRuntime {
           );
         }
 
+        const repeatedLoopObservation = this.getRepeatedLoopObservation(
+          decision,
+          steps,
+        );
+
+        if (repeatedLoopObservation) {
+          metrics.repeatedToolRecoveries += 1;
+          const completedAt = new Date().toISOString();
+
+          steps.push({
+            index,
+            provenanceId,
+            decision,
+            observation: withObservationProvenance(
+              repeatedLoopObservation,
+              provenanceId,
+            ),
+            startedAt,
+            completedAt,
+          });
+
+          await request.onActivity?.({
+            id: `${runId}-tool-${index}`,
+            runId,
+            kind: "tool",
+            status: "completed",
+            label: `Reutilizando resultado de ${decision.name}`,
+            detail: this.getObservationDetail(repeatedLoopObservation.content),
+            startedAt,
+            completedAt,
+          });
+          continue;
+        }
+
         if (this.isRepeatedLoop(decision, steps)) {
           metrics.repeatedToolLoopStops += 1;
           return buildRunResult(
@@ -209,12 +251,55 @@ export class AgentRuntime {
             runStartedAt,
             maxSteps,
             metrics,
+            {
+              source: "runtime",
+              message: `Agent stopped after repeating the same tool call more than ${MAX_IDENTICAL_CONSECUTIVE_CALLS} times.`,
+            },
           );
         }
 
         metrics.toolCalls += 1;
 
         const tool = this.tools.get(decision.name);
+        const budgetViolation = getRuntimeBudgetViolation(
+          decision,
+          tool,
+          steps,
+          runtimeBudget,
+        );
+
+        if (budgetViolation) {
+          metrics.failedToolCalls += 1;
+          metrics.budgetExhaustions += 1;
+          const completedAt = new Date().toISOString();
+
+          steps.push({
+            index,
+            provenanceId,
+            decision,
+            observation: withObservationProvenance(
+              budgetViolation,
+              provenanceId,
+            ),
+            startedAt,
+            completedAt,
+          });
+
+          return buildRunResult(
+            runId,
+            "failed",
+            budgetViolation.content,
+            steps,
+            runStartedAt,
+            maxSteps,
+            metrics,
+            {
+              source: "runtime",
+              message: budgetViolation.content,
+            },
+          );
+        }
+
         const toolActivityDefinition = tool?.getActivity?.(decision.input);
         const toolActivity = this.createActivity(
           runId,
@@ -527,6 +612,64 @@ export class AgentRuntime {
       : firstLine;
   }
 
+  private getRepeatedLoopObservation(
+    decision: Extract<AgentDecision, { type: "tool" }>,
+    steps: AgentStep[],
+  ): AgentToolResult | undefined {
+    if (!isRecoverableRepeatedTool(decision.name)) {
+      return undefined;
+    }
+
+    const signature = this.getToolCallSignature(decision);
+    const repeatedSteps: AgentStep[] = [];
+
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+      const previous = steps[index];
+
+      if (
+        previous.decision.type !== "tool" ||
+        this.getToolCallSignature(previous.decision) !== signature
+      ) {
+        break;
+      }
+
+      repeatedSteps.push(previous);
+    }
+
+    if (repeatedSteps.length < MAX_IDENTICAL_CONSECUTIVE_CALLS) {
+      return undefined;
+    }
+
+    const successful = repeatedSteps.filter((step) =>
+      step.observation && !step.observation.isError
+    );
+
+    if (!successful.length) {
+      return undefined;
+    }
+
+    const previous = successful[0];
+    const files = getStringArray(previous.observation?.metadata?.files);
+
+    return {
+      content: [
+        `ERR_ALREADY_APPLIED: ${decision.name} was already accepted for this exact input at step ${previous.index}.`,
+        files.length
+          ? `Affected file(s): ${files.join(", ")}.`
+          : "No additional workspace mutation was executed.",
+        "Do not repeat the same tool call. Continue with verification or final response using the previous confirmed observation.",
+      ].join(" "),
+      metadata: {
+        code: "ERR_ALREADY_APPLIED",
+        repeatedToolCall: true,
+        alreadyApplied: true,
+        tool: decision.name,
+        reusedStep: previous.index,
+        files,
+      },
+    };
+  }
+
   private isRepeatedLoop(
     decision: Extract<AgentDecision, { type: "tool" }>,
     steps: AgentStep[],
@@ -720,6 +863,7 @@ function buildRunResult(
     undoPlan: buildUndoPlan(steps),
     changeSet: getLatestChangeSet(steps),
     failure,
+    evaluation: evaluateRun(steps, metrics),
     metrics: {
       startedAt: runStartedAt.toISOString(),
       completedAt: completedAt.toISOString(),
@@ -1015,6 +1159,219 @@ function isReusableReadTool(name: string): boolean {
   return name === "workspace.readFile" || name === "workspace.readRange";
 }
 
+function normalizeRuntimeBudget(
+  budget: AgentRuntimeBudget | undefined,
+  maxSteps: number,
+): Required<AgentRuntimeBudget> {
+  return {
+    maxModelTurns: budget?.maxModelTurns ?? maxSteps,
+    maxReadOps: budget?.maxReadOps ?? Math.max(20, maxSteps * 3),
+    maxMutations: budget?.maxMutations ?? Math.max(1, maxSteps),
+    maxVerificationCycles: budget?.maxVerificationCycles ?? 3,
+    maxRecoveries: budget?.maxRecoveries ?? 3,
+    maxRepeatedEquivalentActions: budget?.maxRepeatedEquivalentActions ?? 2,
+  };
+}
+
+function getRuntimeBudgetViolation(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  tool: AgentTool | undefined,
+  steps: AgentStep[],
+  budget: Required<AgentRuntimeBudget>,
+): AgentToolResult | undefined {
+  const counts = getRuntimeBudgetCounts(steps);
+  const nextKind = getBudgetKind(decision.name, tool);
+  const nextCounts = {
+    ...counts,
+    [nextKind]: counts[nextKind] + 1,
+  };
+
+  if (nextKind === "readOps" && nextCounts.readOps > budget.maxReadOps) {
+    return buildBudgetExceededObservation("read operations", budget.maxReadOps);
+  }
+
+  if (nextKind === "mutations" && nextCounts.mutations > budget.maxMutations) {
+    return buildBudgetExceededObservation("workspace mutations", budget.maxMutations);
+  }
+
+  if (
+    nextKind === "verificationCycles" &&
+    nextCounts.verificationCycles > budget.maxVerificationCycles
+  ) {
+    return buildBudgetExceededObservation(
+      "verification cycles",
+      budget.maxVerificationCycles,
+    );
+  }
+
+  if (isAfterRecoverableError(steps) && counts.recoveries >= budget.maxRecoveries) {
+    return buildBudgetExceededObservation("recovery attempts", budget.maxRecoveries);
+  }
+
+  if (
+    getConsecutiveEquivalentToolCallCount(decision, steps) >=
+      budget.maxRepeatedEquivalentActions
+  ) {
+    return buildBudgetExceededObservation(
+      "repeated equivalent actions",
+      budget.maxRepeatedEquivalentActions,
+    );
+  }
+
+  return undefined;
+}
+
+function getRuntimeBudgetCounts(steps: AgentStep[]): {
+  readOps: number;
+  mutations: number;
+  verificationCycles: number;
+  recoveries: number;
+} {
+  return steps.reduce(
+    (counts, step) => {
+      if (step.decision.type !== "tool") {
+        return counts;
+      }
+
+      if (step.observation?.isError || step.observation?.metadata?.repeatedToolCall) {
+        counts.recoveries += 1;
+      }
+
+      const kind = getBudgetKind(step.decision.name, undefined);
+      counts[kind] += 1;
+      return counts;
+    },
+    {
+      readOps: 0,
+      mutations: 0,
+      verificationCycles: 0,
+      recoveries: 0,
+    },
+  );
+}
+
+function getBudgetKind(
+  toolName: string,
+  tool: AgentTool | undefined,
+): "readOps" | "mutations" | "verificationCycles" {
+  if (isWorkspaceMutationTool(toolName)) {
+    return "mutations";
+  }
+
+  if (
+    tool?.effects?.verification ||
+    toolName === "tests.run" ||
+    toolName === "git.status" ||
+    toolName === "git.diff" ||
+    toolName === "diagnostics.get" ||
+    toolName === "browser.preview"
+  ) {
+    return "verificationCycles";
+  }
+
+  return "readOps";
+}
+
+function isAfterRecoverableError(steps: AgentStep[]): boolean {
+  const latest = steps.at(-1);
+  return Boolean(latest?.observation?.isError || latest?.observation?.metadata?.repeatedToolCall);
+}
+
+function getConsecutiveEquivalentToolCallCount(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  steps: AgentStep[],
+): number {
+  const signature = `${decision.name}:${stableStringify(decision.input)}`;
+  let count = 0;
+
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const previous = steps[index].decision;
+
+    if (
+      previous.type !== "tool" ||
+      `${previous.name}:${stableStringify(previous.input)}` !== signature
+    ) {
+      break;
+    }
+
+    count += 1;
+  }
+
+  return count;
+}
+
+function buildBudgetExceededObservation(
+  label: string,
+  max: number,
+): AgentToolResult {
+  return {
+    content:
+      `ERR_BUDGET_EXCEEDED: Runtime budget exceeded for ${label}. Limit: ${max}. Stop, summarize the blocked state, or request a narrower plan.`,
+    isError: true,
+    metadata: {
+      code: "ERR_BUDGET_EXCEEDED",
+      budgetExceeded: true,
+      budget: label,
+      limit: max,
+    },
+  };
+}
+
+function evaluateRun(
+  steps: AgentStep[],
+  metrics: MutableAgentRunMetrics,
+): AgentRunEvaluation {
+  const violations = steps.flatMap((step) => {
+    const code = getString(step.observation?.metadata?.code);
+
+    return isComplianceViolationCode(code)
+      ? [code]
+      : [];
+  });
+  const redundantToolCalls = steps.filter((step) =>
+    step.observation?.metadata?.repeatedToolCall === true ||
+    step.observation?.metadata?.cached === true
+  ).length;
+  const recoveryCycles = steps.filter((step) =>
+    step.observation?.isError || step.observation?.metadata?.repeatedToolCall
+  ).length;
+  const penalty = redundantToolCalls * 8 + recoveryCycles * 12 +
+    metrics.failedToolCalls * 15;
+
+  return {
+    compliance: {
+      status: violations.length ? "failed" : "passed",
+      violations,
+    },
+    efficiency: {
+      score: Math.max(0, 100 - penalty),
+      redundantToolCalls,
+      recoveryCycles,
+      toolCalls: metrics.toolCalls,
+      modelTurns: metrics.modelDecisions,
+    },
+  };
+}
+
+function isComplianceViolationCode(
+  code: string | undefined,
+): code is string {
+  return code === "ERR_CHANGESET_REQUIRED" ||
+    code === "ERR_PATH_NOT_DECLARED" ||
+    code === "ERR_CHANGESET_MISMATCH" ||
+    code === "ERR_STALE_SHA" ||
+    code === "ERR_BUDGET_EXCEEDED";
+}
+
+function isRecoverableRepeatedTool(name: string): boolean {
+  return (
+    name === "workspace.applyPatch" ||
+    name === "workspace.createFile" ||
+    name === "workspace.renameFile" ||
+    name === "workspace.deleteFile"
+  );
+}
+
 function getPlanOnlyObservation(
   autonomy: "ask" | "autoEdit" | "planOnly",
   toolName: string,
@@ -1065,8 +1422,30 @@ function getChangeSetViolationObservation(
         `Before calling ${decision.name}, call workspace.planChanges with a change set that declares the intended create/edit/rename/delete operations, reasons, risk, and verification. Then retry ${decision.name} only for operations covered by that change set.`,
       isError: true,
       metadata: {
+        code: "ERR_CHANGESET_REQUIRED",
         missingChangeSet: true,
         tool: decision.name,
+      },
+    };
+  }
+
+  const requestedChangeSetId = getRequestedChangeSetId(decision);
+
+  if (
+    requestedChangeSetId &&
+    changeSet.id &&
+    requestedChangeSetId !== changeSet.id
+  ) {
+    return {
+      content:
+        `ERR_CHANGESET_MISMATCH: ${decision.name} requested changeSetId ${requestedChangeSetId}, but the active change set is ${changeSet.id}. Use the active changeSetId or call workspace.planChanges to revise the capability before mutating.`,
+      isError: true,
+      metadata: {
+        code: "ERR_CHANGESET_MISMATCH",
+        changeSetViolation: true,
+        tool: decision.name,
+        requestedChangeSetId,
+        activeChangeSetId: changeSet.id,
       },
     };
   }
@@ -1087,6 +1466,7 @@ function getChangeSetViolationObservation(
       `${decision.name} is outside the declared change set. Revise the plan with workspace.planChanges or change the tool input so every operation is covered. Uncovered operation(s): ${uncovered.map(formatRequiredOperation).join("; ")}.`,
     isError: true,
     metadata: {
+      code: "ERR_PATH_NOT_DECLARED",
       changeSetViolation: true,
       tool: decision.name,
       uncovered,
@@ -1133,6 +1513,7 @@ function getDeclaredCommandViolationObservation(
       `${decision.name} is outside the declared command/verification change set. Declared command(s): ${plannedCommands.join(", ")}. Requested command: ${actualCommands[0] ?? decision.name}. Revise workspace.planChanges or run the declared command.`,
     isError: true,
     metadata: {
+      code: "ERR_PATH_NOT_DECLARED",
       changeSetViolation: true,
       tool: decision.name,
       declaredCommands: plannedCommands,
@@ -1250,6 +1631,12 @@ function getConfirmedWorkspaceOperations(
   }
 
   const metadata = step.observation?.metadata ?? {};
+  const metadataOperations = getOperationMetadata(metadata.operations);
+
+  if (metadataOperations.length) {
+    return metadataOperations;
+  }
+
   let operations: AgentChangeSetOperation[] = [];
 
   switch (step.decision.name) {
@@ -1373,6 +1760,61 @@ function getRequiredOperationsForDecision(
     default:
       return [];
   }
+}
+
+function getRequestedChangeSetId(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+): string | undefined {
+  return getString(getObjectInput(decision.input).changeSetId);
+}
+
+function getOperationMetadata(value: unknown): AgentChangeSetOperation[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const operations: AgentChangeSetOperation[] = [];
+
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+
+    const record = item as Record<string, unknown>;
+    const kind = getString(record.kind) as AgentChangeSetOperation["kind"] | undefined;
+
+    if (kind === "rename") {
+      const from = getString(record.from);
+      const to = getString(record.to);
+
+      if (from && to) {
+        operations.push({ kind, from, to, reason: "workspace operation metadata" });
+      }
+
+      continue;
+    }
+
+    if (kind === "create" || kind === "edit" || kind === "delete") {
+      const path = getString(record.path);
+
+      if (path) {
+        operations.push({ kind, path, reason: "workspace operation metadata" });
+      }
+
+      continue;
+    }
+
+    if (kind === "command" || kind === "verify") {
+      operations.push({
+        kind,
+        path: getString(record.path),
+        command: getString(record.command),
+        reason: "workspace operation metadata",
+      });
+    }
+  }
+
+  return operations;
 }
 
 function getCommandVariantsForDecision(

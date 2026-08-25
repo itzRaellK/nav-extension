@@ -3,7 +3,7 @@ import {
   ModelProfile,
 } from "./modelRegistry";
 
-export type ModelIntent = "chat" | "coder" | "agent" | "review";
+export type ModelIntent = "chat" | "coder" | "shadow" | "agent" | "review";
 export type ModelRuntimePreference = "any" | "cloud" | "local";
 
 export interface ModelRoute {
@@ -25,6 +25,7 @@ export interface ModelSelection {
 const RESPONSE_CAPABILITIES: ModelCapability[] = [
   "chat",
   "coder",
+  "shadow",
   "agent",
   "review",
 ];
@@ -164,6 +165,10 @@ export class ModelRouter {
       runtimePreference,
     );
     const searchCandidates = preferredCandidates;
+    if (intent === "shadow") {
+      return pickShadowProfiles(searchCandidates, runtimePreference);
+    }
+
     const profiles = searchCandidates.filter(
       (candidate) => canHandleIntent(candidate, intent),
     );
@@ -220,6 +225,41 @@ function canHandleIntent(
   }
 
   return intent === "agent" && candidate.capabilities.includes("tool-use");
+}
+
+function pickShadowProfiles(
+  candidates: ModelProfile[],
+  runtimePreference: ModelRuntimePreference,
+): ModelProfile[] {
+  const available = candidates.filter(
+    (candidate) => (candidate.status ?? "available") === "available",
+  );
+  const ranked = [
+    ...available.filter((candidate) =>
+      candidate.capabilities.includes("shadow")
+    ),
+    ...available.filter((candidate) =>
+      !candidate.capabilities.includes("shadow") &&
+      candidate.capabilities.includes("coder")
+    ),
+    ...available.filter((candidate) =>
+      !candidate.capabilities.includes("shadow") &&
+      !candidate.capabilities.includes("coder") &&
+      candidate.capabilities.includes("chat")
+    ),
+  ];
+  const unique = ranked.filter(
+    (candidate, index) =>
+      ranked.findIndex((other) => isSameModel(other, candidate)) === index,
+  );
+
+  if (unique.length) {
+    return unique;
+  }
+
+  throw new Error(
+    `No configured available ${runtimePreference} model can handle intent: shadow. Run Nav: Add Model or update nav.models.`,
+  );
 }
 
 type AgentRole = "planner" | "reviewer";

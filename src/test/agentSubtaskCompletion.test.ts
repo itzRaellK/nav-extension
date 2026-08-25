@@ -126,6 +126,7 @@ function createTask(operation: PlannedOperation): AgentSubtask {
     goal: "Create index.html",
     operationIds: [operation.id],
     primaryArtifacts: operation.target ? [operation.target] : [],
+    writeSet: operation.target ? [operation.target.path] : [],
     dependencyIds: [],
     requiredContracts: [],
     exportedContracts: ["task.01.result"],
@@ -136,6 +137,14 @@ function createTask(operation: PlannedOperation): AgentSubtask {
       maxOutputTokens: 2_048,
     },
     maxSteps: 6,
+    runtimeBudget: {
+      maxModelTurns: 6,
+      maxReadOps: 12,
+      maxMutations: 3,
+      maxVerificationCycles: 2,
+      maxRecoveries: 1,
+      maxRepeatedEquivalentActions: 2,
+    },
     status: "ready",
   };
 }

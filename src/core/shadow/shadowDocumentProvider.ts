@@ -21,9 +21,9 @@ export class ShadowDocumentProvider implements vscode.TextDocumentContentProvide
       "Shadow draft is no longer available.";
   }
 
-  async openDraft(draft: ShadowCodeDraft, runId: string): Promise<vscode.Uri[]> {
+  async openDraft(draft: ShadowCodeDraft, _runId: string): Promise<vscode.Uri[]> {
     const uris = draft.files.map((file, index) =>
-      this.prepareDocument(file, runId, index)
+      this.prepareDocument(file, index)
     );
     const anchor = getShadowAnchorEditor();
     let targetColumn: vscode.ViewColumn | undefined;
@@ -36,8 +36,9 @@ export class ShadowDocumentProvider implements vscode.TextDocumentContentProvide
       });
     }
 
-    for (const uri of uris) {
+    for (const [index, uri] of uris.entries()) {
       const document = await vscode.workspace.openTextDocument(uri);
+      await setShadowDocumentLanguage(document, draft.files[index]);
       const editor = await vscode.window.showTextDocument(document, {
         viewColumn: targetColumn ?? vscode.ViewColumn.Beside,
         preview: false,
@@ -56,18 +57,12 @@ export class ShadowDocumentProvider implements vscode.TextDocumentContentProvide
 
   private prepareDocument(
     file: ShadowCodeFile,
-    runId: string,
     index: number,
   ): vscode.Uri {
-    const safePath = file.path.replace(/\\/g, "/");
-    const extension = path.posix.extname(safePath);
-    const basename = path.posix.basename(safePath, extension);
-    const shadowName = `${basename || "draft"}.shadow${extension || ".txt"}`;
     const uri = vscode.Uri.from({
       scheme: SHADOW_SCHEME,
       authority: "draft",
-      path: `/${sanitizePathSegment(runId)}/${String(index + 1).padStart(2, "0")}-${shadowName}`,
-      query: `source=${encodeURIComponent(safePath)}`,
+      path: `/current/${String(index + 1).padStart(2, "0")}-shadow-draft`,
     });
     const content = `${file.content.trimEnd()}\n`;
 
@@ -77,8 +72,73 @@ export class ShadowDocumentProvider implements vscode.TextDocumentContentProvide
   }
 }
 
-function sanitizePathSegment(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_.-]/g, "-").slice(0, 80) || "shadow";
+async function setShadowDocumentLanguage(
+  document: vscode.TextDocument,
+  file: ShadowCodeFile,
+): Promise<void> {
+  const languageId = getLanguageId(file);
+
+  if (!languageId || document.languageId === languageId) {
+    return;
+  }
+
+  try {
+    await vscode.languages.setTextDocumentLanguage(document, languageId);
+  } catch {
+    // Language hints are best-effort for virtual read-only drafts.
+  }
+}
+
+function getLanguageId(file: ShadowCodeFile): string | undefined {
+  const language = file.language?.trim();
+
+  if (language) {
+    return normalizeLanguageId(language);
+  }
+
+  const extension = path.posix.extname(file.path.replace(/\\/g, "/")).toLowerCase();
+
+  switch (extension) {
+    case ".ts":
+      return "typescript";
+    case ".tsx":
+      return "typescriptreact";
+    case ".js":
+      return "javascript";
+    case ".jsx":
+      return "javascriptreact";
+    case ".json":
+      return "json";
+    case ".css":
+      return "css";
+    case ".html":
+      return "html";
+    case ".md":
+      return "markdown";
+    default:
+      return undefined;
+  }
+}
+
+function normalizeLanguageId(language: string): string {
+  const normalized = language.toLowerCase();
+
+  switch (normalized) {
+    case "ts":
+    case "typescript":
+      return "typescript";
+    case "tsx":
+    case "typescriptreact":
+      return "typescriptreact";
+    case "js":
+    case "javascript":
+      return "javascript";
+    case "jsx":
+    case "javascriptreact":
+      return "javascriptreact";
+    default:
+      return normalized;
+  }
 }
 
 function getShadowAnchorEditor(): vscode.TextEditor | undefined {

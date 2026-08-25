@@ -275,6 +275,115 @@ suite("Context condenser text", () => {
     assert.match(planner.notes ?? "", /experimental lightweight agent/);
   });
 
+  test("suggests Qwen 3.5 4B as the local shadow tutor", () => {
+    const shadow = SUGGESTED_MODEL_PROFILES.find(
+      (profile) => profile.id === "qwen3.5:4b",
+    );
+
+    assert.ok(shadow);
+    assert.ok(shadow.capabilities.includes("shadow"));
+    assert.ok(shadow.capabilities.includes("coder"));
+    assert.ok(!shadow.capabilities.includes("agent"));
+    assert.ok(!shadow.capabilities.includes("tool-use"));
+    assert.strictEqual(shadow.contextWindow, 8_192);
+    assert.strictEqual(shadow.maxTokens, 2_048);
+    assert.strictEqual(shadow.requestOptions?.think, false);
+    assert.strictEqual(shadow.requestOptions?.keep_alive, "10m");
+    assert.match(shadow.notes ?? "", /shadow-mode tutor/);
+  });
+
+  test("suggests Qwen 3.5 2B as an ultra-light local shadow tutor", () => {
+    const shadow = SUGGESTED_MODEL_PROFILES.find(
+      (profile) => profile.id === "qwen3.5:2b",
+    );
+
+    assert.ok(shadow);
+    assert.ok(shadow.capabilities.includes("shadow"));
+    assert.ok(shadow.capabilities.includes("coder"));
+    assert.ok(shadow.capabilities.includes("reasoning"));
+    assert.ok(!shadow.capabilities.includes("agent"));
+    assert.ok(!shadow.capabilities.includes("tool-use"));
+    assert.strictEqual(shadow.contextWindow, 4_096);
+    assert.strictEqual(shadow.maxTokens, 1_536);
+    assert.strictEqual(shadow.requestOptions?.think, false);
+    assert.strictEqual(shadow.requestOptions?.num_ctx, 4_096);
+    assert.strictEqual(shadow.requestOptions?.keep_alive, "10m");
+    assert.match(shadow.notes ?? "", /Ultra-light local Shadow tutor/);
+  });
+
+  test("suggests Phi-4 Mini as a local shadow tutor candidate", () => {
+    const shadow = SUGGESTED_MODEL_PROFILES.find(
+      (profile) => profile.id === "phi4-mini:3.8b-q4_K_M",
+    );
+
+    assert.ok(shadow);
+    assert.deepStrictEqual(shadow.capabilities, [
+      "chat",
+      "coder",
+      "shadow",
+      "review",
+      "reasoning",
+    ]);
+    assert.ok(!shadow.capabilities.includes("agent"));
+    assert.ok(!shadow.capabilities.includes("tool-use"));
+    assert.strictEqual(shadow.contextWindow, 8_192);
+    assert.strictEqual(shadow.maxTokens, 2_048);
+    assert.strictEqual(shadow.requestOptions?.think, false);
+    assert.strictEqual(shadow.requestOptions?.keep_alive, "10m");
+    assert.match(shadow.notes ?? "", /Shadow tutor candidate/);
+  });
+
+  test("suggests next local shadow tutor candidates without agent routing", () => {
+    const expected = [
+      {
+        id: "hf.co/Hob-forge/smeagle-4b:Q4_K_M",
+        label: "Smeagle 4B Shadow Tutor",
+        hasReview: true,
+        note: /SWE\/agentic fine-tuning/,
+      },
+      {
+        id: "granite4:3b",
+        label: "Granite 4 3B Shadow Tutor",
+        hasReview: true,
+        note: /instruction following/,
+      },
+      {
+        id: "ministral-3:3b",
+        label: "Ministral 3 3B Shadow Tutor",
+        hasReview: true,
+        note: /structured instruction following/,
+      },
+      {
+        id: "hf.co/RefinedNeuro/RefinedToolCallV5-3b:Q6_K",
+        label: "RefinedToolCall V5 3B Shadow Tutor",
+        hasReview: false,
+        note: /tool discipline/,
+      },
+    ];
+
+    for (const candidate of expected) {
+      const shadow = SUGGESTED_MODEL_PROFILES.find(
+        (profile) => profile.id === candidate.id,
+      );
+
+      assert.ok(shadow, candidate.id);
+      assert.strictEqual(shadow.label, candidate.label);
+      assert.ok(shadow.capabilities.includes("chat"));
+      assert.ok(shadow.capabilities.includes("coder"));
+      assert.ok(shadow.capabilities.includes("shadow"));
+      assert.ok(shadow.capabilities.includes("reasoning"));
+      assert.strictEqual(shadow.capabilities.includes("review"), candidate.hasReview);
+      assert.ok(!shadow.capabilities.includes("agent"));
+      assert.ok(!shadow.capabilities.includes("tool-use"));
+      assert.strictEqual(shadow.contextWindow, 8_192);
+      assert.strictEqual(shadow.maxTokens, 2_048);
+      assert.strictEqual(shadow.requestOptions?.think, false);
+      assert.strictEqual(shadow.requestOptions?.num_ctx, 8_192);
+      assert.strictEqual(shadow.requestOptions?.keep_alive, "10m");
+      assert.match(shadow.notes ?? "", candidate.note);
+    }
+  });
+
   test("merges new suggested request options into saved local profiles", () => {
     const savedProfile: UserModelProfile = {
       id: "qwen2.5-coder:7b",
@@ -406,6 +515,8 @@ suite("Context condenser text", () => {
     assert.match(script, /Read-only planning with no file edits or command execution/);
     assert.match(script, /shadow: 'Shadow'/);
     assert.match(script, /codicon-open-preview/);
+    assert.match(script, /function clearTransientStatus\(\)/);
+    assert.match(script, /function replaceMessages\(messages\) \{\s*clearTransientStatus\(\);/);
 
     assert.match(styles, /chat-activity-receipt__chip/);
     assert.match(styles, /chat-activity-receipt__undo/);

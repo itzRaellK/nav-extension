@@ -207,6 +207,10 @@ function mergeMetrics(
     autoApprovals: previous.autoApprovals + correction.autoApprovals,
     reusedReadObservations:
       previous.reusedReadObservations + correction.reusedReadObservations,
+    repeatedToolRecoveries:
+      previous.repeatedToolRecoveries + correction.repeatedToolRecoveries,
+    budgetExhaustions:
+      previous.budgetExhaustions + correction.budgetExhaustions,
     providerErrorCategory:
       correction.providerErrorCategory ?? previous.providerErrorCategory,
     providerErrorStatusCode:

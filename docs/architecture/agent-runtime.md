@@ -101,8 +101,10 @@ Validation and repo state:
 - Writes create undo actions.
 - Destructive actions require explicit approval.
 - Terminal commands are governed by `nav.agent.commands.*`.
-- Repeated identical calls are bounded.
+- Repeated identical calls are bounded. Repeated confirmed workspace mutations are first returned as idempotent `ERR_ALREADY_APPLIED` observations so the model can recover and verify instead of mutating again; repeated non-productive calls still stop the run.
 - Repeated invalid tool inputs are bounded.
+- Runtime budgets are split by model turns, read operations, mutations, verification cycles, recoveries and repeated equivalent actions.
+- Recoverable runtime/tool errors carry typed metadata codes such as `ERR_UNKNOWN_TOOL`, `ERR_TOOL_INPUT_INVALID`, `ERR_CHANGESET_REQUIRED`, `ERR_PATH_NOT_DECLARED`, `ERR_CHANGESET_MISMATCH`, `ERR_STALE_SHA`, `ERR_BUDGET_EXCEEDED` and `ERR_ALREADY_APPLIED`.
 - Tool observations are size-limited and carry provenance.
 - Cancellation uses the same `AbortSignal` through model calls, tool waits and approval waits.
 
@@ -144,19 +146,28 @@ Before the first `workspace.createFile`, `workspace.applyPatch`, `workspace.rena
 
 A change set records:
 
+- optional id used as a capability token;
 - summary of the intended software change;
 - operations by intent: create, edit, rename, delete, command or verify;
 - target paths or move pairs;
 - reason for each operation;
 - optional risk and verification notes.
 
-This is intentionally generic. It is not a frontend, backend or mobile special case. The runtime checks that each workspace mutation matches the latest declared change set. If the model tries to write without a change set, or writes outside the declared operations, Nav returns an error observation and gives the model a chance to revise the plan. If invalid tool input repeats, the run is stopped instead of looping.
+This is intentionally generic. It is not a frontend, backend or mobile special case. The runtime checks that each workspace mutation matches the latest declared change set. If the model tries to write without a change set, or writes outside the declared operations, Nav returns a typed error observation and gives the model a chance to revise the plan. If invalid tool input repeats, the run is stopped instead of looping.
 
 The latest change set is stored in the working set, run result, run history, context condenser evidence and ProjectMemory summary when useful.
+
+When available, mutation tools may pass `changeSetId` back to the runtime. Nav validates it against the latest accepted change set. Existing models can omit the field, but a stale or mismatched value is rejected as `ERR_CHANGESET_MISMATCH`.
+
+Existing write tools remain separate because they have different safety prompts and undo shapes, but they all emit common transactional `operations` metadata so higher layers can reason about create, edit, rename and delete uniformly.
 
 When a model returns multiple textual JSON tool calls in one response, the native driver extracts balanced JSON objects and queues the resulting decisions one at a time. Runtime validation, permissions and change-set checks still run before every queued action. If an observation fails, remaining queued decisions are discarded so the model can react to the error.
 
 Final answers are also checked against confirmed tool metadata. If a model applies only part of a workspace change set and tries to finish, the runtime returns the exact pending file operations as corrective context and continues within the existing step budget. A plan with no successful mutation keeps the existing fail-fast behavior.
+
+The runtime contract is invariant-based, not sequence-based: `read -> plan -> patch -> verify` is guidance, while the enforced properties are valid scope, declared change set coverage, current SHA/preconditions, confirmed mutation evidence, verifier evidence and no illegal writes.
+
+Every run also receives an `evaluation` object. `evaluation.compliance` is hard-pass/hard-fail for invariant violations. `evaluation.efficiency` scores redundant tool calls, recovery cycles, tool volume and model turns separately, so a correct but clumsy local model is not confused with an unsafe one.
 
 ## Planned File Subtask Orchestrator
 

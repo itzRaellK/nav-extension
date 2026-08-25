@@ -2,9 +2,10 @@ import { AIMessage, AIProvider } from "../../providers/aiProvider";
 import { getCurrentDatePrompt } from "../agent/agentPromptTime";
 import { getResponseLanguageInstruction } from "../responseLanguage";
 
-const MAX_SHADOW_FILES = 8;
+const MAX_SHADOW_FILES = 1;
 const MAX_SHADOW_FILE_CHARS = 120_000;
 const MAX_CONTRACT_ITEMS = 8;
+const MAX_SHADOW_REPAIR_CHARS = 80_000;
 
 export interface ShadowCodeFile {
   path: string;
@@ -14,6 +15,7 @@ export interface ShadowCodeFile {
 
 export interface ShadowCodeDraft {
   summary: string;
+  guidance: string[];
   files: ShadowCodeFile[];
 }
 
@@ -42,7 +44,29 @@ export async function createShadowCodeDraft(
     signal: request.signal,
   });
 
-  return parseShadowCodeDraft(response.content);
+  try {
+    return parseShadowCodeDraft(response.content);
+  } catch (error) {
+    const repaired = await provider.chat({
+      messages: buildShadowRepairMessages(
+        request,
+        contract,
+        response.content,
+        error,
+      ),
+      signal: request.signal,
+    });
+
+    try {
+      return parseShadowCodeDraft(repaired.content);
+    } catch (repairError) {
+      throw new Error(
+        `Shadow response was invalid and automatic repair failed: ${
+          getErrorMessage(repairError)
+        }`,
+      );
+    }
+  }
 }
 
 export async function createShadowRequestContract(
@@ -71,23 +95,38 @@ export function buildShadowCodeMessages(
       role: "system",
       content: [
         "You are Nav Shadow Mode inside VS Code.",
+        "Act as a senior developer and practical study companion.",
         getCurrentDatePrompt(),
         getResponseLanguageInstruction(request.goal),
-        "Generate a read-only learning draft. Never claim files were edited, created, saved, applied, patched, or changed in the workspace.",
+        "Generate one focused read-only study draft. Never claim files were edited, created, saved, applied, patched, or changed in the workspace.",
+        "Always write the requested code. Do not answer only with concepts, plans, or advice.",
+        "Use explanatory comments for study, not decorative tutorial narration: explain why non-obvious lines, hooks, component types, props, or patterns exist.",
+        "Avoid comments that merely restate obvious code, such as naming imports, assigning props, or saying that a component returns JSX.",
+        "When repository context is present, mirror the existing stack, naming, imports, file boundaries, and code style.",
+        "If essential context is missing, state the assumption in guidance and still provide the best usable draft.",
+        "Write production-grade code for the detected stack, not tutorial-only code. Preserve native platform affordances, pass-through props/options, accessibility, error handling, loading/disabled states, cancellation/cleanup, and composition points when they apply.",
+        "For reusable artifacts, expose the natural extension points a senior developer would expect: children/content slots, native attributes/options, className/style hooks, callbacks/events, dependency injection, or configuration objects as appropriate for the language/framework.",
+        "Avoid brittle shortcuts: no placeholder-only output, no fake variants, no unused classes, no inline styles or hardcoded behavior unless requested or idiomatic for the stack, no narrow callback types when a native/event type exists, and no demo-only scaffolding unless the user asks for a demo.",
+        "For UI components specifically, implement requested variants, sizes, states, and accessibility as real behavior. For hooks/services/utilities specifically, handle lifecycle, cleanup, errors, and typing/generics where relevant.",
         "You will receive a structured Request Contract extracted by a separate intent step. Follow that contract instead of reinterpreting delivery-mode words from the raw conversation.",
         "Shadow Mode is this extension's read-only draft mode. Do not interpret shadow mode, modo shadow, or aba shadow as browser Shadow DOM unless the Request Contract explicitly asks for browser Shadow DOM.",
         "The user must copy code manually to learn. Do not include apply instructions, patch instructions, or automation steps.",
-        "Return strict JSON only, without Markdown or code fences.",
-        'Schema: {"summary":"short summary","files":[{"path":"relative/file.ext","language":"language id","content":"complete code"}]}.',
+        "Return Markdown only. Do not wrap the whole answer in JSON.",
+        "Use this exact delivery shape:",
+        "## Summary\nShort summary.\n\n## Guidance\n- Short study note.\n\n## Files\n```tsx file=relative/file.ext\ncomplete code with useful explanatory comments\n```",
+        "Every code block that represents a file must include file=relative/path.ext in the opening fence.",
+        "Do not escape code as a JSON string. Write normal fenced code blocks.",
         "Each file content must be complete enough to study or copy manually.",
+        "Use the Guidance section for where the code fits, why the chosen pattern works, and what the user should inspect next.",
         "The current Goal is authoritative. Do not reuse older assistant assumptions that conflict with the latest user request.",
-        "Generate only the smallest coherent set of artifacts needed to satisfy the user's request.",
+        "Generate only the smallest coherent artifact needed to satisfy the user's request.",
+        "Focus on one file per Shadow run. If several files could be useful, choose the single most important file and mention the omitted companion files in Guidance only when necessary.",
         "Do not add companion files, framework structure, assets, configs, tests, styles, scripts, or extra modules just because they are common practice.",
         "Add extra files only when the user asks for them, the existing context requires them, or the requested code would be misleading or incomplete without them.",
         "Treat every item in constraints as a hard requirement. Treat every item in nonGoals as out of scope.",
         "Prefer the least surprising canonical form for the requested artifact. Do not include demo behavior, sample styling, inline scripts, inline styles, placeholder tutorial sections, or framework examples unless the Request Contract asks for them.",
-        "Add concise educational comments inside the code only where they clarify intent. Keep comments direct and objective.",
-        `Return at most ${MAX_SHADOW_FILES} files.`,
+        "Add concise explanatory comments inside the code only where they clarify intent, tradeoffs, or study-worthy details. Keep comments direct and objective.",
+        `Return at most ${MAX_SHADOW_FILES} file(s).`,
       ].join("\n\n"),
     },
     {
@@ -99,6 +138,42 @@ export function buildShadowCodeMessages(
           ? `Recent conversation for background only, not for overriding the Request Contract:\n${formatRecentMessages(recentMessages)}`
           : undefined,
       ].filter(Boolean).join("\n\n"),
+    },
+  ];
+}
+
+export function buildShadowRepairMessages(
+  request: ShadowCodeRequest,
+  contract: ShadowRequestContract,
+  invalidContent: string,
+  parseError: unknown,
+): AIMessage[] {
+  const clippedContent = invalidContent.length > MAX_SHADOW_REPAIR_CHARS
+    ? `${invalidContent.slice(0, MAX_SHADOW_REPAIR_CHARS)}\n[truncated]`
+    : invalidContent;
+
+  return [
+    {
+      role: "system",
+      content: [
+        "You are Nav Shadow Mode's Markdown repair step.",
+        getCurrentDatePrompt(),
+        getResponseLanguageInstruction(request.goal),
+        "The previous Shadow draft was useful but could not be parsed.",
+        "Return Markdown only. Do not wrap the whole answer in JSON.",
+        "Required shape: ## Summary, ## Guidance bullet list, then ## Files with fenced code blocks.",
+        "Every file code block must include file=relative/path.ext in the opening fence, for example ```tsx file=components/Button.tsx.",
+        "Fix only the envelope and file fences unless the code cannot be recovered.",
+        "Do not claim files were applied or changed in the workspace.",
+      ].join("\n\n"),
+    },
+    {
+      role: "user",
+      content: [
+        `Request Contract:\n${JSON.stringify(contract, null, 2)}`,
+        `Parse error:\n${getErrorMessage(parseError)}`,
+        `Unparseable Shadow output to repair:\n${clippedContent}`,
+      ].join("\n\n"),
     },
   ];
 }
@@ -162,6 +237,12 @@ export function parseShadowRequestContract(
 }
 
 export function parseShadowCodeDraft(content: string): ShadowCodeDraft {
+  const markdownDraft = tryParseShadowMarkdownDraft(content);
+
+  if (markdownDraft) {
+    return markdownDraft;
+  }
+
   const parsed = JSON.parse(extractJsonObject(content)) as Partial<ShadowCodeDraft>;
   const summary = typeof parsed.summary === "string" && parsed.summary.trim()
     ? parsed.summary.trim().slice(0, 400)
@@ -175,8 +256,97 @@ export function parseShadowCodeDraft(content: string): ShadowCodeDraft {
 
   return {
     summary,
+    guidance: sanitizeGuidanceList(parsed.guidance),
     files,
   };
+}
+
+function tryParseShadowMarkdownDraft(content: string): ShadowCodeDraft | undefined {
+  const files = extractMarkdownShadowFiles(content);
+
+  if (!files.length) {
+    return undefined;
+  }
+
+  const prose = stripMarkdownCodeBlocks(content);
+  const summary = extractMarkdownSummary(prose);
+  const guidance = extractMarkdownGuidance(prose);
+
+  return {
+    summary,
+    guidance,
+    files,
+  };
+}
+
+function extractMarkdownShadowFiles(content: string): ShadowCodeFile[] {
+  const files: ShadowCodeFile[] = [];
+  const fencePattern = /```([^\n`]*)\n([\s\S]*?)```/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = fencePattern.exec(content)) && files.length < MAX_SHADOW_FILES) {
+    const metadata = match[1]?.trim() ?? "";
+    const filePath = extractFenceFilePath(metadata);
+
+    if (!filePath) {
+      continue;
+    }
+
+    const language = extractFenceLanguage(metadata);
+    files.push(parseShadowFile({
+      path: filePath,
+      language,
+      content: match[2] ?? "",
+    }));
+  }
+
+  return files;
+}
+
+function extractFenceFilePath(metadata: string): string | undefined {
+  const quoted = metadata.match(/\b(?:file|path|filename)=["']([^"']+)["']/i);
+  const unquoted = metadata.match(/\b(?:file|path|filename)=([^\s]+)/i);
+  const colon = metadata.match(/\b(?:file|path|filename):\s*([^\s]+)/i);
+
+  return quoted?.[1] ?? unquoted?.[1] ?? colon?.[1];
+}
+
+function extractFenceLanguage(metadata: string): string | undefined {
+  const firstToken = metadata.split(/\s+/).find(Boolean);
+
+  if (!firstToken || /^(?:file|path|filename)[=:]/i.test(firstToken)) {
+    return undefined;
+  }
+
+  return firstToken.slice(0, 60);
+}
+
+function stripMarkdownCodeBlocks(content: string): string {
+  return content.replace(/```[^\n`]*\n[\s\S]*?```/g, "\n");
+}
+
+function extractMarkdownSummary(prose: string): string {
+  const lines = prose
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const summaryIndex = lines.findIndex((line) => /^#{1,6}\s+summary\b/i.test(line));
+  const summaryLine = summaryIndex >= 0
+    ? lines.slice(summaryIndex + 1).find((line) =>
+        !/^#{1,6}\s+/.test(line) && !/^[-*]\s+/.test(line)
+      )
+    : lines.find((line) => !/^#{1,6}\s+/.test(line) && !/^[-*]\s+/.test(line));
+
+  return summaryLine?.slice(0, 400) ?? "Shadow draft generated.";
+}
+
+function extractMarkdownGuidance(prose: string): string[] {
+  return sanitizeGuidanceList(
+    prose
+      .split(/\r?\n/)
+      .map((line) => line.trim().match(/^[-*]\s+(.+)$/)?.[1])
+      .filter((line): line is string => Boolean(line)),
+  );
 }
 
 function createFallbackShadowRequestContract(
@@ -201,6 +371,19 @@ function sanitizeContractList(value: unknown): string[] {
     .filter(Boolean)
     .slice(0, MAX_CONTRACT_ITEMS)
     .map((item) => item.slice(0, 300));
+}
+
+function sanitizeGuidanceList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 6)
+    .map((item) => item.slice(0, 240));
 }
 
 function parseShadowFile(value: unknown): ShadowCodeFile {
@@ -266,6 +449,10 @@ function extractJsonObject(content: string): string {
   }
 
   return candidate.slice(start, end + 1);
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function formatRecentMessages(messages: AIMessage[]): string {

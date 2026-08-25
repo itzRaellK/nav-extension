@@ -817,30 +817,70 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         responseContent = agentOutput.responseContent;
         agentRunHistory = agentOutput.history;
       } else if (workflow === "shadow") {
-        const provider = await createAIProvider(
-          route.profile,
-          this.secretStorage,
-        );
-        tokenMetricsSupported = Boolean(provider.capabilities?.usageMetrics);
-        await startActivity(
-          "inference",
-          `Gerando Shadow com ${route.profile.label}...`,
-        );
-        const shadowStartedAt = Date.now();
-        const draft = await performanceTrace.measure(
-          "inference",
-          () => createShadowCodeDraft(provider, {
-            goal: content,
-            modelContext,
-            recentMessages,
-            signal: abortController.signal,
-          }),
-        );
-        const shadowDurationMs = Date.now() - shadowStartedAt;
-        await finishActivity(
-          "completed",
-          `${draft.files.length} arquivo(s) shadow em ${formatDurationMs(shadowDurationMs)}`,
-        );
+        let draft: ShadowCodeDraft | undefined;
+        let shadowDurationMs = 0;
+        let lastShadowError: unknown;
+
+        for (const [index, shadowRoute] of routes.entries()) {
+          if (index > 0) {
+            await startActivity(
+              "routing",
+              `Tentando fallback com ${shadowRoute.profile.label}...`,
+            );
+            await finishActivity(
+              "completed",
+              `${shadowRoute.profile.provider}/${shadowRoute.profile.id}`,
+            );
+          }
+
+          try {
+            const provider = await createAIProvider(
+              shadowRoute.profile,
+              this.secretStorage,
+            );
+            tokenMetricsSupported = Boolean(provider.capabilities?.usageMetrics);
+            selectedProfile = shadowRoute.profile;
+            await startActivity(
+              "inference",
+              `Gerando Shadow com ${shadowRoute.profile.label}...`,
+            );
+            const shadowStartedAt = Date.now();
+            draft = await performanceTrace.measure(
+              "inference",
+              () => createShadowCodeDraft(provider, {
+                goal: content,
+                modelContext,
+                recentMessages,
+                signal: abortController.signal,
+              }),
+            );
+            shadowDurationMs = Date.now() - shadowStartedAt;
+            await finishActivity(
+              "completed",
+              `${draft.files.length} arquivo(s) shadow em ${formatDurationMs(shadowDurationMs)}`,
+            );
+            break;
+          } catch (error) {
+            if (abortController.signal.aborted) {
+              throw new Error("Request canceled.");
+            }
+
+            lastShadowError = error;
+            await finishActivity(
+              "failed",
+              `${shadowRoute.profile.label} falhou: ${formatRouteFailureReason(error)}`,
+            );
+
+            if (index >= routes.length - 1) {
+              throw error;
+            }
+          }
+        }
+
+        if (!draft) {
+          throw lastShadowError ?? new Error("Shadow model fallback failed.");
+        }
+
         await this.shadowDocuments.openDraft(draft, activityRunId);
         responseContent = formatShadowResponse(draft, shadowDurationMs);
       } else {
@@ -1966,6 +2006,14 @@ function formatAgentRetryReason(result: AgentRunResult): string {
   return result.failure?.providerCategory ?? result.status;
 }
 
+function formatRouteFailureReason(error: unknown): string {
+  if (isAIProviderError(error)) {
+    return error.category;
+  }
+
+  return error instanceof Error ? error.message : "Unknown error";
+}
+
 function hasAgentRunSideEffects(result: AgentRunResult): boolean {
   return (
     result.workingSet.files.some((file) => file.operation !== "read") ||
@@ -1981,10 +2029,14 @@ function formatShadowResponse(
   const files = draft.files
     .map((file) => `- ${file.path}`)
     .join("\n");
+  const guidance = draft.guidance.length
+    ? `Guia rapido:\n${draft.guidance.map((item) => `- ${item}`).join("\n")}`
+    : undefined;
 
   return [
     `Shadow pronto em ${formatDurationMs(durationMs)}.`,
     draft.summary,
+    guidance,
     "Abri o codigo em aba Shadow read-only. Nada foi aplicado no workspace.",
     files ? `Arquivos shadow:\n${files}` : undefined,
   ].filter((value): value is string => Boolean(value)).join("\n\n");

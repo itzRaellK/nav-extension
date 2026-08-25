@@ -2,6 +2,7 @@ import * as assert from "assert";
 import {
   AgentTaskGraph,
   buildAgentTaskGraphFromChangeSet,
+  getRunnableSubtaskBatches,
   validateAgentTaskGraph,
 } from "../core/agent/agentSubtasks";
 import { AgentChangeSet } from "../core/agent/agentTypes";
@@ -72,8 +73,75 @@ suite("Agent subtasks", () => {
       graph.tasks[3].dependencyIds,
       graph.tasks.slice(0, 3).map((task) => task.id),
     );
+    assert.deepStrictEqual(graph.tasks[0].writeSet, ["index.html"]);
     assert.ok(graph.tasks[0].allowedTools.includes("workspace.applyPatch"));
     assert.ok(graph.tasks[3].allowedTools.includes("browser.preview"));
+  });
+
+  test("groups runnable tasks by disjoint write sets", () => {
+    const graph = buildAgentTaskGraphFromChangeSet(
+      {
+        summary: "Edit independent files and verify.",
+        operations: [
+          {
+            kind: "edit",
+            path: "src/a.ts",
+            reason: "Change A.",
+          },
+          {
+            kind: "edit",
+            path: "src/b.ts",
+            reason: "Change B.",
+          },
+          {
+            kind: "verify",
+            reason: "Verify both edits.",
+          },
+        ],
+        verification: [],
+      },
+      {
+        rootGoal: "Change A and B.",
+      },
+    );
+
+    assert.deepStrictEqual(getRunnableSubtaskBatches(graph), [
+      {
+        taskIds: [graph.tasks[0].id, graph.tasks[1].id],
+        writeSet: ["src/a.ts", "src/b.ts"],
+      },
+    ]);
+    assert.deepStrictEqual(
+      getRunnableSubtaskBatches(graph, [{
+        taskId: graph.tasks[0].id,
+        status: "completed",
+        summary: "A done.",
+        changedFiles: [],
+        fileShas: {},
+        resultingSha256: {},
+        exportedContracts: [],
+        acceptance: [],
+        unresolvedIssues: [],
+        undoActions: [],
+        completedAt: "2026-08-25T00:00:00.000Z",
+      }, {
+        taskId: graph.tasks[1].id,
+        status: "completed",
+        summary: "B done.",
+        changedFiles: [],
+        fileShas: {},
+        resultingSha256: {},
+        exportedContracts: [],
+        acceptance: [],
+        unresolvedIssues: [],
+        undoActions: [],
+        completedAt: "2026-08-25T00:00:00.000Z",
+      }]),
+      [{
+        taskIds: [graph.tasks[2].id],
+        writeSet: [],
+      }],
+    );
   });
 
   test("keeps artifact semantics open instead of validating a language enum", () => {
@@ -165,6 +233,7 @@ suite("Agent subtasks", () => {
               role: "unplanned-file",
             },
           ],
+          writeSet: ["src/b.ts"],
         },
       ],
     };

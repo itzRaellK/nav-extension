@@ -126,6 +126,39 @@ suite("Model router", () => {
     assert.strictEqual(route.profile.id, "local-coder");
   });
 
+  test("prefers dedicated shadow models before coder/chat fallbacks", () => {
+    const routes = new ModelRouter().routes(
+      "shadow",
+      [
+        {
+          id: "general-chat",
+          label: "General Chat",
+          provider: "ollama",
+          capabilities: ["chat"],
+        },
+        {
+          id: "plain-coder",
+          label: "Plain Coder",
+          provider: "ollama",
+          capabilities: ["chat", "coder"],
+        },
+        {
+          id: "shadow-tutor",
+          label: "Shadow Tutor",
+          provider: "ollama",
+          capabilities: ["chat", "coder", "shadow"],
+        },
+      ],
+      undefined,
+      "local",
+    );
+
+    assert.deepStrictEqual(
+      routes.map((route) => route.profile.id),
+      ["shadow-tutor", "plain-coder", "general-chat"],
+    );
+  });
+
   test("does not silently cross runtime preference boundaries", () => {
     assert.throws(
       () => new ModelRouter().route(
