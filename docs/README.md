@@ -44,6 +44,8 @@ Rules:
 
 ## Map
 
+- [`repository-organization.md`](repository-organization.md): repository layout rules, root-file policy and cleanup candidates.
+
 ### Architecture
 
 - [`architecture/overview.md`](architecture/overview.md): extension structure and high-level architecture.
