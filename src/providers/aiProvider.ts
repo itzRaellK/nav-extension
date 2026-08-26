@@ -1,3 +1,5 @@
+import { ModelLatencyPreference } from "../core/modelRequestPolicy";
+
 export type AIMessageRole = "system" | "user" | "assistant" | "tool";
 
 export interface AIToolDefinition {
@@ -24,6 +26,7 @@ export interface AIChatRequest {
   messages: AIMessage[];
   signal?: AbortSignal;
   allowEmptyResponse?: boolean;
+  latencyPreference?: ModelLatencyPreference;
   tools?: AIToolDefinition[];
   toolChoice?: "auto" | "none" | "required";
   parallelToolCalls?: boolean;

@@ -104,6 +104,7 @@ import {
   resolveConversationWorkflow,
   resolveRoutedIntent,
 } from "../core/conversationWorkflow";
+import { parseConversationModeHint } from "../core/conversationModeHints";
 import { ConversationPerformanceTrace } from "../core/performance/conversationPerformance";
 import {
   getIntentOrchestratorProfiles,
@@ -478,7 +479,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       return;
     }
 
-    const effectiveMode = shouldForceShadowMode(content) ? "shadow" : mode;
+    const modeHint = parseConversationModeHint(content);
+    const workflowContent = modeHint.content || content;
+    const effectiveMode = modeHint.mode ?? mode;
     const sessionId = this.chatSessionId;
     const userMessage: ChatMessage = {
       role: "user",
@@ -622,7 +625,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       performanceTrace.start("routing");
       const configuredProfiles = getConfiguredModelProfiles();
       const detectedIntent = await this.orchestrateIntent(
-        content,
+        workflowContent,
         configuredProfiles,
         effectiveMode,
         runtimePreference,
@@ -674,7 +677,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         finishStage: (detail) => finishActivity("completed", detail),
         measure: (stage, task) => performanceTrace.measure(stage, task),
       }).prepare({
-        content,
+        content: workflowContent,
         intent: route.intent,
         attachments,
         includeRepoMap: workflow === "agent" || workflow === "shadow",
@@ -755,7 +758,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           plannerRoute: agentRoleRoutes?.plannerRoute,
           reviewerRoute: agentRoleRoutes?.reviewerRoute,
           runId: activityRunId,
-          goal: content,
+          goal: workflowContent,
           tools: agentTools,
           modelContext,
           recentMessages,
@@ -848,7 +851,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             draft = await performanceTrace.measure(
               "inference",
               () => createShadowCodeDraft(provider, {
-                goal: content,
+                goal: workflowContent,
                 modelContext,
                 recentMessages,
                 signal: abortController.signal,
@@ -902,7 +905,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 content: this.buildSystemPrompt(
                   route.intent,
                   modelContext,
-                  content,
+                  workflowContent,
                 ),
               },
               ...recentMessages,
@@ -2050,13 +2053,3 @@ function formatDurationMs(durationMs: number): string {
   return `${(durationMs / 1_000).toFixed(1)}s`;
 }
 
-function shouldForceShadowMode(content: string): boolean {
-  const normalized = content
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
-
-  return /\b(?:modo\s+shadow|shadow\s+mode|no\s+shadow|em\s+shadow)\b/.test(
-    normalized,
-  );
-}

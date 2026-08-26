@@ -1,5 +1,9 @@
 import * as assert from "assert";
 import {
+  hasBroadPlanSignal,
+  hasBroadTaskSignal,
+} from "../core/agent/agentSubtaskOrchestrator";
+import {
   AgentTaskGraph,
   buildAgentTaskGraphFromChangeSet,
   getRunnableSubtaskBatches,
@@ -8,6 +12,28 @@ import {
 import { AgentChangeSet } from "../core/agent/agentTypes";
 
 suite("Agent subtasks", () => {
+  test("does not treat technology stack slashes as broad file scope", () => {
+    assert.strictEqual(
+      hasBroadTaskSignal(
+        "Crie um botao reutilizavel para Next.js/React/TS com children.",
+      ),
+      false,
+    );
+    assert.strictEqual(
+      hasBroadPlanSignal({
+        summary: "Criar um Button reutilizavel.",
+        steps: [
+          "Definir props do componente.",
+          "Compor classes externas.",
+          "Renderizar children.",
+        ],
+        risks: [],
+        verification: ["Revisar tipagem."],
+      }),
+      false,
+    );
+  });
+
   test("builds a sequential task graph from a three-file change set", () => {
     const changeSet: AgentChangeSet = {
       summary: "Improve landing page structure, presentation, and interaction.",

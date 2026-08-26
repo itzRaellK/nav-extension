@@ -9,6 +9,10 @@ import {
   saveConfiguredModelProfiles,
   UserModelProfile,
 } from "../core/userModelSettings";
+import {
+  getFastProviderRequestDefaults,
+  mergeRequestOptionDefaults,
+} from "../core/modelRequestPolicy";
 import { ModelCapability } from "../core/modelRegistry";
 import { getNavBrainContextOptions } from "../core/navBrain/navBrainContext";
 import {
@@ -304,7 +308,11 @@ export class SettingsPanel {
         )
       : undefined;
     const endpoint = payload.endpoint?.trim().replace(/\/$/, "");
-    const requestOptions = parseRequestOptionsJson(payload.requestOptionsJson);
+    const parsedRequestOptions = parseRequestOptionsJson(payload.requestOptionsJson);
+    const requestOptions = mergeRequestOptionDefaults(
+      parsedRequestOptions,
+      getFastProviderRequestDefaults(provider, id),
+    );
     const apiKeySecretKey =
       provider !== "ollama"
         ? existingProfile?.apiKeySecretKey ?? getProviderApiKeySecretKey(provider)
@@ -418,7 +426,10 @@ export class SettingsPanel {
           timeoutMs: model.timeoutMs,
           contextWindow: model.contextWindow,
           maxTokens: model.maxTokens,
-          requestOptions: model.requestOptions,
+          requestOptions: mergeRequestOptionDefaults(
+            model.requestOptions,
+            getFastProviderRequestDefaults(model.provider, model.id),
+          ),
         })),
         context: {
           ...contextOptions,

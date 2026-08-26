@@ -46,6 +46,36 @@ suite("OpenAI-compatible native tool protocol", () => {
     assert.strictEqual(params.messages[2].role, "tool");
   });
 
+  test("applies fast DeepSeek thinking defaults without overriding user options", () => {
+    const params = buildOpenAIChatParams("deepseek-v4-pro", 512, {
+      temperature: 0.2,
+    }, {
+      messages: [{ role: "user", content: "Draft fast" }],
+      latencyPreference: "fast",
+    }, {
+      provider: "deepseek",
+    }) as unknown as Record<string, unknown>;
+
+    assert.deepStrictEqual(params.thinking, {
+      type: "disabled",
+    });
+
+    const overridden = buildOpenAIChatParams("deepseek-v4-pro", 512, {
+      thinking: {
+        type: "enabled",
+      },
+    }, {
+      messages: [{ role: "user", content: "Think harder" }],
+      latencyPreference: "fast",
+    }, {
+      provider: "deepseek",
+    }) as unknown as Record<string, unknown>;
+
+    assert.deepStrictEqual(overridden.thinking, {
+      type: "enabled",
+    });
+  });
+
   test("normalizes function calls returned by compatible providers", () => {
     const response = parseOpenAIChatResponse({
       id: "completion-1",

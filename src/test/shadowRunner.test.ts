@@ -2,8 +2,8 @@ import * as assert from "assert";
 import { AIProvider } from "../providers/aiProvider";
 import {
   buildShadowCodeMessages,
-  buildShadowContractMessages,
   buildShadowRepairMessages,
+  createShadowRequestContract,
   createShadowCodeDraft,
   parseShadowRequestContract,
   parseShadowCodeDraft,
@@ -18,12 +18,15 @@ suite("Shadow runner", () => {
     });
 
     assert.match(messages[0].content, /Shadow Mode/);
-    assert.match(messages[0].content, /senior developer and practical study companion/);
+    assert.match(messages[0].content, /evidence-grounded study companion/);
     assert.match(messages[0].content, /Always write the requested code/);
     assert.match(messages[0].content, /Use explanatory comments for study/);
     assert.match(messages[0].content, /Avoid comments that merely restate obvious code/);
     assert.match(messages[0].content, /mirror the existing stack/);
-    assert.match(messages[0].content, /state the assumption in guidance/);
+    assert.match(messages[0].content, /state the assumption in Guidance/);
+    assert.match(messages[0].content, /Guidance claim about framework, library, runtime, or API behavior/);
+    assert.match(messages[0].content, /clearly labeled as an assumption/);
+    assert.match(messages[0].content, /at most 3 bullets/);
     assert.match(messages[0].content, /production-grade code/);
     assert.match(messages[0].content, /Preserve native platform affordances/);
     assert.match(messages[0].content, /natural extension points/);
@@ -42,7 +45,7 @@ suite("Shadow runner", () => {
     assert.match(messages[0].content, /read-only study draft/);
     assert.match(messages[0].content, /Never claim files were edited/);
     assert.match(messages[0].content, /copy code manually/);
-    assert.match(messages[0].content, /guidance/);
+    assert.match(messages[0].content, /guidance/i);
     assert.match(messages[0].content, /Return Markdown only/);
     assert.match(messages[0].content, /file=relative\/file\.ext/);
     assert.match(messages[0].content, /normal fenced code blocks/);
@@ -71,17 +74,16 @@ suite("Shadow runner", () => {
     assert.match(messages[1].content, /Unparseable Shadow output to repair/);
   });
 
-  test("builds an AI intent contract prompt for shadow requests", () => {
-    const messages = buildShadowContractMessages({
-      goal: "Ola, preciso de um boilerplate html 5, modo shadow",
+  test("builds a local request contract for shadow requests", () => {
+    const contract = createShadowRequestContract({
+      goal: "Ola, preciso de um boilerplate html 5, modo shadwo",
       recentMessages: [],
     });
 
-    assert.match(messages[0].content, /request contract extractor/);
-    assert.match(messages[0].content, /not implementation topics/);
-    assert.match(messages[0].content, /must not become browser Shadow DOM/);
-    assert.match(messages[0].content, /Preserve the user's exact scope/);
-    assert.match(messages[1].content, /boilerplate html 5, modo shadow/);
+    assert.match(contract.implementationGoal, /boilerplate html 5/);
+    assert.doesNotMatch(contract.implementationGoal, /modo sha(?:dow|dwo)/i);
+    assert.match(contract.deliveryModeNote, /read-only/);
+    assert.match(contract.nonGoals.join("\n"), /Shadow DOM/);
   });
 
   test("uses a structured contract instead of raw delivery-mode wording", () => {
@@ -202,22 +204,13 @@ suite("Shadow runner", () => {
     });
   });
 
-  test("creates drafts through an AI request contract first", async () => {
+  test("creates drafts with a single successful provider call", async () => {
     let calls = 0;
     const provider: AIProvider = {
-      chat: async () => {
+      chat: async (request) => {
         calls += 1;
 
-        if (calls === 1) {
-          return {
-            content: JSON.stringify({
-              implementationGoal: "Criar um boilerplate HTML5.",
-              constraints: ["Apenas HTML5.", "Sem CSS ou JavaScript."],
-              nonGoals: ["Shadow DOM."],
-              deliveryModeNote: "Shadow Mode e entrega read-only.",
-            }),
-          };
-        }
+        assert.strictEqual(request.latencyPreference, "fast");
 
         return {
           content: JSON.stringify({
@@ -240,7 +233,7 @@ suite("Shadow runner", () => {
       recentMessages: [],
     });
 
-    assert.strictEqual(calls, 2);
+    assert.strictEqual(calls, 1);
     assert.deepStrictEqual(draft.guidance, [
       "Copie o arquivo como ponto inicial da pagina.",
     ]);
@@ -250,21 +243,11 @@ suite("Shadow runner", () => {
   test("repairs malformed generated draft JSON before failing", async () => {
     let calls = 0;
     const provider: AIProvider = {
-      chat: async () => {
+      chat: async (request) => {
         calls += 1;
+        assert.strictEqual(request.latencyPreference, "fast");
 
         if (calls === 1) {
-          return {
-            content: JSON.stringify({
-              implementationGoal: "Criar um Button React.",
-              constraints: ["Usar TypeScript."],
-              nonGoals: [],
-              deliveryModeNote: "Shadow Mode e entrega read-only.",
-            }),
-          };
-        }
-
-        if (calls === 2) {
           return {
             content:
               "{\"summary\":\"Button pronto\",\"guidance\":[\"Use em telas React\" \"Revise as variants\"],\"files\":[]}",
@@ -296,7 +279,7 @@ suite("Shadow runner", () => {
       recentMessages: [],
     });
 
-    assert.strictEqual(calls, 3);
+    assert.strictEqual(calls, 2);
     assert.deepStrictEqual(draft.guidance, [
       "Use em telas React.",
       "Revise as variants.",

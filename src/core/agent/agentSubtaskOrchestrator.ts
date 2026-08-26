@@ -286,9 +286,7 @@ function hasResumeSignal(goal: string): boolean {
 export function hasBroadTaskSignal(goal: string): boolean {
   const normalized = goal.toLowerCase();
   const pathMatches = new Set(
-    goal.match(
-      /(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,8})/g,
-    ) ?? [],
+    extractGoalPathCandidates(goal).filter(isLikelyMutableFilePath),
   );
 
   if (pathMatches.size >= 2) {
@@ -300,13 +298,7 @@ export function hasBroadTaskSignal(goal: string): boolean {
 }
 
 function extractExplicitTargetPaths(goal: string): string[] {
-  const candidates = [
-    ...new Set(
-      goal.match(
-        /(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,8})/g,
-      ) ?? [],
-    ),
-  ].map((path) => path.replace(/\\/g, "/"));
+  const candidates = extractGoalPathCandidates(goal);
   const targetSegment = findExplicitTargetSegment(goal);
 
   if (!targetSegment) {
@@ -314,13 +306,19 @@ function extractExplicitTargetPaths(goal: string): string[] {
   }
 
   return [
+    ...new Set(extractGoalPathCandidates(targetSegment)),
+  ]
+    .filter(isLikelyMutableFilePath);
+}
+
+function extractGoalPathCandidates(goal: string): string[] {
+  return [
     ...new Set(
-      targetSegment.match(
+      goal.match(
         /(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,8})/g,
       ) ?? [],
     ),
-  ].map((path) => path.replace(/\\/g, "/"))
-    .filter(isLikelyMutableFilePath);
+  ].map((path) => path.replace(/\\/g, "/"));
 }
 
 function findExplicitTargetSegment(goal: string): string | undefined {
@@ -345,6 +343,10 @@ function hasStrictExplicitTargetScope(goal: string): boolean {
 function isLikelyMutableFilePath(path: string): boolean {
   const fileName = path.split("/").at(-1) ?? path;
 
+  if (path.includes("/") && !fileName.includes(".")) {
+    return false;
+  }
+
   if (/^(package-lock|pnpm-lock|yarn\.lock)$/i.test(fileName)) {
     return false;
   }
@@ -352,7 +354,7 @@ function isLikelyMutableFilePath(path: string): boolean {
   return !/^package\.json$/i.test(fileName);
 }
 
-function hasBroadPlanSignal(plan: AgentPlan | undefined): boolean {
+export function hasBroadPlanSignal(plan: AgentPlan | undefined): boolean {
   if (!plan) {
     return false;
   }
@@ -366,9 +368,8 @@ function hasBroadPlanSignal(plan: AgentPlan | undefined): boolean {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 
-  return plan.steps.length >= 3 ||
-    /(multiple|several|multi-file|varios|muitos|multiplos|mais de um|dependency|dependencia)/i
-      .test(planText);
+  return /(multiple|several|multi-file|varios|muitos|multiplos|mais de um|dependency|dependencia|arquivos|files)/i
+    .test(planText);
 }
 
 async function tryRunRootPlanningPass(

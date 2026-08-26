@@ -3,6 +3,7 @@ import {
   resolveConversationWorkflow,
   resolveRoutedIntent,
 } from "../core/conversationWorkflow";
+import { parseConversationModeHint } from "../core/conversationModeHints";
 
 suite("Conversation workflow", () => {
   test("routes repository tool requests to Agent in Auto mode", () => {
@@ -30,5 +31,14 @@ suite("Conversation workflow", () => {
     assert.strictEqual(resolveRoutedIntent("shadow", "agent"), "shadow");
     assert.strictEqual(resolveRoutedIntent("shadow", "review"), "shadow");
     assert.strictEqual(resolveConversationWorkflow("shadow", "shadow"), "shadow");
+  });
+
+  test("extracts shadow delivery hints before intent routing", () => {
+    const hint = parseConversationModeHint(
+      "Crie um botao reutilizavel. Modo shadwo",
+    );
+
+    assert.strictEqual(hint.mode, "shadow");
+    assert.strictEqual(hint.content, "Crie um botao reutilizavel.");
   });
 });

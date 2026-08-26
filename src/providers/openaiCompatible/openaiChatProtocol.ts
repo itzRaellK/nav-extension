@@ -5,16 +5,27 @@ import {
   AIMessage,
   AIToolCall,
 } from "../aiProvider";
+import { applyProviderRequestPolicy } from "../../core/modelRequestPolicy";
 
 export function buildOpenAIChatParams(
   model: string,
   maxTokens: number | undefined,
   requestOptions: Record<string, unknown>,
   request: AIChatRequest,
+  options: {
+    provider?: string;
+  } = {},
 ): OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming {
+  const effectiveRequestOptions = applyProviderRequestPolicy({
+    model,
+    requestOptions,
+    provider: options.provider,
+    latencyPreference: request.latencyPreference,
+  });
+
   return {
     model,
-    ...requestOptions,
+    ...effectiveRequestOptions,
     messages: request.messages.map(toOpenAIMessage),
     max_tokens: maxTokens,
     stream: false,

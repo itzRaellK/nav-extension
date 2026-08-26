@@ -1,5 +1,6 @@
 import { AIMessage, AIProvider } from "../../providers/aiProvider";
 import { getCurrentDatePrompt } from "../agent/agentPromptTime";
+import { stripModeHints } from "../conversationModeHints";
 import { getResponseLanguageInstruction } from "../responseLanguage";
 
 const MAX_SHADOW_FILES = 1;
@@ -37,10 +38,11 @@ export async function createShadowCodeDraft(
   provider: AIProvider,
   request: ShadowCodeRequest,
 ): Promise<ShadowCodeDraft> {
-  const contract = await createShadowRequestContract(provider, request);
+  const contract = createShadowRequestContract(request);
   const messages = buildShadowCodeMessages(request, contract);
   const response = await provider.chat({
     messages,
+    latencyPreference: "fast",
     signal: request.signal,
   });
 
@@ -54,6 +56,7 @@ export async function createShadowCodeDraft(
         response.content,
         error,
       ),
+      latencyPreference: "fast",
       signal: request.signal,
     });
 
@@ -69,16 +72,22 @@ export async function createShadowCodeDraft(
   }
 }
 
-export async function createShadowRequestContract(
-  provider: AIProvider,
+export function createShadowRequestContract(
   request: ShadowCodeRequest,
-): Promise<ShadowRequestContract> {
-  const response = await provider.chat({
-    messages: buildShadowContractMessages(request),
-    signal: request.signal,
-  });
+): ShadowRequestContract {
+  const goal = request.goal.trim();
+  const implementationGoal = stripShadowDeliveryWords(goal) || goal;
+  const constraints = extractLocalShadowConstraints(goal);
+  const nonGoals = explicitlyRequestsBrowserShadowDom(goal)
+    ? []
+    : ["Browser Shadow DOM, attachShadow, and shadowRoot implementations."];
 
-  return parseShadowRequestContract(response.content, request.goal);
+  return {
+    implementationGoal: implementationGoal.slice(0, 1_000),
+    constraints,
+    nonGoals,
+    deliveryModeNote: "Shadow Mode is read-only delivery; no workspace files are applied.",
+  };
 }
 
 export function buildShadowCodeMessages(
@@ -95,7 +104,7 @@ export function buildShadowCodeMessages(
       role: "system",
       content: [
         "You are Nav Shadow Mode inside VS Code.",
-        "Act as a senior developer and practical study companion.",
+        "Act as a senior developer and evidence-grounded study companion.",
         getCurrentDatePrompt(),
         getResponseLanguageInstruction(request.goal),
         "Generate one focused read-only study draft. Never claim files were edited, created, saved, applied, patched, or changed in the workspace.",
@@ -103,7 +112,10 @@ export function buildShadowCodeMessages(
         "Use explanatory comments for study, not decorative tutorial narration: explain why non-obvious lines, hooks, component types, props, or patterns exist.",
         "Avoid comments that merely restate obvious code, such as naming imports, assigning props, or saying that a component returns JSX.",
         "When repository context is present, mirror the existing stack, naming, imports, file boundaries, and code style.",
-        "If essential context is missing, state the assumption in guidance and still provide the best usable draft.",
+        "If essential context is missing, state the assumption in Guidance and still provide the best usable draft.",
+        "Tutor rule: every Guidance claim about framework, library, runtime, or API behavior must be grounded in the provided context or clearly labeled as an assumption.",
+        "Do not present external library behavior as fact when it is not evidenced by the request or repository context. Prefer 'Assumo...' over confident claims.",
+        "Keep Guidance audit-friendly: at most 3 bullets, focused on assumptions, integration points, and specific lines or choices in the draft.",
         "Write production-grade code for the detected stack, not tutorial-only code. Preserve native platform affordances, pass-through props/options, accessibility, error handling, loading/disabled states, cancellation/cleanup, and composition points when they apply.",
         "For reusable artifacts, expose the natural extension points a senior developer would expect: children/content slots, native attributes/options, className/style hooks, callbacks/events, dependency injection, or configuration objects as appropriate for the language/framework.",
         "Avoid brittle shortcuts: no placeholder-only output, no fake variants, no unused classes, no inline styles or hardcoded behavior unless requested or idiomatic for the stack, no narrow callback types when a native/event type exists, and no demo-only scaffolding unless the user asks for a demo.",
@@ -117,7 +129,7 @@ export function buildShadowCodeMessages(
         "Every code block that represents a file must include file=relative/path.ext in the opening fence.",
         "Do not escape code as a JSON string. Write normal fenced code blocks.",
         "Each file content must be complete enough to study or copy manually.",
-        "Use the Guidance section for where the code fits, why the chosen pattern works, and what the user should inspect next.",
+        "Use the Guidance section for assumptions, where the code fits, and what the user should inspect next. Avoid broad teaching notes unless grounded in context.",
         "The current Goal is authoritative. Do not reuse older assistant assumptions that conflict with the latest user request.",
         "Generate only the smallest coherent artifact needed to satisfy the user's request.",
         "Focus on one file per Shadow run. If several files could be useful, choose the single most important file and mention the omitted companion files in Guidance only when necessary.",
@@ -352,12 +364,29 @@ function extractMarkdownGuidance(prose: string): string[] {
 function createFallbackShadowRequestContract(
   request: ShadowCodeRequest,
 ): ShadowRequestContract {
-  return {
-    implementationGoal: request.goal.trim(),
-    constraints: [],
-    nonGoals: [],
-    deliveryModeNote: "Shadow Mode is read-only delivery; no workspace files are applied.",
-  };
+  return createShadowRequestContract(request);
+}
+
+function stripShadowDeliveryWords(goal: string): string {
+  return stripModeHints(goal);
+}
+
+function extractLocalShadowConstraints(goal: string): string[] {
+  const constraints = [
+    "Use the latest user message as the authoritative implementation scope.",
+  ];
+
+  if (/\b(?:apenas|somente|só|so|only|just)\b/i.test(goal)) {
+    constraints.push(
+      "Preserve the user's narrow scope; do not add unrequested companion files or demos.",
+    );
+  }
+
+  return constraints.slice(0, MAX_CONTRACT_ITEMS);
+}
+
+function explicitlyRequestsBrowserShadowDom(goal: string): boolean {
+  return /\b(?:shadow\s+dom|attachShadow|shadowRoot)\b/i.test(goal);
 }
 
 function sanitizeContractList(value: unknown): string[] {
@@ -382,7 +411,7 @@ function sanitizeGuidanceList(value: unknown): string[] {
     .filter((item): item is string => typeof item === "string")
     .map((item) => item.trim())
     .filter(Boolean)
-    .slice(0, 6)
+    .slice(0, 3)
     .map((item) => item.slice(0, 240));
 }
 

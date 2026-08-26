@@ -19,6 +19,10 @@ import {
   saveProviderApiKey,
 } from "../core/providerApiKeys";
 import { createNavBrainEmbeddingProvider } from "../core/navBrain/navBrainEmbeddingProfiles";
+import {
+  getFastProviderRequestDefaults,
+  mergeRequestOptionDefaults,
+} from "../core/modelRequestPolicy";
 
 const MODEL_CAPABILITIES: ModelCapability[] = [
   "chat",
@@ -410,6 +414,10 @@ async function addOpenAICompatibleModel(
     endpoint: endpoint.trim().replace(/\/$/, ""),
     apiKeySecretKey: secretKey,
     timeoutMs: Number(timeoutInput) * 1000,
+    requestOptions: mergeRequestOptionDefaults(
+      undefined,
+      getFastProviderRequestDefaults(provider, id.trim()),
+    ),
   };
 
   if (maxTokensInput.trim()) {
@@ -1027,6 +1035,7 @@ async function testSingleModel(
         content: "Reply only with: OK",
       },
     ],
+    latencyPreference: "fast",
     allowEmptyResponse: true,
   });
 }

@@ -58,6 +58,9 @@ export class OpenAICompatibleProvider implements AIProvider {
           this.modelProfile.maxTokens,
           this.modelProfile.requestOptions ?? {},
           request,
+          {
+            provider: this.modelProfile.provider,
+          },
         ),
         {
           signal: request.signal,

@@ -25,10 +25,11 @@ export class ShadowDocumentProvider implements vscode.TextDocumentContentProvide
     const uris = draft.files.map((file, index) =>
       this.prepareDocument(file, index)
     );
+    const existingShadowColumn = getExistingShadowViewColumn(uris);
     const anchor = getShadowAnchorEditor();
-    let targetColumn: vscode.ViewColumn | undefined;
+    let targetColumn: vscode.ViewColumn | undefined = existingShadowColumn;
 
-    if (anchor?.viewColumn) {
+    if (!targetColumn && anchor?.viewColumn) {
       await vscode.window.showTextDocument(anchor.document, {
         viewColumn: anchor.viewColumn,
         preview: false,
@@ -151,4 +152,36 @@ function getShadowAnchorEditor(): vscode.TextEditor | undefined {
   return vscode.window.visibleTextEditors.find(
     (editor) => editor.document.uri.scheme !== SHADOW_SCHEME,
   );
+}
+
+function getExistingShadowViewColumn(
+  uris: readonly vscode.Uri[],
+): vscode.ViewColumn | undefined {
+  const visibleShadowEditor = vscode.window.visibleTextEditors.find((editor) =>
+    isCurrentShadowUri(editor.document.uri, uris)
+  );
+
+  if (visibleShadowEditor?.viewColumn) {
+    return visibleShadowEditor.viewColumn;
+  }
+
+  return vscode.window.tabGroups.all.find((group) =>
+    group.tabs.some((tab) => isCurrentShadowTab(tab, uris))
+  )?.viewColumn;
+}
+
+function isCurrentShadowTab(
+  tab: vscode.Tab,
+  uris: readonly vscode.Uri[],
+): boolean {
+  return tab.input instanceof vscode.TabInputText &&
+    isCurrentShadowUri(tab.input.uri, uris);
+}
+
+function isCurrentShadowUri(
+  uri: vscode.Uri,
+  uris: readonly vscode.Uri[],
+): boolean {
+  return uri.scheme === SHADOW_SCHEME &&
+    uris.some((shadowUri) => shadowUri.toString() === uri.toString());
 }
