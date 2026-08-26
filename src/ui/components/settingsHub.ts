@@ -509,6 +509,16 @@ export function renderSettingsHub(): string {
                   <input id="model-editor-original-id" type="hidden" />
                   <input id="model-editor-original-provider" type="hidden" />
 
+                  <label class="settings-context-toggle">
+                    <input
+                      id="model-editor-enabled"
+                      name="enabled"
+                      type="checkbox"
+                      checked
+                    />
+                    Enabled for routing
+                  </label>
+
                   <div class="settings-form-grid">
                     <label>
                       Provider

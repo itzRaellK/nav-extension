@@ -78,6 +78,47 @@ suite("Model router", () => {
     );
   });
 
+  test("skips unavailable models during routing", () => {
+    const route = new ModelRouter().route(
+      "agent",
+      [
+        {
+          id: "disabled-agent",
+          label: "Disabled Agent",
+          provider: "openai",
+          capabilities: ["chat", "agent", "tool-use"],
+          status: "unavailable",
+        },
+        {
+          id: "enabled-agent",
+          label: "Enabled Agent",
+          provider: "openai",
+          capabilities: ["chat", "agent", "tool-use"],
+        },
+      ],
+      undefined,
+      "cloud",
+    );
+
+    assert.strictEqual(route.profile.id, "enabled-agent");
+    assert.throws(
+      () => new ModelRouter().route(
+        "agent",
+        [
+          {
+            id: "disabled-agent",
+            label: "Disabled Agent",
+            provider: "openai",
+            capabilities: ["chat", "agent", "tool-use"],
+            status: "unavailable",
+          },
+        ],
+        { id: "disabled-agent", provider: "openai" },
+      ),
+      /unavailable for agent/,
+    );
+  });
+
   test("expands explicitly selected models only to same-provider fallbacks", () => {
     const routes = new ModelRouter().routes(
       "agent",

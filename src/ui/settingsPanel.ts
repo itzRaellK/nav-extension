@@ -73,6 +73,7 @@ type SettingsAction =
   | "addModel"
   | "editModel"
   | "removeModel"
+  | "toggleModelStatus"
   | "testModels"
   | "setProviderApiKey"
   | "setNvidiaApiKey"
@@ -93,6 +94,7 @@ interface EditableModelPayload {
   endpoint?: string;
   apiKey?: string;
   capabilities: ModelCapability[];
+  status?: "available" | "unavailable";
   timeoutSeconds?: number;
   contextWindow?: number;
   maxTokens?: number;
@@ -336,7 +338,7 @@ export class SettingsPanel {
       label: payload.label.trim() || id,
       provider,
       capabilities: payload.capabilities,
-      status: "available",
+      status: payload.status === "unavailable" ? "unavailable" : "available",
       endpoint:
         endpoint ||
         (provider === "ollama" ? "http://localhost:11434" : undefined),
@@ -376,6 +378,7 @@ export class SettingsPanel {
       addModel: "nav.addModel",
       editModel: "nav.editModel",
       removeModel: "nav.removeModel",
+      toggleModelStatus: "nav.toggleModelStatus",
       testModels: "nav.testModels",
       setProviderApiKey: "nav.setProviderApiKey",
       setNvidiaApiKey: "nav.setNvidiaApiKey",

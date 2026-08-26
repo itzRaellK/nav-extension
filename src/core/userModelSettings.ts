@@ -58,6 +58,35 @@ export async function removeConfiguredModelProfile(
   );
 }
 
+export async function setConfiguredModelProfileStatus(
+  profile: Pick<UserModelProfile, "id" | "provider">,
+  status: UserModelProfile["status"],
+): Promise<UserModelProfile | undefined> {
+  const profiles = getConfiguredModelProfiles();
+  let updatedProfile: UserModelProfile | undefined;
+  const nextProfiles = profiles.map((candidate) => {
+    if (
+      candidate.provider !== profile.provider ||
+      candidate.id !== profile.id
+    ) {
+      return candidate;
+    }
+
+    updatedProfile = {
+      ...candidate,
+      status,
+    };
+    return updatedProfile;
+  });
+
+  if (!updatedProfile) {
+    return undefined;
+  }
+
+  await saveConfiguredModelProfiles(nextProfiles);
+  return updatedProfile;
+}
+
 function isUsableModelProfile(value: unknown): value is UserModelProfile {
   if (!value || typeof value !== "object") {
     return false;

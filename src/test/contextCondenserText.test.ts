@@ -447,6 +447,19 @@ suite("Context condenser text", () => {
     assert.match(html, /id="context-settings-max-output"/);
   });
 
+  test("renders model enable controls in settings", () => {
+    const html = renderSettingsHub();
+    const script = renderSettingsPanelScript();
+    const chatScript = renderChatInputScript();
+
+    assert.match(html, /id="model-editor-enabled"/);
+    assert.match(script, /toggleModelStatus/);
+    assert.match(script, /skipped by routing/);
+    assert.match(script, /modelEditorEnabled\.checked/);
+    assert.match(chatScript, /toggleModelStatus/);
+    assert.match(chatScript, /settings-model--disabled/);
+  });
+
   test("renders the dedicated agent controls", () => {
     const html = renderSettingsHub();
 

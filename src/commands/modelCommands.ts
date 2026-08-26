@@ -11,6 +11,7 @@ import {
   getConfiguredModelProfiles,
   removeConfiguredModelProfile,
   saveConfiguredModelProfiles,
+  setConfiguredModelProfileStatus,
   UserModelProfile,
 } from "../core/userModelSettings";
 import { createAIProvider } from "../providers/providerFactory";
@@ -56,6 +57,10 @@ export function registerModelCommands(
     vscode.commands.registerCommand(
       "nav.removeModel",
       (target?: ModelCommandTarget) => removeModel(secretStorage, target),
+    ),
+    vscode.commands.registerCommand(
+      "nav.toggleModelStatus",
+      (target?: ModelCommandTarget) => toggleModelStatus(target),
     ),
     vscode.commands.registerCommand("nav.testOllama", testOllamaConnection),
     vscode.commands.registerCommand("nav.testModels", () =>
@@ -569,6 +574,13 @@ async function editModel(
   const action = await vscode.window.showQuickPick(
     [
       {
+        label: "Status",
+        description:
+          (selected.profile.status ?? "available") === "available"
+            ? "Enabled for routing"
+            : "Disabled and kept configured",
+      },
+      {
         label: "Endpoint",
         description: selected.profile.endpoint || "No endpoint configured",
       },
@@ -611,6 +623,36 @@ async function editModel(
   }
 
   const updatedProfile = { ...selected.profile };
+
+  if (action.label === "Status") {
+    const enabled =
+      (updatedProfile.status ?? "available") === "available";
+    const next = await vscode.window.showQuickPick(
+      [
+        {
+          label: "Enabled",
+          description: "Use this model for matching Nav routes",
+          status: "available" as const,
+          picked: enabled,
+        },
+        {
+          label: "Disabled",
+          description: "Keep this model configured but skip it in routing",
+          status: "unavailable" as const,
+          picked: !enabled,
+        },
+      ],
+      {
+        placeHolder: "Choose model status",
+      },
+    );
+
+    if (!next) {
+      return;
+    }
+
+    updatedProfile.status = next.status;
+  }
 
   if (action.label === "Endpoint") {
     const endpoint = await vscode.window.showInputBox({
@@ -794,6 +836,43 @@ async function removeModel(
   vscode.window.showInformationMessage(`Nav model removed: ${selected.label}`);
 }
 
+async function toggleModelStatus(target?: ModelCommandTarget): Promise<void> {
+  const profiles = getConfiguredModelProfiles();
+
+  if (!profiles.length) {
+    vscode.window.showInformationMessage("No Nav models configured.");
+    return;
+  }
+
+  const selected =
+    getTargetConfiguredModel(profiles, target) ??
+    (await pickConfiguredModel(profiles, "Choose a model to enable or disable"));
+
+  if (!selected) {
+    return;
+  }
+
+  const currentStatus = selected.profile.status ?? "available";
+  const nextStatus = currentStatus === "available"
+    ? "unavailable"
+    : "available";
+  const updated = await setConfiguredModelProfileStatus(
+    selected.profile,
+    nextStatus,
+  );
+
+  if (!updated) {
+    vscode.window.showWarningMessage("Nav model was not found.");
+    return;
+  }
+
+  vscode.window.showInformationMessage(
+    nextStatus === "available"
+      ? `Nav model enabled: ${updated.label}`
+      : `Nav model disabled: ${updated.label}`,
+  );
+}
+
 async function testConfiguredModels(
   secretStorage: SecretStorage,
 ): Promise<void> {
@@ -915,6 +994,9 @@ async function pickConfiguredModel(
       description: profile.id,
       detail: [
         profile.provider,
+        (profile.status ?? "available") === "available"
+          ? "enabled"
+          : "disabled",
         profile.endpoint,
         profile.capabilities.join(", "),
       ]

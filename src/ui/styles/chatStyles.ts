@@ -1686,6 +1686,10 @@ export function renderChatStyles(): string {
                 padding: 7px 9px;
             }
 
+            .settings-model--disabled {
+                border-style: dashed;
+            }
+
             .settings-model__main {
                 min-width: 0;
                 flex: 1 1 auto;
@@ -1715,6 +1719,17 @@ export function renderChatStyles(): string {
                 background: var(--vscode-badge-background);
                 font-size: 10px;
                 line-height: 1.1;
+            }
+
+            .settings-model--disabled .settings-model__header strong,
+            .settings-model--disabled .settings-meta,
+            .settings-model--disabled .settings-tags span {
+                color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground));
+            }
+
+            .settings-model--disabled .settings-model__status {
+                color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground));
+                background: var(--vscode-input-background);
             }
 
             .settings-model__side {

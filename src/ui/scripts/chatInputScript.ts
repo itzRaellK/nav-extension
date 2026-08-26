@@ -1869,8 +1869,10 @@ export function renderChatInputScript(): string {
                 }
 
                 for (const model of data.models) {
+                    const isEnabled = (model.status || 'available') === 'available';
                     const item = document.createElement('article');
                     item.className = 'settings-model';
+                    item.classList.toggle('settings-model--disabled', !isEnabled);
                     item.dataset.provider = model.provider;
                     item.dataset.modelId = model.id;
 
@@ -1880,14 +1882,19 @@ export function renderChatInputScript(): string {
                     const title = document.createElement('strong');
                     title.textContent = model.label;
 
-                    header.append(title);
+                    const status = document.createElement('span');
+                    status.className = 'settings-model__status';
+                    status.textContent = isEnabled ? 'enabled' : 'disabled';
+
+                    header.append(title, status);
 
                     const meta = document.createElement('div');
                     meta.className = 'settings-meta';
                     meta.textContent = [
                         model.id,
                         model.endpoint,
-                        model.hasApiKey ? 'key stored' : undefined
+                        model.hasApiKey ? 'key stored' : undefined,
+                        !isEnabled ? 'skipped by routing' : undefined
                     ].filter(Boolean).join(' - ');
 
                     const capabilities = document.createElement('div');
@@ -1916,6 +1923,20 @@ export function renderChatInputScript(): string {
                     editButton.setAttribute('data-model-provider', model.provider);
                     editButton.innerHTML = '<span class="codicon codicon-edit"></span>';
 
+                    const toggleButton = document.createElement('button');
+                    toggleButton.type = 'button';
+                    toggleButton.title = isEnabled ? 'Disable model' : 'Enable model';
+                    toggleButton.setAttribute(
+                        'aria-label',
+                        isEnabled ? 'Disable model' : 'Enable model'
+                    );
+                    toggleButton.setAttribute('data-settings-action', 'toggleModelStatus');
+                    toggleButton.setAttribute('data-model-id', model.id);
+                    toggleButton.setAttribute('data-model-provider', model.provider);
+                    toggleButton.innerHTML = '<span class="codicon ' +
+                        (isEnabled ? 'codicon-eye-closed' : 'codicon-eye') +
+                        '"></span>';
+
                     const removeButton = document.createElement('button');
                     removeButton.type = 'button';
                     removeButton.title = 'Remove model';
@@ -1925,7 +1946,7 @@ export function renderChatInputScript(): string {
                     removeButton.setAttribute('data-model-provider', model.provider);
                     removeButton.innerHTML = '<span class="codicon codicon-trash"></span>';
 
-                    actions.append(editButton, removeButton);
+                    actions.append(toggleButton, editButton, removeButton);
                     item.append(header, meta, capabilities, actions);
                     settingsModelList.append(item);
                 }
@@ -1958,7 +1979,8 @@ export function renderChatInputScript(): string {
 
             function renderContextSettings(context, models) {
                 const contextModels = models.filter(
-                    (model) => model.capabilities.includes('context')
+                    (model) => (model.status || 'available') === 'available' &&
+                        model.capabilities.includes('context')
                 );
                 const selectOptions = [{
                     value: '',

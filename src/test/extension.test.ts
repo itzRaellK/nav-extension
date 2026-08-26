@@ -19,6 +19,7 @@ suite("Extension activation", () => {
       "nav.undoLastAgentRun",
       "nav.openSettings",
       "nav.addModel",
+      "nav.toggleModelStatus",
       "nav.testModels",
       "nav.setProviderApiKey",
       "nav.navBrainStatus",

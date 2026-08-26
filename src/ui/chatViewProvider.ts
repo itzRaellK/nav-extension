@@ -184,6 +184,7 @@ type SettingsAction =
   | "addModel"
   | "editModel"
   | "removeModel"
+  | "toggleModelStatus"
   | "testModels"
   | "setProviderApiKey"
   | "setNvidiaApiKey"
@@ -1663,6 +1664,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       addModel: "nav.addModel",
       editModel: "nav.editModel",
       removeModel: "nav.removeModel",
+      toggleModelStatus: "nav.toggleModelStatus",
       testModels: "nav.testModels",
       setProviderApiKey: "nav.setProviderApiKey",
       setNvidiaApiKey: "nav.setNvidiaApiKey",

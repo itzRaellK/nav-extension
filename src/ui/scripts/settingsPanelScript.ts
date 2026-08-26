@@ -51,6 +51,7 @@ export function renderSettingsPanelScript(): string {
             const modelEditorLabel = document.getElementById('model-editor-label');
             const modelEditorEndpoint = document.getElementById('model-editor-endpoint');
             const modelEditorApiKey = document.getElementById('model-editor-api-key');
+            const modelEditorEnabled = document.getElementById('model-editor-enabled');
             const modelEditorTimeout = document.getElementById('model-editor-timeout');
             const modelEditorContextWindow = document.getElementById('model-editor-context-window');
             const modelEditorMaxTokens = document.getElementById('model-editor-max-tokens');
@@ -190,8 +191,10 @@ export function renderSettingsPanelScript(): string {
                 }
 
                 for (const model of data.models) {
+                    const isEnabled = (model.status || 'available') === 'available';
                     const item = document.createElement('article');
                     item.className = 'settings-model settings-model--compact';
+                    item.classList.toggle('settings-model--disabled', !isEnabled);
 
                     const main = document.createElement('div');
                     main.className = 'settings-model__main';
@@ -202,7 +205,11 @@ export function renderSettingsPanelScript(): string {
                     const title = document.createElement('strong');
                     title.textContent = model.label;
 
-                    header.append(title);
+                    const status = document.createElement('span');
+                    status.className = 'settings-model__status';
+                    status.textContent = isEnabled ? 'enabled' : 'disabled';
+
+                    header.append(title, status);
 
                     const meta = document.createElement('div');
                     meta.className = 'settings-meta';
@@ -211,7 +218,8 @@ export function renderSettingsPanelScript(): string {
                         model.endpoint,
                         model.contextWindow ? 'ctx ' + model.contextWindow : undefined,
                         model.maxTokens ? 'out ' + model.maxTokens : undefined,
-                        model.hasApiKey ? 'key stored' : undefined
+                        model.hasApiKey ? 'key stored' : undefined,
+                        !isEnabled ? 'skipped by routing' : undefined
                     ].filter(Boolean).join(' - ');
 
                     const capabilities = document.createElement('div');
@@ -242,6 +250,20 @@ export function renderSettingsPanelScript(): string {
                     editButton.setAttribute('data-model-provider', model.provider);
                     editButton.innerHTML = '<span class="codicon codicon-edit"></span>';
 
+                    const toggleButton = document.createElement('button');
+                    toggleButton.type = 'button';
+                    toggleButton.title = isEnabled ? 'Disable model' : 'Enable model';
+                    toggleButton.setAttribute(
+                        'aria-label',
+                        isEnabled ? 'Disable model' : 'Enable model'
+                    );
+                    toggleButton.setAttribute('data-settings-action', 'toggleModelStatus');
+                    toggleButton.setAttribute('data-model-id', model.id);
+                    toggleButton.setAttribute('data-model-provider', model.provider);
+                    toggleButton.innerHTML = '<span class="codicon ' +
+                        (isEnabled ? 'codicon-eye-closed' : 'codicon-eye') +
+                        '"></span>';
+
                     const removeButton = document.createElement('button');
                     removeButton.type = 'button';
                     removeButton.title = 'Remove model';
@@ -251,7 +273,7 @@ export function renderSettingsPanelScript(): string {
                     removeButton.setAttribute('data-model-provider', model.provider);
                     removeButton.innerHTML = '<span class="codicon codicon-trash"></span>';
 
-                    actions.append(editButton, removeButton);
+                    actions.append(toggleButton, editButton, removeButton);
                     item.append(main, actions);
                     settingsModelList.append(item);
                 }
@@ -285,7 +307,8 @@ export function renderSettingsPanelScript(): string {
 
             function renderContextSettings(context, models) {
                 const contextModels = models.filter(
-                    (model) => model.capabilities.includes('context')
+                    (model) => (model.status || 'available') === 'available' &&
+                        model.capabilities.includes('context')
                 );
                 const selectOptions = [{
                     value: '',
@@ -422,6 +445,7 @@ export function renderSettingsPanelScript(): string {
                     model?.provider === 'ollama' ? 'http://localhost:11434' : ''
                 );
                 modelEditorApiKey.value = '';
+                modelEditorEnabled.checked = (model?.status || 'available') === 'available';
                 modelEditorTimeout.value = model?.timeoutMs
                     ? String(Math.round(model.timeoutMs / 1000))
                     : '';
@@ -690,6 +714,7 @@ export function renderSettingsPanelScript(): string {
                         endpoint: modelEditorEndpoint.value,
                         apiKey: modelEditorApiKey.value,
                         capabilities,
+                        status: modelEditorEnabled.checked ? 'available' : 'unavailable',
                         timeoutSeconds: modelEditorTimeout.value
                             ? Number(modelEditorTimeout.value)
                             : undefined,

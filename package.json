@@ -76,6 +76,11 @@
         "icon": "$(trash)"
       },
       {
+        "command": "nav.toggleModelStatus",
+        "title": "Nav: Enable/Disable Model",
+        "icon": "$(eye)"
+      },
+      {
         "command": "nav.editModel",
         "title": "Nav: Edit Model",
         "icon": "$(edit)"
