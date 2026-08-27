@@ -2,6 +2,8 @@ import * as assert from "assert";
 import OpenAI from "openai";
 import {
   buildOpenAIChatParams,
+  describeOpenAIChatCompletion,
+  getOpenAIChatFinishReason,
   parseOpenAIChatResponse,
 } from "../providers/openaiCompatible/openaiChatProtocol";
 
@@ -116,5 +118,37 @@ suite("OpenAI-compatible native tool protocol", () => {
         input: { path: "src/extension.ts" },
       },
     ]);
+  });
+
+  test("describes empty compatible provider responses", () => {
+    const completion = {
+      id: "completion-empty",
+      object: "chat.completion",
+      created: 1,
+      model: "deepseek-v4-pro",
+      choices: [
+        {
+          index: 0,
+          finish_reason: "length",
+          logprobs: null,
+          message: {
+            role: "assistant",
+            content: null,
+            refusal: null,
+            annotations: [],
+            reasoning_content: "internal reasoning tokens",
+          },
+        },
+      ],
+      usage: undefined,
+    } as unknown as OpenAI.Chat.Completions.ChatCompletion;
+
+    assert.strictEqual(getOpenAIChatFinishReason(completion), "length");
+    assert.match(describeOpenAIChatCompletion(completion), /finish_reason=length/);
+    assert.match(describeOpenAIChatCompletion(completion), /content_chars=0/);
+    assert.match(
+      describeOpenAIChatCompletion(completion),
+      /reasoning_content_chars=25/,
+    );
   });
 });

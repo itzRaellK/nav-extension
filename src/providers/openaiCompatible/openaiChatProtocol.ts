@@ -46,6 +46,34 @@ export function buildOpenAIChatParams(
   } as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming;
 }
 
+export function describeOpenAIChatCompletion(
+  completion: OpenAI.Chat.Completions.ChatCompletion,
+): string {
+  const choice = completion.choices[0];
+  const message = choice?.message;
+  const content = typeof message?.content === "string" ? message.content : "";
+  const reasoningContent = getReasoningContent(message);
+  const parts = [
+    choice?.finish_reason ? "finish_reason=" + choice.finish_reason : undefined,
+    message ? "message=yes" : "message=no",
+    "content_chars=" + content.length,
+    reasoningContent !== undefined
+      ? "reasoning_content_chars=" + reasoningContent.length
+      : undefined,
+    message?.tool_calls?.length
+      ? "tool_calls=" + message.tool_calls.length
+      : undefined,
+  ].filter((part): part is string => Boolean(part));
+
+  return parts.join(", ") || "no completion details";
+}
+
+export function getOpenAIChatFinishReason(
+  completion: OpenAI.Chat.Completions.ChatCompletion,
+): string | undefined {
+  return completion.choices[0]?.finish_reason ?? undefined;
+}
+
 export function parseOpenAIChatResponse(
   completion: OpenAI.Chat.Completions.ChatCompletion,
 ): AIChatResponse {
@@ -70,6 +98,15 @@ export function parseOpenAIChatResponse(
     content: message?.content ?? "",
     toolCalls: toolCalls?.length ? toolCalls : undefined,
   };
+}
+
+function getReasoningContent(
+  message: OpenAI.Chat.Completions.ChatCompletionMessage | undefined,
+): string | undefined {
+  const value = (message as { reasoning_content?: unknown } | undefined)
+    ?.reasoning_content;
+
+  return typeof value === "string" ? value : undefined;
 }
 
 function toOpenAIMessage(

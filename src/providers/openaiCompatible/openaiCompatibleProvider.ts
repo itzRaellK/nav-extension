@@ -11,6 +11,8 @@ import {
 import { ModelProfile } from "../../core/modelRegistry";
 import {
   buildOpenAIChatParams,
+  describeOpenAIChatCompletion,
+  getOpenAIChatFinishReason,
   parseOpenAIChatResponse,
 } from "./openaiChatProtocol";
 
@@ -96,9 +98,23 @@ export class OpenAICompatibleProvider implements AIProvider {
     }
 
     if (!response.content && !response.toolCalls?.length) {
+      const finishReason = getOpenAIChatFinishReason(completion);
+      const debugSummary = describeOpenAIChatCompletion(completion);
+
+      if (finishReason === "insufficient_system_resource") {
+        throw createAIProviderError({
+          category: "overloaded",
+          message:
+            `${this.modelProfile.label} returned no visible content because the provider reported insufficient system resources (${debugSummary}).`,
+          provider: this.modelProfile.provider,
+          model: this.modelProfile.id,
+        });
+      }
+
       throw createAIProviderError({
         category: "empty_response",
-        message: `${this.modelProfile.label} returned an empty response.`,
+        message:
+          `${this.modelProfile.label} returned an empty visible response (${debugSummary}).`,
         provider: this.modelProfile.provider,
         model: this.modelProfile.id,
       });

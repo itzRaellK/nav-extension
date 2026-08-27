@@ -27,6 +27,13 @@ export function renderSettingsPanelScript(): string {
             const agentSettingsDefaultAutonomySelect = document.getElementById('agent-settings-default-autonomy-select');
             const agentSettingsRequireApproval = document.getElementById('agent-settings-require-approval');
             const agentSettingsVscodeLmTools = document.getElementById('agent-settings-vscode-lm-tools');
+            const agentSettingsWebEnabled = document.getElementById('agent-settings-web-enabled');
+            const agentSettingsWebAllowedHosts = document.getElementById('agent-settings-web-allowed-hosts');
+            const agentSettingsWebBlockedHosts = document.getElementById('agent-settings-web-blocked-hosts');
+            const agentSettingsWebTimeout = document.getElementById('agent-settings-web-timeout');
+            const agentSettingsWebMaxResponse = document.getElementById('agent-settings-web-max-response');
+            const agentSettingsWebMaxObservation = document.getElementById('agent-settings-web-max-observation');
+            const agentSettingsWebMaxResults = document.getElementById('agent-settings-web-max-results');
             const agentSettingsTerminalCommands = document.getElementById('agent-settings-terminal-commands');
             const agentSettingsPackageScripts = document.getElementById('agent-settings-package-scripts');
             const agentSettingsVerifyDiff = document.getElementById('agent-settings-verify-diff');
@@ -402,6 +409,23 @@ export function renderSettingsPanelScript(): string {
                     Boolean(agent.commands?.requireApprovalForUnlistedCommands);
                 agentSettingsVscodeLmTools.checked =
                     Boolean(agent.enableVscodeLmTools);
+                agentSettingsWebEnabled.checked = Boolean(agent.web?.enabled);
+                agentSettingsWebAllowedHosts.value =
+                    (agent.web?.allowedHosts || []).join('\\n');
+                agentSettingsWebBlockedHosts.value =
+                    (agent.web?.blockedHosts || []).join('\\n');
+                agentSettingsWebTimeout.value = agent.web?.timeoutMs
+                    ? String(Math.round(agent.web.timeoutMs / 1000))
+                    : '15';
+                agentSettingsWebMaxResponse.value = agent.web?.maxResponseBytes
+                    ? String(agent.web.maxResponseBytes)
+                    : '1000000';
+                agentSettingsWebMaxObservation.value = agent.web?.maxObservationChars
+                    ? String(agent.web.maxObservationChars)
+                    : '12000';
+                agentSettingsWebMaxResults.value = agent.web?.maxSearchResults
+                    ? String(agent.web.maxSearchResults)
+                    : '5';
                 agentSettingsTerminalCommands.value =
                     (agent.commands?.autoApproveTerminalCommands || []).join('\\n');
                 agentSettingsPackageScripts.value =
@@ -772,6 +796,19 @@ export function renderSettingsPanelScript(): string {
                     settings: {
                         defaultAutonomy,
                         enableVscodeLmTools: agentSettingsVscodeLmTools.checked,
+                        web: {
+                            enabled: agentSettingsWebEnabled.checked,
+                            allowedHosts: readMultilineList(
+                                agentSettingsWebAllowedHosts.value
+                            ),
+                            blockedHosts: readMultilineList(
+                                agentSettingsWebBlockedHosts.value
+                            ),
+                            timeoutMs: Number(agentSettingsWebTimeout.value) * 1000,
+                            maxResponseBytes: Number(agentSettingsWebMaxResponse.value),
+                            maxObservationChars: Number(agentSettingsWebMaxObservation.value),
+                            maxSearchResults: Number(agentSettingsWebMaxResults.value)
+                        },
                         commands: {
                             autoApproveTerminalCommands: readMultilineList(
                                 agentSettingsTerminalCommands.value

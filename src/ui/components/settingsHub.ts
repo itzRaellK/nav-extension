@@ -255,6 +255,75 @@ export function renderSettingsHub(): string {
                           Expose VS Code LM tools
                         </label>
 
+                        <label class="settings-context-toggle">
+                          <input
+                            id="agent-settings-web-enabled"
+                            type="checkbox"
+                          />
+                          Enable web docs tools
+                        </label>
+
+                        <label>
+                          Web allowed hosts
+                          <textarea
+                            id="agent-settings-web-allowed-hosts"
+                            rows="3"
+                            spellcheck="false"
+                            placeholder="react.dev&#10;nextjs.org"
+                          ></textarea>
+                        </label>
+
+                        <label>
+                          Web blocked hosts
+                          <textarea
+                            id="agent-settings-web-blocked-hosts"
+                            rows="3"
+                            spellcheck="false"
+                            placeholder="example.internal"
+                          ></textarea>
+                        </label>
+
+                        <label>
+                          Web timeout seconds
+                          <input
+                            id="agent-settings-web-timeout"
+                            type="number"
+                            min="1"
+                            placeholder="15"
+                          />
+                        </label>
+
+                        <label>
+                          Web max response bytes
+                          <input
+                            id="agent-settings-web-max-response"
+                            type="number"
+                            min="10000"
+                            placeholder="1000000"
+                          />
+                        </label>
+
+                        <label>
+                          Web max observation chars
+                          <input
+                            id="agent-settings-web-max-observation"
+                            type="number"
+                            min="500"
+                            placeholder="12000"
+                          />
+                        </label>
+
+                        <label>
+                          Web search results
+                          <input
+                            id="agent-settings-web-max-results"
+                            type="number"
+                            min="1"
+                            max="10"
+                            placeholder="5"
+                          />
+                        </label>
+
                         <label>
                           Terminal allowlist
                           <textarea

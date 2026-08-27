@@ -19,7 +19,8 @@ export type AgentToolObservationKind =
   | "diagnostics"
   | "stdout"
   | "preview"
-  | "plan";
+  | "plan"
+  | "web";
 
 export interface AgentToolEffects {
   files?: "none" | "read" | "write" | "delete" | "rename";

@@ -94,6 +94,7 @@ import {
 import { createTerminalTools } from "../core/agent/tools/terminalTools";
 import { createTestTools } from "../core/agent/tools/testTools";
 import { createVscodeLanguageModelTools } from "../core/agent/tools/vscodeLanguageModelToolAdapter";
+import { createWebTools } from "../core/agent/tools/webTools";
 import { createWorkspaceReadTools } from "../core/agent/tools/workspaceReadTools";
 import {
   createVsCodeWorkspacePatchHost,
@@ -121,6 +122,10 @@ import {
   createShadowCodeDraft,
   ShadowCodeDraft,
 } from "../core/shadow/shadowRunner";
+import {
+  createShadowWebContext,
+  shouldRequestExternalDocumentation,
+} from "../core/shadow/shadowWebContext";
 
 type ChatMessage = AIMessage & {
   attachments?: WorkspaceAttachment[];
@@ -707,7 +712,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       contextCacheHit = Boolean(contextPreparation.cacheHit);
       const translatedContext = preparedContext?.translatedContext ??
         this.translatedContext;
-      const modelContext = [
+      let modelContext = [
         translatedContext
           ? formatTranslatedContext(translatedContext)
           : undefined,
@@ -750,6 +755,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           ...createGitTools(),
           ...createDiagnosticsTools(),
           ...createBrowserTools(),
+          ...(agentSettings.web.enabled
+            ? createWebTools(agentSettings.web)
+            : []),
           ...(agentSettings.enableVscodeLmTools
             ? createVscodeLanguageModelTools()
             : []),
@@ -821,6 +829,44 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         responseContent = agentOutput.responseContent;
         agentRunHistory = agentOutput.history;
       } else if (workflow === "shadow") {
+        if (shouldRequestExternalDocumentation(workflowContent)) {
+          await startActivity("retrieval", "Buscando documentacao externa...");
+          const agentSettings = getAgentSettings();
+          let approvalSequence = 0;
+          const shadowWebContext = await performanceTrace.measure(
+            "retrieval",
+            () => createShadowWebContext({
+              goal: workflowContent,
+              policy: agentSettings.web,
+              runId: activityRunId,
+              signal: abortController.signal,
+              requestApproval: (prompt) => {
+                approvalSequence += 1;
+                return this.requestAgentApproval({
+                  ...prompt,
+                  id: `${activityRunId}-shadow-web-${approvalSequence}`,
+                  runId: activityRunId,
+                }, abortController.signal);
+              },
+            }),
+          );
+
+          modelContext = [
+            modelContext,
+            shadowWebContext
+              ? `Shadow external documentation context:\n${shadowWebContext}`
+              : undefined,
+          ]
+            .filter((value): value is string => Boolean(value))
+            .join("\n\n") || undefined;
+          await finishActivity(
+            "completed",
+            shadowWebContext
+              ? "Documentacao externa anexada ao Shadow"
+              : "Sem documentacao externa adicional",
+          );
+        }
+
         let draft: ShadowCodeDraft | undefined;
         let shadowDurationMs = 0;
         let lastShadowError: unknown;
@@ -2054,4 +2100,3 @@ function formatDurationMs(durationMs: number): string {
 
   return `${(durationMs / 1_000).toFixed(1)}s`;
 }
-

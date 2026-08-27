@@ -275,6 +275,52 @@
           "default": false,
           "markdownDescription": "Expose external VS Code Language Model tools, including MCP-backed tools when available, through Nav's agent tool registry. Disabled by default so only Nav's native tools are available unless explicitly enabled."
         },
+        "nav.agent.web.enabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Expose web.search and web.fetch to Nav agent runs. Network calls still require per-call approval and are blocked for localhost/private hosts."
+        },
+        "nav.agent.web.allowedHosts": {
+          "type": "array",
+          "default": [],
+          "markdownDescription": "Optional host allowlist for Nav web tools. Empty allows public HTTPS hosts except blocked hosts. Supports parent hosts such as react.dev matching subdomains.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nav.agent.web.blockedHosts": {
+          "type": "array",
+          "default": [],
+          "markdownDescription": "Additional host blocklist for Nav web tools.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nav.agent.web.timeoutMs": {
+          "type": "number",
+          "default": 15000,
+          "minimum": 1000,
+          "markdownDescription": "Network timeout in milliseconds for web.search and web.fetch."
+        },
+        "nav.agent.web.maxResponseBytes": {
+          "type": "number",
+          "default": 1000000,
+          "minimum": 10000,
+          "markdownDescription": "Maximum downloaded response size in bytes for Nav web tools."
+        },
+        "nav.agent.web.maxObservationChars": {
+          "type": "number",
+          "default": 12000,
+          "minimum": 500,
+          "markdownDescription": "Maximum cleaned characters returned from one web.fetch observation."
+        },
+        "nav.agent.web.maxSearchResults": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "maximum": 10,
+          "markdownDescription": "Maximum web.search results returned to the model."
+        },
         "nav.agent.commands.autoApprovePackageScripts": {
           "type": "array",
           "default": [
