@@ -64,6 +64,7 @@ Rules:
 ### Diagnostics
 
 - [`diagnostics/agent-model-matrix.md`](diagnostics/agent-model-matrix.md): local/cloud model behavior in agent loops.
+- [`diagnostics/llm-para-testar.md`](diagnostics/llm-para-testar.md): model candidates, research notes and recommended tutor/coder trials.
 - [`diagnostics/context-pipeline.md`](diagnostics/context-pipeline.md): context pipeline latency and recommendations.
 - [`diagnostics/performance-quality.md`](diagnostics/performance-quality.md): performance, quality and observability plan.
 

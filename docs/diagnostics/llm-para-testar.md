@@ -1,13 +1,75 @@
 # LLMs Para Testar
 
 Status: notes
-Updated: 2026-08-25
+Updated: 2026-08-27
 
 ## Contexto
 
 Depois do smoke local, `qwen3:4b` foi o melhor candidato leve observado: rodou com contexto 8192, ficou 100% GPU, usou cerca de 3.9 GB carregado e completou o fluxo `workspace.readFile -> workspace.planChanges -> workspace.applyPatch` em uma edicao simples de um arquivo.
 
 O objetivo dos proximos testes e encontrar modelos que mantenham boa disciplina de ferramenta, caibam 100% na GPU e funcionem bem dentro da arquitetura de subtarefas da Nav.
+
+## Pesquisa 2026-08-27: Professor de Programacao Geral
+
+Pergunta: qual LLM usar como "professor" para estudo de programacao geral, cobrindo o maximo possivel de stacks, frameworks e estilos de projeto.
+
+Conclusao curta: usar `gpt-5.6` como candidato premium padrao para `shadow`, `coder`, `review` e estudo guiado. Na API da OpenAI, o alias `gpt-5.6` aponta para `gpt-5.6-sol`; a documentacao oficial recomenda GPT-5.6 Sol para raciocinio complexo e coding, e o guia de code generation recomenda comecar por `gpt-5.6` para a maioria das tarefas de codigo porque combina trabalho geral, coding, leitura de requisitos, docs e workflows amplos em um unico modelo.
+
+Configuracao inicial recomendada para Nav:
+
+```json
+{
+  "id": "gpt-5.6",
+  "label": "GPT-5.6 Tutor",
+  "provider": "openai",
+  "endpoint": "https://api.openai.com/v1",
+  "capabilities": ["chat", "coder", "shadow", "review", "reasoning", "tool-use", "vision"],
+  "contextWindow": 1050000,
+  "maxTokens": 8192,
+  "timeoutMs": 240000,
+  "requestOptions": {
+    "reasoning": { "effort": "medium" },
+    "temperature": 0.2
+  },
+  "notes": "Premium study/programming tutor. Use medium reasoning by default, high for architecture/debugging, and pro/max only when quality matters more than cost."
+}
+```
+
+Roteamento recomendado:
+
+- `gpt-5.6`: professor geral, explicacoes, estudo incremental, revisao, debugging, leitura de docs, comparacao entre stacks e Shadow Mode cloud.
+- `gpt-5.6-terra`: alternativa quando custo importa mais que qualidade maxima, mantendo contexto longo e ferramentas.
+- `gpt-5.3-codex`: nao usar como professor padrao; usar como candidato especifico para agente de codigo, pois e otimizado para tarefas agenticas em ambientes tipo Codex.
+- `claude-opus-5` ou `claude-fable-5`: testar como professor alternativo premium. A documentacao da Anthropic posiciona Opus 5 para coding agentico complexo e Fable 5 como a maior capacidade disponivel; Claude tambem tende a ser forte em explicacoes longas e interacao humana, mas custa mais e deve ser validado no fluxo da Nav.
+- `claude-sonnet-5`, `gemini-3.7-flash` e `grok-4.6`: bons candidatos de custo/latencia para comparar em shadow/coder. Gemini 3.7 Flash e descrito pelo Google como modelo Flash mais capaz para coding complexo e workflows agenticos; Grok 4.6 e posicionado pela xAI para codigo e uso geral.
+- Local/offline continua separado: `qwen3-coder:30b` e o melhor agente local medido; `qwen3.5:4b` segue como melhor Shadow Tutor leve local observado, mas nenhum deles deve ser tratado como "professor universal" sem RAG/web/docs atuais.
+
+Criterios para escolher o "professor":
+
+- qualidade de explicacao e capacidade de adaptar o nivel ao aluno;
+- raciocinio forte para debugging, arquitetura e comparacao entre stacks;
+- acesso a docs atuais por web/RAG, porque frameworks mudam rapido;
+- visao/imagem para ler screenshots, diagramas, erros de UI e docs visuais;
+- contexto longo para manter plano de estudo, projeto, historico de erros e arquivos;
+- ferramenta/function calling confiavel quando o professor precisa inspecionar repo ou gerar drafts.
+
+Plano de validacao na Nav:
+
+1. Criar perfil cloud `gpt-5.6` com capacidades `chat`, `coder`, `shadow`, `review`, `reasoning`, `tool-use` e `vision`.
+2. Rodar bateria Shadow Tutor com React/Next/TS, Node backend, Python/FastAPI, SQL/Postgres, Go, Rust e debugging de erro real.
+3. Medir nao so "codigo compila", mas didatica: diagnostico correto, pergunta de nivel quando necessario, explicacao curta, exemplo minimo, tradeoffs e proximo exercicio.
+4. Comparar contra `claude-opus-5`/`claude-fable-5`, `claude-sonnet-5`, `gemini-3.7-flash` e `grok-4.6` antes de promover qualquer alternativa para padrao.
+
+Fontes consultadas:
+
+- OpenAI Models: https://developers.openai.com/api/docs/models
+- OpenAI Code generation guide: https://developers.openai.com/api/docs/guides/code-generation
+- OpenAI GPT-5.3-Codex model page: https://developers.openai.com/api/docs/models/gpt-5.3-codex
+- Anthropic Claude models overview: https://platform.claude.com/docs/en/models/overview
+- Google Gemini API models: https://ai.google.dev/gemini-api/docs/models
+- xAI Grok models: https://docs.x.ai/developers/models
+- SWE-bench leaderboards: https://www.swebench.com/index.html
+- Aider Polyglot leaderboard data: https://github.com/Aider-AI/aider/blob/main/aider/website/_data/polyglot_leaderboard.yml
 
 ## Resultado Novo: xLAM-2-3B-fc-r
 
@@ -163,7 +225,8 @@ Para sair dos mesmos modelos ja testados, a proxima frente e BYOK/OpenAI-compati
    - Usar endpoint compatible-mode `/v1`.
 
 3. OpenAI
-   - Fallback premium para tarefas que exigem maior confiabilidade.
+   - Candidato premium principal para professor de programacao geral.
+   - Comecar por `gpt-5.6`/`gpt-5.6-sol`; usar `gpt-5.6-terra` quando custo importar mais.
 
 O objetivo nao e criar agentes separados por fornecedor. O `AgentRuntime` continua igual; apenas o `AIProvider` muda.
 
