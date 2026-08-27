@@ -1,7 +1,7 @@
 import * as path from "path";
 import { createHash } from "crypto";
 import * as vscode from "vscode";
-import { AgentTool } from "../agentTypes";
+import { AgentTool, AgentToolResult } from "../agentTypes";
 import { isNavBrainIndexablePath } from "../../navBrain/navBrainIndexer";
 
 const EXCLUDE_PATTERN =
@@ -271,7 +271,18 @@ function createReadFileTool(): AgentTool {
         1_000,
         DEFAULT_MAX_READ_CHARS,
       );
-      const uri = await resolveWorkspaceFile(filePath);
+      let uri: vscode.Uri;
+
+      try {
+        uri = await resolveWorkspaceFile(filePath);
+      } catch (error) {
+        if (isFileNotFoundError(error)) {
+          return createFileNotFoundObservation(filePath, context.signal);
+        }
+
+        throw error;
+      }
+
       throwIfCanceled(context.signal);
       const document = await vscode.workspace.openTextDocument(uri);
       const text = document.getText();
@@ -349,7 +360,18 @@ function createReadRangeTool(): AgentTool {
         Number.MAX_SAFE_INTEGER,
       );
       const endLine = Math.min(requestedEndLine, startLine + 399);
-      const uri = await resolveWorkspaceFile(filePath);
+      let uri: vscode.Uri;
+
+      try {
+        uri = await resolveWorkspaceFile(filePath);
+      } catch (error) {
+        if (isFileNotFoundError(error)) {
+          return createFileNotFoundObservation(filePath, context.signal);
+        }
+
+        throw error;
+      }
+
       throwIfCanceled(context.signal);
       const document = await vscode.workspace.openTextDocument(uri);
       const text = document.getText();
@@ -482,6 +504,66 @@ function numberLines(text: string): string {
 function truncateLine(line: string): string {
   const trimmed = line.trim();
   return trimmed.length > 240 ? `${trimmed.slice(0, 237)}...` : trimmed;
+}
+
+async function createFileNotFoundObservation(
+  filePath: string,
+  signal: AbortSignal | undefined,
+): Promise<AgentToolResult> {
+  const normalized = validateWorkspaceRelativePath(filePath);
+  const candidates = await findFilePathCandidates(normalized, signal);
+  const candidateText = candidates.length
+    ? ` Candidate path(s) with the same filename: ${candidates.join(", ")}.`
+    : " No same-filename candidates were found in the workspace.";
+
+  return {
+    content:
+      `ERR_FILE_NOT_FOUND: ${normalized} does not exist in the current workspace.${candidateText} Do not retry this exact path. Use one of the listed paths exactly, inspect the file list/search results, or plan a create/rename operation if the file is required but absent.`,
+    isError: true,
+    metadata: {
+      code: "ERR_FILE_NOT_FOUND",
+      path: normalized,
+      candidatePaths: candidates,
+    },
+  };
+}
+
+async function findFilePathCandidates(
+  normalizedPath: string,
+  signal: AbortSignal | undefined,
+): Promise<string[]> {
+  const requestedBaseName = path.posix.basename(normalizedPath).toLowerCase();
+
+  if (!requestedBaseName) {
+    return [];
+  }
+
+  const uris = await vscode.workspace.findFiles(
+    "**/*",
+    EXCLUDE_PATTERN,
+    MAX_LIST_RESULTS * 5,
+  );
+  const matches: string[] = [];
+
+  for (const uri of uris) {
+    throwIfCanceled(signal);
+    const displayPath = getDisplayPath(uri);
+
+    if (path.posix.basename(displayPath).toLowerCase() === requestedBaseName) {
+      matches.push(displayPath);
+    }
+  }
+
+  return matches.sort().slice(0, 8);
+}
+
+function isFileNotFoundError(error: unknown): boolean {
+  if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") {
+    return true;
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  return /ENOENT|no such file|file not found|FileNotFound/i.test(message);
 }
 
 function getObjectInput(input: unknown): Record<string, unknown> {

@@ -151,6 +151,110 @@ suite("Agent conversation runner", () => {
     assert.ok(activities.includes("review"));
   });
 
+  test("continues conversation agent runs after the per-round step budget", async () => {
+    const provider = new QueueProvider([
+      ...Array.from({ length: 21 }, (_, index) => ({
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.probe",
+          input: { index },
+        }),
+      })),
+      createFinalDecision("Finished after the longer tool sequence."),
+    ]);
+    const executions: number[] = [];
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-continuation-budget",
+      goal: "Run a longer non-mutating agent sequence.",
+      provider,
+      tools: new AgentToolRegistry([createProbeTool(executions)]),
+      recentMessages: [{
+        role: "user",
+        content: "Run a longer non-mutating agent sequence.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-continuation-budget"),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.responseContent, "Finished after the longer tool sequence.");
+    assert.strictEqual(result.result.steps.length, 22);
+    assert.strictEqual(result.result.metrics?.maxSteps, 40);
+    assert.deepStrictEqual(executions, Array.from({ length: 21 }, (_, index) => index));
+  });
+
+  test("continues conversation agent runs after recoverable repeated-tool stops", async () => {
+    const repeatedProbe = {
+      content: JSON.stringify({
+        type: "tool",
+        name: "workspace.probe",
+        input: { index: 1 },
+      }),
+    };
+    const provider = new QueueProvider([
+      repeatedProbe,
+      repeatedProbe,
+      repeatedProbe,
+      repeatedProbe,
+      repeatedProbe,
+      createFinalDecision("Recovered in continuation."),
+    ]);
+    const executions: number[] = [];
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-repeated-tool-continuation",
+      goal: "Recover after a repeated tool loop.",
+      provider,
+      tools: new AgentToolRegistry([createProbeTool(executions)]),
+      recentMessages: [{
+        role: "user",
+        content: "Recover after a repeated tool loop.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-repeated-tool-continuation",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.responseContent, "Recovered in continuation.");
+    assert.strictEqual(result.result.failure, undefined);
+    assert.strictEqual(result.result.metrics?.repeatedToolLoopStops, 1);
+    assert.strictEqual(result.result.metrics?.repeatedToolRecoveries, 3);
+    assert.deepStrictEqual(executions, [1, 1]);
+  });
+
   test("uses dedicated planner and reviewer providers around executor", async () => {
     const plannerProvider = new QueueProvider([
       {
@@ -237,6 +341,93 @@ suite("Agent conversation runner", () => {
     assert.strictEqual(plannerProvider.requests.length, 1);
     assert.strictEqual(executorProvider.requests.length, 3);
     assert.strictEqual(reviewerProvider.requests.length, 1);
+  });
+
+  test("does not decompose single-file landing pages from slash-separated wording", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          summary: "Create a single-file tournament landing page.",
+          steps: [
+            "Declare the single HTML artifact.",
+            "Create the complete HTML, CSS, and JavaScript in index.html.",
+            "Report the created file.",
+          ],
+          risks: [],
+          verification: ["Confirm only index.html is in the working set."],
+          artifactScope: {
+            mode: "single",
+            paths: ["index.html"],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create the single-file landing page.",
+            operations: [
+              {
+                kind: "create",
+                path: "index.html",
+                reason:
+                  "Create the complete CS2/esports page with hover/focus states in one HTML file.",
+              },
+            ],
+          },
+        }),
+      },
+      createCreateFileDecision("index.html"),
+      createFinalDecision("Created index.html."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-single-file-slash-wording",
+      goal:
+        "Crie uma landing page de CS2/esports em um unico arquivo HTML com hero, tres secoes, footer e estados hover/focus.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, createFileTool]),
+      recentMessages: [{
+        role: "user",
+        content:
+          "Crie uma landing page de CS2/esports em um unico arquivo HTML com estados hover/focus.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-single-file-slash-wording",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.subtasks, undefined);
+    assert.strictEqual(result.responseContent, "Created index.html.");
+    assert.strictEqual(provider.requests.length, 5);
+    assert.deepStrictEqual(
+      result.result.workingSet.files.map((file) => file.path),
+      ["index.html"],
+    );
   });
 
   test("decomposes broad multi-file work into scoped child runs", async () => {
@@ -645,6 +836,195 @@ suite("Agent conversation runner", () => {
     );
   });
 
+  test("runs browser preview only during final verification for subtasks", async () => {
+    let previewCount = 0;
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create a Vite React app shell.",
+            operations: [
+              {
+                kind: "create",
+                path: "index.html",
+                reason: "Create the Vite HTML entry.",
+              },
+              {
+                kind: "create",
+                path: "src/main.tsx",
+                reason: "Create the React entry.",
+              },
+            ],
+          },
+        }),
+      },
+      createFinalDecision("Root Vite shell change set planned."),
+      createPlanChangeDecision("index.html", "create"),
+      createCreateFileDecision("index.html"),
+      createFinalDecision("Created index.html."),
+      createPlanChangeDecision("src/main.tsx", "create"),
+      createCreateFileDecision("src/main.tsx"),
+      createFinalDecision("Created src/main.tsx."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+    const browserPreviewTool: AgentTool = {
+      name: "browser.preview",
+      description: "Preview HTML.",
+      inputSchema: {
+        type: "object",
+      },
+      risk: "read",
+      async execute() {
+        previewCount += 1;
+        return {
+          content: "Preview checked index.html.",
+          metadata: {
+            assetCount: 0,
+            missingAssets: [],
+          },
+        };
+      },
+    };
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-subtasks-preview-final-only",
+      goal: "Create multiple files for a Vite React app: index.html and src/main.tsx.",
+      provider,
+      tools: new AgentToolRegistry([
+        planChangesTool,
+        createFileTool,
+        browserPreviewTool,
+        ...createVerificationTools([true]).filter((tool) =>
+          tool.name !== "tests.run"
+        ),
+      ]),
+      recentMessages: [{
+        role: "user",
+        content:
+          "Create multiple files for a Vite React app: index.html and src/main.tsx.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-subtasks-preview-final-only",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: true,
+        includePreview: true,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(previewCount, 1);
+    assert.deepStrictEqual(
+      result.verification?.steps
+        .filter((step) => step.tool === "browser.preview")
+        .map((step) => step.status),
+      ["passed"],
+    );
+  });
+
+  test("continues child subtasks after recoverable runtime limits", async () => {
+    const repeatedAPlan = createPlanChangeDecision("a.txt", "create");
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create two files.",
+            operations: [
+              {
+                kind: "create",
+                path: "a.txt",
+                reason: "Create the first file.",
+              },
+              {
+                kind: "create",
+                path: "b.txt",
+                reason: "Create the second file.",
+              },
+            ],
+          },
+        }),
+      },
+      createFinalDecision("Root creation change set planned."),
+      repeatedAPlan,
+      repeatedAPlan,
+      repeatedAPlan,
+      repeatedAPlan,
+      repeatedAPlan,
+      createPlanChangeDecision("a.txt", "create"),
+      createCreateFileDecision("a.txt"),
+      createFinalDecision("Created a.txt."),
+      createPlanChangeDecision("b.txt", "create"),
+      createCreateFileDecision("b.txt"),
+      createFinalDecision("Created b.txt."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-child-continuation",
+      goal: "Create multiple files: a.txt and b.txt.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, createFileTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Create multiple files: a.txt and b.txt.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-child-continuation"),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.match(result.responseContent, /Completed 2 bounded subtask/);
+    assert.strictEqual(result.result.failure, undefined);
+    assert.deepStrictEqual(
+      result.result.workingSet.files
+        .filter((file) => file.operation === "created")
+        .map((file) => file.path),
+      ["a.txt", "b.txt"],
+    );
+    assert.strictEqual(result.result.metrics?.repeatedToolLoopStops, 1);
+  });
+
   test("uses deterministic subtask change set when broad root planning omits planChanges", async () => {
     const provider = new QueueProvider([
       {
@@ -915,6 +1295,133 @@ suite("Agent conversation runner", () => {
     assert.ok(activities.includes("review"));
   });
 
+  test("corrects Vite index.html created inside src", async () => {
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Create a Vite app with a misplaced index.",
+            operations: [
+              {
+                kind: "create",
+                path: "package.json",
+                reason: "Create package metadata.",
+              },
+              {
+                kind: "create",
+                path: "vite.config.ts",
+                reason: "Create Vite config.",
+              },
+              {
+                kind: "create",
+                path: "src/main.tsx",
+                reason: "Create React entry.",
+              },
+              {
+                kind: "create",
+                path: "src/index.html",
+                reason: "Create HTML entry in the wrong location.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.createFile",
+          input: {
+            files: [
+              { path: "package.json", content: "{}" },
+              { path: "vite.config.ts", content: "export default {};" },
+              { path: "src/main.tsx", content: "import './App';" },
+              { path: "src/index.html", content: "<div id=\"root\"></div>" },
+            ],
+          },
+        }),
+      },
+      createFinalDecision("Created the first Vite draft."),
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: {
+            summary: "Move Vite index to the root.",
+            operations: [
+              {
+                kind: "rename",
+                from: "src/index.html",
+                to: "index.html",
+                reason: "Vite expects index.html at the project root.",
+              },
+            ],
+          },
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.renameFile",
+          input: {
+            files: [
+              {
+                from: "src/index.html",
+                to: "index.html",
+              },
+            ],
+          },
+        }),
+      },
+      createFinalDecision("Moved index.html to the Vite root."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found after correction.",
+          findings: [],
+        }),
+      },
+    ]);
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-vite-structure-correction",
+      goal: "Create a Vite React app.",
+      provider,
+      tools: new AgentToolRegistry([
+        planChangesTool,
+        createMultiFileTool,
+        renameFileTool,
+      ]),
+      recentMessages: [{ role: "user", content: "Create a Vite React app." }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-vite-structure-correction",
+      ),
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.verification?.status, "passed");
+    assert.match(result.responseContent, /Moved index\.html to the Vite root/);
+    assert.ok(
+      result.result.workingSet.files.some((file) =>
+        file.operation === "renamed" &&
+        file.from === "src/index.html" &&
+        file.to === "index.html"
+      ),
+    );
+  });
+
   test("finishes gracefully when a write approval is denied", async () => {
     const provider = new QueueProvider([
       {
@@ -1152,6 +1659,30 @@ const createFileTool: AgentTool = {
   },
 };
 
+const createMultiFileTool: AgentTool = {
+  name: "workspace.createFile",
+  description: "Create one or more files.",
+  inputSchema: {
+    type: "object",
+  },
+  risk: "write",
+  async execute(input) {
+    const files = Array.isArray((input as { files?: unknown }).files)
+      ? (input as { files: Array<{ path?: unknown }> }).files
+      : [];
+    const paths = files
+      .map((file) => typeof file.path === "string" ? file.path : undefined)
+      .filter((path): path is string => Boolean(path));
+
+    return {
+      content: `Created ${paths.length} file(s).`,
+      metadata: {
+        files: paths,
+      },
+    };
+  },
+};
+
 const applyPatchTool: AgentTool = {
   name: "workspace.applyPatch",
   description: "Patch a file.",
@@ -1171,6 +1702,35 @@ const applyPatchTool: AgentTool = {
       content: `Patched ${path}.`,
       metadata: {
         files: [path],
+      },
+    };
+  },
+};
+
+const renameFileTool: AgentTool = {
+  name: "workspace.renameFile",
+  description: "Rename a file.",
+  inputSchema: {
+    type: "object",
+  },
+  risk: "write",
+  async execute(input) {
+    const files = Array.isArray((input as { files?: unknown }).files)
+      ? (input as { files: Array<{ from?: unknown; to?: unknown }> }).files
+      : [];
+    const renamed = files
+      .map((file) => ({
+        from: typeof file.from === "string" ? file.from : undefined,
+        to: typeof file.to === "string" ? file.to : undefined,
+      }))
+      .filter((file): file is { from: string; to: string } =>
+        Boolean(file.from && file.to)
+      );
+
+    return {
+      content: `Renamed ${renamed.length} file(s).`,
+      metadata: {
+        files: renamed,
       },
     };
   },
@@ -1209,6 +1769,27 @@ const navBrainTool: AgentTool = {
     };
   },
 };
+
+function createProbeTool(executions: number[]): AgentTool {
+  return {
+    name: "workspace.probe",
+    description: "Record a probe call.",
+    inputSchema: {
+      type: "object",
+    },
+    risk: "read",
+    async execute(input) {
+      const index = typeof (input as { index?: unknown }).index === "number"
+        ? (input as { index: number }).index
+        : -1;
+      executions.push(index);
+
+      return {
+        content: `Probe ${index}.`,
+      };
+    },
+  };
+}
 
 const approvalWriteTool: AgentTool = {
   name: "approval.write",

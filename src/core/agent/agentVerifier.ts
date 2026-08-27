@@ -10,7 +10,12 @@ import { AgentToolRegistry } from "./agentToolRegistry";
 export type AgentVerificationStatus = "passed" | "failed" | "skipped";
 
 export interface AgentVerificationStep {
-  tool: "git.diff" | "diagnostics.get" | "tests.run" | "browser.preview";
+  tool:
+    | "git.diff"
+    | "diagnostics.get"
+    | "tests.run"
+    | "browser.preview"
+    | "project.structure";
   status: AgentVerificationStatus;
   input: Record<string, unknown>;
   content: string;
@@ -25,10 +30,12 @@ export interface AgentVerificationReport {
 }
 
 export interface AgentVerifierOptions {
+  scope?: "subtask" | "final";
   includeGitDiff?: boolean;
   includeDiagnostics?: boolean;
   includeTests?: boolean;
   includePreview?: boolean;
+  includeProjectStructure?: boolean;
   packagePath?: string;
   testScript?: string;
   signal?: AbortSignal;
@@ -60,6 +67,9 @@ export class AgentVerifier {
       ...DEFAULT_OPTIONS,
       ...options,
     };
+    const scope = resolvedOptions.scope ?? "final";
+    const includeProjectStructure =
+      resolvedOptions.includeProjectStructure ?? scope === "final";
     let approvalSequence = 0;
     const context: AgentToolContext = {
       runId: result.runId,
@@ -120,6 +130,13 @@ export class AgentVerifier {
         }, context),
       );
     }
+    const structureStep = includeProjectStructure
+      ? verifyProjectStructure(result)
+      : undefined;
+
+    if (structureStep) {
+      steps.push(structureStep);
+    }
     throwIfCanceled(resolvedOptions.signal);
 
     const status = summarizeStatus(steps);
@@ -162,6 +179,69 @@ export class AgentVerifier {
   }
 }
 
+function verifyProjectStructure(
+  result: AgentRunResult,
+): AgentVerificationStep | undefined {
+  if (
+    !hasViteProjectSignal(result) ||
+    !hasChangedPath(result, "src/index.html") ||
+    hasRootViteIndex(result)
+  ) {
+    return undefined;
+  }
+
+  return {
+    tool: "project.structure",
+    status: "failed",
+    input: {
+      framework: "vite",
+      path: "src/index.html",
+      expectedPath: "index.html",
+    },
+    content:
+      "Vite project structure issue: index.html must be in the workspace root next to package.json and vite.config.*, not inside src. Move src/index.html to index.html and keep the React entry in src/main.tsx.",
+    metadata: {
+      code: "ERR_VITE_INDEX_LOCATION",
+      path: "src/index.html",
+      expectedPath: "index.html",
+    },
+  };
+}
+
+function hasViteProjectSignal(result: AgentRunResult): boolean {
+  const files = result.workingSet.files.map((file) => file.path.toLowerCase());
+  const commands = result.workingSet.commands
+    .map((command) => [
+      command.command,
+      ...(command.args ?? []),
+      command.script,
+    ].filter(Boolean).join(" ").toLowerCase());
+
+  return files.some((path) =>
+    path === "vite.config.ts" ||
+    path === "vite.config.js" ||
+    path === "vite.config.mts" ||
+    path === "package.json" ||
+    path === "src/main.tsx" ||
+    path === "src/main.jsx"
+  ) || commands.some((command) => /\b(?:create-vite|vite@latest|vite)\b/.test(command));
+}
+
+function hasChangedPath(result: AgentRunResult, expected: string): boolean {
+  return result.workingSet.files.some((file) =>
+    file.operation !== "read" && file.path.toLowerCase() === expected
+  );
+}
+
+function hasRootViteIndex(result: AgentRunResult): boolean {
+  return result.workingSet.files.some((file) =>
+    file.operation !== "read" &&
+    (file.path.toLowerCase() === "index.html" ||
+      (file.from?.toLowerCase() === "src/index.html" &&
+        file.to?.toLowerCase() === "index.html"))
+  );
+}
+
 function throwIfCanceled(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
     throw new Error("Request canceled.");
@@ -183,6 +263,10 @@ function getStepStatus(
   tool: AgentVerificationStep["tool"],
   observation: AgentToolResult,
 ): AgentVerificationStatus {
+  if (observation.metadata?.skipped === true) {
+    return "skipped";
+  }
+
   if (observation.isError) {
     return "failed";
   }

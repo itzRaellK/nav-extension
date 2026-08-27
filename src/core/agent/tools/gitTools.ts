@@ -19,6 +19,7 @@ export interface GitRunResult {
 }
 
 export interface GitHost {
+  isRepository?(signal?: AbortSignal): Promise<boolean>;
   run(args: string[], signal?: AbortSignal): Promise<GitRunResult>;
   readWorkspaceFile?(path: string, signal?: AbortSignal): Promise<string>;
 }
@@ -53,6 +54,10 @@ function createGitStatusTool(host: GitHost): AgentTool {
       label: "Lendo status do Git...",
     }),
     execute: async (_input, context) => {
+      if (host.isRepository && !(await host.isRepository(context.signal))) {
+        return createGitRepositoryMissingObservation("git status --short --branch");
+      }
+
       const result = await host.run(
         ["status", "--short", "--branch"],
         context.signal,
@@ -123,6 +128,16 @@ function createGitDiffTool(host: GitHost): AgentTool {
         args.splice(1, 0, "--cached");
       }
 
+      const command = `git ${args.join(" ")}`;
+
+      if (host.isRepository && !(await host.isRepository(context.signal))) {
+        return createGitRepositoryMissingObservation(command, {
+          staged: options.staged,
+          paths: options.paths,
+          includeUntracked: options.includeUntracked,
+        });
+      }
+
       const result = await host.run(args, context.signal);
       const untrackedDiff = options.includeUntracked && !options.staged
         ? await getUntrackedDiff(host, options.paths, context.signal)
@@ -134,7 +149,6 @@ function createGitDiffTool(host: GitHost): AgentTool {
         .filter(Boolean)
         .join("\n");
       const limitedDiff = truncate(diff, MAX_DIFF_CHARS);
-      const command = `git ${args.join(" ")}`;
       const usedWorkspaceSnapshot = Boolean(fallbackDiff);
       const content = [
         `Command: ${command}`,
@@ -166,6 +180,17 @@ function createGitDiffTool(host: GitHost): AgentTool {
 
 function createVsCodeGitHost(): GitHost {
   return {
+    isRepository: async (signal) => {
+      throwIfCanceled(signal);
+      const gitUri = vscode.Uri.joinPath(vscode.Uri.file(getWorkspaceRootPath()), ".git");
+
+      try {
+        await vscode.workspace.fs.stat(gitUri);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     run: async (args, signal) => {
       const cwd = getWorkspaceRootPath();
 
@@ -231,6 +256,24 @@ function createVsCodeGitHost(): GitHost {
       }
 
       return text;
+    },
+  };
+}
+
+function createGitRepositoryMissingObservation(
+  command: string,
+  metadata: Record<string, unknown> = {},
+) {
+  return {
+    content:
+      `Git repository not initialized for this workspace; skipped ${command}. Do not run git init automatically. Use workspace snapshots, diagnostics, browser preview, or tests for verification instead.`,
+    isError: false,
+    metadata: {
+      ...metadata,
+      code: "ERR_GIT_REPOSITORY_MISSING",
+      skipped: true,
+      gitRepositoryMissing: true,
+      exitCode: undefined,
     },
   };
 }

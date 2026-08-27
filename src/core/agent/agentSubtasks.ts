@@ -154,7 +154,7 @@ export interface AgentTaskSizingPolicy {
   runtimeBudget: AgentRuntimeBudget;
 }
 
-const DEFAULT_MAX_CHILD_COUNT = 12;
+const DEFAULT_MAX_CHILD_COUNT = 20;
 const DEFAULT_MAX_ARTIFACTS_PER_TASK = 3;
 const DEFAULT_MAX_ROOT_STEPS = 12;
 const DEFAULT_MAX_CHILD_STEPS = 6;

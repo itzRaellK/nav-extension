@@ -261,6 +261,10 @@ function shouldAttemptSubtaskOrchestration(
     return false;
   }
 
+  if (!hasResumeSignal(request.goal) && hasSingleArtifactPlanSignal(request.plan)) {
+    return false;
+  }
+
   if (
     !hasResumeSignal(request.goal) &&
     !hasBroadTaskSignal(request.goal) &&
@@ -318,7 +322,10 @@ function extractGoalPathCandidates(goal: string): string[] {
         /(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,8})/g,
       ) ?? [],
     ),
-  ].map((path) => path.replace(/\\/g, "/"));
+  ]
+    .map((path) => path.replace(/\\/g, "/"))
+    .map(stripTrailingPathPunctuation)
+    .filter(Boolean);
 }
 
 function findExplicitTargetSegment(goal: string): string | undefined {
@@ -341,7 +348,23 @@ function hasStrictExplicitTargetScope(goal: string): boolean {
 }
 
 function isLikelyMutableFilePath(path: string): boolean {
+  if (path !== stripTrailingPathPunctuation(path)) {
+    return false;
+  }
+
   const fileName = path.split("/").at(-1) ?? path;
+  const extension = fileName.includes(".")
+    ? fileName.split(".").at(-1)
+    : undefined;
+
+  if (
+    !fileName ||
+    fileName.endsWith(".") ||
+    fileName.startsWith(".") ||
+    !extension
+  ) {
+    return false;
+  }
 
   if (path.includes("/") && !fileName.includes(".")) {
     return false;
@@ -354,9 +377,28 @@ function isLikelyMutableFilePath(path: string): boolean {
   return !/^package\.json$/i.test(fileName);
 }
 
+function stripTrailingPathPunctuation(path: string): string {
+  return path.replace(/[.,;:!?)]*$/g, "");
+}
+
+function hasSingleArtifactPlanSignal(plan: AgentPlan | undefined): boolean {
+  return plan?.artifactScope?.mode === "single";
+}
+
 export function hasBroadPlanSignal(plan: AgentPlan | undefined): boolean {
   if (!plan) {
     return false;
+  }
+
+  if (plan.artifactScope?.mode === "single") {
+    return false;
+  }
+
+  if (
+    plan.artifactScope?.mode === "multiple" ||
+    (plan.artifactScope?.paths.length ?? 0) >= 2
+  ) {
+    return true;
   }
 
   const planText = [
@@ -388,6 +430,8 @@ async function tryRunRootPlanningPass(
         "Inspect only the files needed to identify concrete operations.",
         "Call workspace.planChanges with the complete root change set.",
         "Use one operation per concrete file path. If the user names three files, workspace.planChanges must contain three file operations.",
+        "If the user asks for a single-file deliverable, plan at most one file mutation and keep CSS/JavaScript inside that file when requested.",
+        "Do not infer file paths from slash-separated product, domain, or UI terms such as CS2/esports, HTML/CSS/JS, hover/focus, client/server, or Next.js/React.",
         "For create operations, put the file-specific implementation requirements in each operation reason so the child executor can create that artifact without the whole repository task.",
         "For file operations, optionally include artifact.kind and artifact.role when they help downstream subtasks. These labels are open semantic hints, not language enums.",
         "Prefer the smallest coherent unit of responsibility. File boundaries are evidence for task boundaries, not task boundaries by themselves.",

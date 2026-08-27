@@ -17,6 +17,7 @@ suite("Agent planner", () => {
     assert.strictEqual(messages.length, 2);
     assert.strictEqual(messages[0].role, "system");
     assert.match(messages[0].content, /Return only valid JSON/);
+    assert.match(messages[0].content, /artifactScope/);
     assert.match(messages[0].content, /Current date: \d{4}-\d{2}-\d{2}\./);
     assert.match(messages[1].content, /Autonomy preset: ask/);
     assert.match(messages[1].content, /Create a landing page/);
@@ -29,7 +30,8 @@ suite("Agent planner", () => {
   "summary": "Create files and verify them.",
   "steps": ["Inspect repo", "Create HTML/CSS/JS"],
   "risks": ["Missing assets"],
-  "verification": ["Run preview"]
+  "verification": ["Run preview"],
+  "artifactScope": {"mode": "single", "paths": ["index.html"]}
 }
 \`\`\``);
 
@@ -37,6 +39,10 @@ suite("Agent planner", () => {
     assert.deepStrictEqual(plan.steps, ["Inspect repo", "Create HTML/CSS/JS"]);
     assert.deepStrictEqual(plan.risks, ["Missing assets"]);
     assert.deepStrictEqual(plan.verification, ["Run preview"]);
+    assert.deepStrictEqual(plan.artifactScope, {
+      mode: "single",
+      paths: ["index.html"],
+    });
   });
 
   test("rejects planner output without steps", () => {
@@ -51,6 +57,7 @@ suite("Agent planner", () => {
     const context = formatAgentPlanForContext(plan);
 
     assert.match(context, /Structured agent plan/);
+    assert.match(context, /Artifact scope: unknown/);
     assert.match(context, /Planner fallback: bad json/);
     assert.match(context, /Follow this plan/);
   });

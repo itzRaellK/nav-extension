@@ -20,6 +20,10 @@ import {
   AgentTaskGraph,
   PlannedOperation,
 } from "./agentSubtasks";
+import {
+  formatAgentTaskContinuationState,
+  runAgentTaskWithContinuations,
+} from "./agentTaskController";
 import { AgentToolRegistry } from "./agentToolRegistry";
 import {
   AgentActivity,
@@ -34,6 +38,8 @@ import {
   AgentVerifierOptions,
 } from "./agentVerifier";
 import { createAgentTurnDriver } from "./nativeAgentTurnDriver";
+
+const MAX_CHILD_CONTINUATION_ATTEMPTS = 2;
 
 export interface AgentSubtaskRunnerRequest {
   runId: string;
@@ -117,25 +123,57 @@ async function runChildTask(
     createAgentTurnDriver(request.provider, task.contextBudget),
     childTools,
   );
+  const childContext = buildChildContext({
+    prompt: {
+      modelContext: request.modelContext,
+      plan: request.plan,
+    },
+    graph: options.graph,
+    task,
+    receipts: options.receipts,
+  });
 
-  return runtime.run({
-    runId: `${request.runId}-${task.id}`,
-    goal: buildChildGoal(options),
-    context: buildChildContext({
-      prompt: {
-        modelContext: request.modelContext,
-        plan: request.plan,
-      },
-      graph: options.graph,
-      task,
-      receipts: options.receipts,
-    }),
+  return runAgentTaskWithContinuations({
+    runtime,
+    runRequest: {
+      runId: `${request.runId}-${task.id}`,
+      goal: buildChildGoal(options),
+      context: childContext,
+      signal: request.signal,
+      autonomy: request.autonomy,
+      maxSteps: task.maxSteps,
+      budget: task.runtimeBudget,
+      onActivity: request.onActivity,
+      requestApproval: request.requestApproval,
+    },
     signal: request.signal,
-    autonomy: request.autonomy,
-    maxSteps: task.maxSteps,
-    budget: task.runtimeBudget,
-    onActivity: request.onActivity,
-    requestApproval: request.requestApproval,
+    maxContinuationAttempts: MAX_CHILD_CONTINUATION_ATTEMPTS,
+    continuationRunIdPrefix: `${request.runId}-${task.id}`,
+    buildContinuationGoal: ({ attempt, maxAttempts, result }) =>
+      buildChildContinuationGoal({
+        task,
+        attempt,
+        maxAttempts,
+        result,
+      }),
+    buildContinuationContext: ({ result }) => [
+      childContext,
+      "Automatic subtask continuation state:",
+      formatAgentTaskContinuationState(result, {
+        maxFiles: 16,
+        maxSteps: 6,
+        maxObservationChars: 600,
+      }),
+    ].filter(Boolean).join("\n\n"),
+    onContinuationStart: async ({ attempt, maxAttempts }) => {
+      await publishSubtaskActivity(
+        request,
+        task,
+        "running",
+        `Continuando ${task.title}`,
+        `A subtarefa atingiu um limite recuperável; retomando bloco ${attempt}/${maxAttempts}.`,
+      );
+    },
   });
 }
 
@@ -173,16 +211,14 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
       currentVerification.summary,
     );
 
-    const correctionResult = await runtime.run({
-      runId: `${options.request.runId}-${options.task.id}-correction-${attempt}`,
-      goal: buildAgentCorrectionGoal({
+    const correctionGoal = buildAgentCorrectionGoal({
         originalGoal: options.task.goal,
         attempt,
         maxAttempts: options.maxCorrectionAttempts,
         result: currentResult,
         verification: currentVerification,
-      }),
-      context: [
+    });
+    const correctionContext = [
         "This correction belongs to one bounded subtask. Keep the same path scope and do not expand to future subtasks.",
         buildChildContext({
           prompt: {
@@ -193,17 +229,55 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
           task: options.task,
           receipts: options.receipts,
         }),
-      ].join("\n\n"),
+    ].join("\n\n");
+    const correctionStepBudget = Math.max(2, Math.ceil(options.task.maxSteps / 2));
+    const correctionRunRequest = {
+      runId: `${options.request.runId}-${options.task.id}-correction-${attempt}`,
+      goal: correctionGoal,
+      context: correctionContext,
       signal: options.request.signal,
       autonomy: options.request.autonomy,
-      maxSteps: Math.max(2, Math.ceil(options.task.maxSteps / 2)),
+      maxSteps: correctionStepBudget,
       budget: {
         ...options.task.runtimeBudget,
-        maxModelTurns: Math.max(2, Math.ceil(options.task.maxSteps / 2)),
+        maxModelTurns: correctionStepBudget,
         maxRecoveries: 1,
       },
       onActivity: options.request.onActivity,
       requestApproval: options.request.requestApproval,
+    };
+
+    const correctionResult = await runAgentTaskWithContinuations({
+      runtime,
+      runRequest: correctionRunRequest,
+      signal: options.request.signal,
+      maxContinuationAttempts: 1,
+      continuationRunIdPrefix: correctionRunRequest.runId,
+      buildContinuationGoal: ({ attempt: continuationAttempt, maxAttempts, result }) =>
+        buildChildContinuationGoal({
+          task: options.task,
+          attempt: continuationAttempt,
+          maxAttempts,
+          result,
+        }),
+      buildContinuationContext: ({ result }) => [
+        correctionContext,
+        "Automatic subtask correction continuation state:",
+        formatAgentTaskContinuationState(result, {
+          maxFiles: 16,
+          maxSteps: 6,
+          maxObservationChars: 600,
+        }),
+      ].filter(Boolean).join("\n\n"),
+      onContinuationStart: async ({ attempt: continuationAttempt, maxAttempts }) => {
+        await publishSubtaskActivity(
+          options.request,
+          options.task,
+          "running",
+          `Continuando correção de ${options.task.title}`,
+          `A correção atingiu um limite recuperável; retomando bloco ${continuationAttempt}/${maxAttempts}.`,
+        );
+      },
     });
 
     currentResult = mergeAgentRunResults(currentResult, correctionResult);
@@ -246,13 +320,34 @@ async function verifyChildResult(
   }
 
   return new AgentVerifier(request.tools).verify(result, {
-    includeGitDiff: policy?.includeGitDiff ?? true,
+    scope: "subtask",
+    includeGitDiff: false,
     includeDiagnostics: policy?.includeDiagnostics ?? true,
-    includePreview: policy?.includePreview ?? false,
+    includePreview: false,
     includeTests: false,
+    includeProjectStructure: false,
     signal: request.signal,
     requestApproval: request.requestApproval,
   });
+}
+
+function buildChildContinuationGoal(options: {
+  task: AgentSubtask;
+  attempt: number;
+  maxAttempts: number;
+  result: AgentRunResult;
+}): string {
+  return [
+    "Continue the same bounded subtask after the previous child run reached a recoverable runtime limit.",
+    `Continuation ${options.attempt} of ${options.maxAttempts}.`,
+    "",
+    `Subtask: ${options.task.goal}`,
+    "",
+    "Previous child result:",
+    `${options.result.status}: ${options.result.content}`,
+    "",
+    "Stay inside this subtask scope. Do not restart completed work. If the last observation contains an error, inspect only the affected file or command output, apply the smallest focused fix, and validate locally. If the subtask write is already complete, return the receipt-style final answer.",
+  ].join("\n");
 }
 
 function throwIfCanceled(signal: AbortSignal): void {

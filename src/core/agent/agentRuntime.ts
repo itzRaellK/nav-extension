@@ -5,6 +5,7 @@ import {
 import {
   AgentActivity,
   AgentActivityKind,
+  AgentApprovalPrompt,
   AgentChangeSet,
   AgentChangeSetOperation,
   AgentDecision,
@@ -95,13 +96,18 @@ export class AgentRuntime {
         let decision: AgentDecision;
 
         try {
+          const runtimeCorrectiveGuidance = [
+            runtimeGuidance,
+            buildDynamicRuntimeGuidance(steps),
+          ].filter(Boolean).join("\n\n") || undefined;
+
           decision = await this.decideWithProviderRetry(
             {
               runId,
               goal: request.goal,
-              context: runtimeGuidance
+              context: runtimeCorrectiveGuidance
                 ? [
-                    `Runtime corrective feedback:\n${runtimeGuidance}`,
+                    `Runtime corrective feedback:\n${runtimeCorrectiveGuidance}`,
                     request.context,
                   ].filter(Boolean).join("\n\n")
                 : request.context,
@@ -241,19 +247,145 @@ export class AgentRuntime {
           continue;
         }
 
+        const knownMissingFileObservation = getKnownMissingFileObservation(
+          decision,
+          steps,
+        );
+
+        if (knownMissingFileObservation) {
+          metrics.failedToolCalls += 1;
+          const completedAt = new Date().toISOString();
+
+          steps.push({
+            index,
+            provenanceId,
+            decision,
+            observation: withObservationProvenance(
+              knownMissingFileObservation,
+              provenanceId,
+            ),
+            startedAt,
+            completedAt,
+          });
+
+          await request.onActivity?.({
+            id: `${runId}-tool-${index}`,
+            runId,
+            kind: "tool",
+            status: "failed",
+            label: `Evitando caminho inexistente em ${decision.name}`,
+            detail: this.getObservationDetail(knownMissingFileObservation.content),
+            startedAt,
+            completedAt,
+          });
+
+          if (this.hasTooManyConsecutiveToolErrors(steps)) {
+            return buildRunResult(
+              runId,
+              "failed",
+              `Agent stopped after ${MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS} consecutive tool errors. Last error: ${knownMissingFileObservation.content}`,
+              steps,
+              runStartedAt,
+              maxSteps,
+              metrics,
+              {
+                source: "runtime",
+                message:
+                  `Agent stopped after ${MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS} consecutive tool errors. Last error: ${knownMissingFileObservation.content}`,
+              },
+            );
+          }
+
+          continue;
+        }
+
         if (this.isRepeatedLoop(decision, steps)) {
-          metrics.repeatedToolLoopStops += 1;
+          metrics.failedToolCalls += 1;
+          metrics.repeatedToolRecoveries += 1;
+          const observation = buildRepeatedToolCallObservation(
+            decision,
+            steps,
+          );
+          const completedAt = new Date().toISOString();
+
+          steps.push({
+            index,
+            provenanceId,
+            decision,
+            observation: withObservationProvenance(
+              observation,
+              provenanceId,
+            ),
+            startedAt,
+            completedAt,
+          });
+
+          await request.onActivity?.({
+            id: `${runId}-tool-${index}`,
+            runId,
+            kind: "tool",
+            status: "failed",
+            label: `Evitando repetição de ${decision.name}`,
+            detail: this.getObservationDetail(observation.content),
+            startedAt,
+            completedAt,
+          });
+
+          if (this.hasTooManyConsecutiveToolErrors(steps)) {
+            metrics.repeatedToolLoopStops += 1;
+            return buildRunResult(
+              runId,
+              "failed",
+              `Agent stopped after repeated identical tool-call guidance was ignored. Last repeated tool: ${decision.name}.`,
+              steps,
+              runStartedAt,
+              maxSteps,
+              metrics,
+              {
+                source: "runtime",
+                message:
+                  `Agent stopped after repeated identical tool-call guidance was ignored. Last repeated tool: ${decision.name}.`,
+              },
+            );
+          }
+
+          continue;
+        }
+
+        const repeatedBudgetViolation = getRepeatedEquivalentBudgetViolation(
+          decision,
+          steps,
+          runtimeBudget,
+        );
+
+        if (repeatedBudgetViolation) {
+          metrics.failedToolCalls += 1;
+          metrics.budgetExhaustions += 1;
+          const completedAt = new Date().toISOString();
+
+          steps.push({
+            index,
+            provenanceId,
+            decision,
+            observation: withObservationProvenance(
+              repeatedBudgetViolation,
+              provenanceId,
+            ),
+            startedAt,
+            completedAt,
+          });
+
           return buildRunResult(
             runId,
             "failed",
-            `Agent stopped after repeating the same tool call more than ${MAX_IDENTICAL_CONSECUTIVE_CALLS} times.`,
+            repeatedBudgetViolation.content,
             steps,
             runStartedAt,
             maxSteps,
             metrics,
             {
               source: "runtime",
-              message: `Agent stopped after repeating the same tool call more than ${MAX_IDENTICAL_CONSECUTIVE_CALLS} times.`,
+              message: repeatedBudgetViolation.content,
             },
           );
         }
@@ -396,6 +528,8 @@ export class AgentRuntime {
                 const automaticDecision = getAutomaticApprovalDecision(
                   autonomy,
                   prompt.risk,
+                  decision.name,
+                  prompt,
                 );
 
                 if (automaticDecision) {
@@ -425,7 +559,7 @@ export class AgentRuntime {
                 };
                 await request.onActivity?.(approvalActivity);
                 this.throwIfCanceled(request.signal);
-                const decision = request.requestApproval
+                const userDecision = request.requestApproval
                   ? await request.requestApproval({
                       ...prompt,
                       id: approvalActivity.id,
@@ -433,7 +567,7 @@ export class AgentRuntime {
                     })
                   : "denied";
                 this.throwIfCanceled(request.signal);
-                if (decision === "approved") {
+                if (userDecision === "approved") {
                   metrics.approvedApprovals += 1;
                 } else {
                   metrics.deniedApprovals += 1;
@@ -442,12 +576,12 @@ export class AgentRuntime {
                   ...approvalActivity,
                   status: "completed",
                   detail:
-                    decision === "approved"
+                    userDecision === "approved"
                       ? "Autorizado pelo usuário"
                       : "Negado pelo usuário",
                   completedAt: new Date().toISOString(),
                 });
-                return decision;
+                return userDecision;
               },
             },
           );
@@ -1155,6 +1289,136 @@ function isNonProductiveDiscovery(
   return decision.name === "navbrain.search" && observation.metadata?.found === false;
 }
 
+function buildDynamicRuntimeGuidance(steps: AgentStep[]): string | undefined {
+  const missingPaths = getKnownMissingReadPaths(steps);
+
+  if (!missingPaths.length) {
+    return undefined;
+  }
+
+  const latestFileList = getLatestFileListObservation(steps);
+  const candidatePaths = getKnownMissingCandidatePaths(steps);
+  const candidateGuidance = candidatePaths.length
+    ? `Candidate existing path(s): ${candidatePaths.join(", ")}.`
+    : "If no listed path matches the intended target, plan a create or rename operation instead of reading the missing path again.";
+  const fileListGuidance = latestFileList
+    ? `Latest file-list observation is already available; do not call workspace.listFiles again with the same input. Use these paths exactly:\n${truncateRepeatedToolObservation(latestFileList, 1_200)}`
+    : undefined;
+
+  return [
+    `Known missing file path(s): ${missingPaths.join(", ")}.`,
+    "Do not call workspace.readFile or workspace.readRange for those exact paths again unless a later write/rename creates them.",
+    candidateGuidance,
+    fileListGuidance,
+  ].filter((value): value is string => Boolean(value)).join("\n");
+}
+
+function getKnownMissingFileObservation(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  steps: AgentStep[],
+): AgentToolResult | undefined {
+  if (decision.name !== "workspace.readFile" && decision.name !== "workspace.readRange") {
+    return undefined;
+  }
+
+  const path = getDecisionInputPath(decision);
+
+  if (!path || !getKnownMissingReadPaths(steps).includes(path)) {
+    return undefined;
+  }
+
+  const candidates = getKnownMissingCandidatePaths(steps);
+  const candidateText = candidates.length
+    ? ` Candidate existing path(s): ${candidates.join(", ")}.`
+    : " No known candidate path exists from prior observations.";
+
+  return {
+    content:
+      `ERR_KNOWN_MISSING_FILE_PATH: ${path} was already reported missing in this run.${candidateText} Do not retry this exact read. Choose an existing path from the latest file list/search results, create the file if it is required, or finish if the task no longer needs it.`,
+    isError: true,
+    metadata: {
+      code: "ERR_KNOWN_MISSING_FILE_PATH",
+      path,
+      candidatePaths: candidates,
+    },
+  };
+}
+
+function getKnownMissingReadPaths(steps: AgentStep[]): string[] {
+  const paths = new Set<string>();
+
+  for (const step of steps) {
+    if (
+      step.decision.type !== "tool" ||
+      (step.decision.name !== "workspace.readFile" &&
+        step.decision.name !== "workspace.readRange")
+    ) {
+      continue;
+    }
+
+    const code = getString(step.observation?.metadata?.code);
+    const content = step.observation?.content ?? "";
+
+    if (
+      code === "ERR_FILE_NOT_FOUND" ||
+      code === "ERR_KNOWN_MISSING_FILE_PATH" ||
+      /ENOENT|no such file|file not found|FileNotFound/i.test(content)
+    ) {
+      const path = getString(step.observation?.metadata?.path) ??
+        getDecisionInputPath(step.decision);
+
+      if (path) {
+        paths.add(path);
+      }
+    }
+  }
+
+  return [...paths];
+}
+
+function getKnownMissingCandidatePaths(steps: AgentStep[]): string[] {
+  const candidates = new Set<string>();
+
+  for (const step of steps) {
+    if (step.decision.type !== "tool") {
+      continue;
+    }
+
+    for (const candidate of getStringArray(step.observation?.metadata?.candidatePaths)) {
+      candidates.add(candidate);
+    }
+  }
+
+  return [...candidates].slice(0, 12);
+}
+
+function getLatestFileListObservation(steps: AgentStep[]): string | undefined {
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index];
+
+    if (
+      step.decision.type === "tool" &&
+      step.decision.name === "workspace.listFiles" &&
+      step.observation?.content &&
+      !step.observation.isError
+    ) {
+      return step.observation.content;
+    }
+  }
+
+  return undefined;
+}
+
+function getDecisionInputPath(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+): string | undefined {
+  if (!decision.input || typeof decision.input !== "object") {
+    return undefined;
+  }
+
+  return getString((decision.input as Record<string, unknown>).path);
+}
+
 function isReusableReadTool(name: string): boolean {
   return name === "workspace.readFile" || name === "workspace.readRange";
 }
@@ -1204,21 +1468,32 @@ function getRuntimeBudgetViolation(
     );
   }
 
-  if (isAfterRecoverableError(steps) && counts.recoveries >= budget.maxRecoveries) {
+  if (
+    isAfterRecoverableError(steps) &&
+    getConsecutiveRecoveryCount(steps) >= budget.maxRecoveries
+  ) {
     return buildBudgetExceededObservation("recovery attempts", budget.maxRecoveries);
   }
 
+  return undefined;
+}
+
+function getRepeatedEquivalentBudgetViolation(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  steps: AgentStep[],
+  budget: Required<AgentRuntimeBudget>,
+): AgentToolResult | undefined {
   if (
-    getConsecutiveEquivalentToolCallCount(decision, steps) >=
+    getConsecutiveEquivalentToolCallCount(decision, steps) <
       budget.maxRepeatedEquivalentActions
   ) {
-    return buildBudgetExceededObservation(
-      "repeated equivalent actions",
-      budget.maxRepeatedEquivalentActions,
-    );
+    return undefined;
   }
 
-  return undefined;
+  return buildBudgetExceededObservation(
+    "repeated equivalent actions",
+    budget.maxRepeatedEquivalentActions,
+  );
 }
 
 function getRuntimeBudgetCounts(steps: AgentStep[]): {
@@ -1277,6 +1552,22 @@ function isAfterRecoverableError(steps: AgentStep[]): boolean {
   return Boolean(latest?.observation?.isError || latest?.observation?.metadata?.repeatedToolCall);
 }
 
+function getConsecutiveRecoveryCount(steps: AgentStep[]): number {
+  let count = 0;
+
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index];
+
+    if (!step.observation?.isError && !step.observation?.metadata?.repeatedToolCall) {
+      break;
+    }
+
+    count += 1;
+  }
+
+  return count;
+}
+
 function getConsecutiveEquivalentToolCallCount(
   decision: Extract<AgentDecision, { type: "tool" }>,
   steps: AgentStep[],
@@ -1315,6 +1606,55 @@ function buildBudgetExceededObservation(
       limit: max,
     },
   };
+}
+
+function buildRepeatedToolCallObservation(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  steps: AgentStep[],
+): AgentToolResult {
+  const previous = findPreviousEquivalentToolStep(decision, steps);
+  const previousObservation = previous?.observation?.content
+    ? ` Previous observation: ${truncateRepeatedToolObservation(previous.observation.content)}`
+    : "";
+
+  return {
+    content:
+      `ERR_REPEATED_TOOL_CALL: ${decision.name} was requested again with the exact same input after ${MAX_IDENTICAL_CONSECUTIVE_CALLS} consecutive equivalent call(s).${previousObservation} Do not call the same tool with the same input again. Use the previous observation, choose a different file/tool, narrow the patch to the failing area, run targeted validation, or finish if the task is complete.`,
+    isError: true,
+    metadata: {
+      code: "ERR_REPEATED_TOOL_CALL",
+      repeatedToolCall: true,
+      tool: decision.name,
+      reusedStep: previous?.index,
+    },
+  };
+}
+
+function findPreviousEquivalentToolStep(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  steps: AgentStep[],
+): AgentStep | undefined {
+  const signature = `${decision.name}:${stableStringify(decision.input)}`;
+
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const previous = steps[index];
+
+    if (
+      previous.decision.type === "tool" &&
+      `${previous.decision.name}:${stableStringify(previous.decision.input)}` ===
+        signature
+    ) {
+      return previous;
+    }
+  }
+
+  return undefined;
+}
+
+function truncateRepeatedToolObservation(value: string, maxChars = 700): string {
+  return value.length <= maxChars
+    ? value
+    : `${value.slice(0, maxChars)} [truncated]`;
 }
 
 function evaluateRun(
@@ -1395,11 +1735,57 @@ function getPlanOnlyObservation(
 function getAutomaticApprovalDecision(
   autonomy: "ask" | "autoEdit" | "planOnly",
   risk: Extract<AgentToolRisk, "write" | "execute" | "destructive">,
+  toolName: string,
+  prompt: AgentApprovalPrompt,
 ): "approved" | undefined {
-  return autonomy === "autoEdit" && risk === "write"
-    ? "approved"
-    : undefined;
+  if (autonomy !== "autoEdit") {
+    return undefined;
+  }
+
+  if (risk === "write") {
+    return "approved";
+  }
+
+  if (
+    risk === "execute" &&
+    toolName === "terminal.run" &&
+    isAutoEditSetupTerminalCommand(prompt.details)
+  ) {
+    return "approved";
+  }
+
+  return undefined;
 }
+
+function isAutoEditSetupTerminalCommand(details: string | undefined): boolean {
+  const command = normalizeCommand(details ?? "");
+
+  if (!command) {
+    return false;
+  }
+
+  return AUTO_EDIT_SETUP_TERMINAL_COMMAND_PATTERNS.some((pattern) =>
+    pattern.test(command)
+  );
+}
+
+const PACKAGE_TOKEN_PATTERN =
+  String.raw`(?:-[a-z0-9-]+|--[a-z0-9-]+|@?[a-z0-9._-]+(?:/[a-z0-9._-]+)?(?:@[a-z0-9._~^+-]+)?)`;
+
+const AUTO_EDIT_SETUP_TERMINAL_COMMAND_PATTERNS = [
+  /^npm (?:create|init) vite@latest \. -- --template [a-z0-9-]+$/,
+  /^npm install$/,
+  new RegExp(`^npm install(?: ${PACKAGE_TOKEN_PATTERN})+$`),
+  new RegExp(`^npm (?:i|add)(?: ${PACKAGE_TOKEN_PATTERN})+$`),
+  /^npx create-vite(?:@latest)? \. --template [a-z0-9-]+$/,
+  /^pnpm create vite(?:@latest)? \. --template [a-z0-9-]+$/,
+  /^pnpm dlx create-vite(?:@latest)? \. --template [a-z0-9-]+$/,
+  /^pnpm install$/,
+  new RegExp(`^pnpm (?:install|add)(?: ${PACKAGE_TOKEN_PATTERN})+$`),
+  /^yarn create vite \. --template [a-z0-9-]+$/,
+  /^yarn install$/,
+  new RegExp(`^yarn add(?: ${PACKAGE_TOKEN_PATTERN})+$`),
+];
 
 function getChangeSetViolationObservation(
   decision: AgentDecision,

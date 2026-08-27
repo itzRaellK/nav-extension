@@ -249,8 +249,8 @@ function createVsCodeTerminalHost(): TerminalHost {
 
 function parseTerminalRunRequest(input: unknown): TerminalRunRequest {
   const parsed = getObjectInput(input);
-  const command = getRequiredString(parsed, "command");
-  const args = getStringArray(parsed, "args");
+  let command = getRequiredString(parsed, "command");
+  let args = getStringArray(parsed, "args");
   const cwd = getOptionalString(parsed, "cwd");
   const timeoutMs = getBoundedInteger(
     parsed,
@@ -259,6 +259,18 @@ function parseTerminalRunRequest(input: unknown): TerminalRunRequest {
     1_000,
     MAX_TIMEOUT_MS,
   );
+
+  if (/\s/.test(command)) {
+    if (args.length) {
+      throw new Error(
+        "terminal.run command must be the executable name; move arguments into args.",
+      );
+    }
+
+    const tokens = splitCommandLine(command);
+    command = tokens[0];
+    args = tokens.slice(1);
+  }
 
   if (/[|&;<>()]/.test(command)) {
     throw new Error("terminal.run command must be an executable, not shell syntax.");
@@ -350,22 +362,100 @@ function isPackageInstallCommand(request: TerminalRunRequest): boolean {
   const args = request.args.map((arg) => arg.toLowerCase());
 
   if (command === "npm") {
-    return args[0] === "install" || args[0] === "i" || args[0] === "add";
+    return (
+      args[0] === "install" ||
+      args[0] === "i" ||
+      args[0] === "add" ||
+      args[0] === "create" ||
+      args[0] === "init"
+    );
   }
 
   if (command === "pnpm") {
-    return args[0] === "install" || args[0] === "add";
+    return (
+      args[0] === "install" ||
+      args[0] === "add" ||
+      args[0] === "create" ||
+      args[0] === "dlx"
+    );
   }
 
   if (command === "yarn") {
-    return args[0] === "install" || args[0] === "add";
+    return args[0] === "install" || args[0] === "add" || args[0] === "create";
+  }
+
+  if (command === "npx") {
+    return true;
   }
 
   return false;
 }
 
 function quoteArgument(value: string): string {
-  return /\s/.test(value) ? JSON.stringify(value) : value;
+  return /[\s|&;<>()]/.test(value) ? JSON.stringify(value) : value;
+}
+
+function splitCommandLine(value: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | undefined;
+  let escaping = false;
+
+  for (const char of value.trim()) {
+    if (escaping) {
+      current += char;
+      escaping = false;
+      continue;
+    }
+
+    if (quote) {
+      if (char === "\\") {
+        escaping = true;
+        continue;
+      }
+
+      if (char === quote) {
+        quote = undefined;
+        continue;
+      }
+
+      current += char;
+      continue;
+    }
+
+    if (/[|&;<>()]/.test(char)) {
+      throw new Error("terminal.run command must be an executable, not shell syntax.");
+    }
+
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+
+    if (/\s/.test(char)) {
+      if (current) {
+        tokens.push(current);
+        current = "";
+      }
+      continue;
+    }
+
+    current += char;
+  }
+
+  if (escaping || quote) {
+    throw new Error("terminal.run command has an unterminated quoted argument.");
+  }
+
+  if (current) {
+    tokens.push(current);
+  }
+
+  if (!tokens.length) {
+    throw new Error("terminal.run requires a non-empty command.");
+  }
+
+  return tokens;
 }
 
 function appendLimitedOutput(current: string, chunk: string): string {

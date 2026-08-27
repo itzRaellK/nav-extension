@@ -5,12 +5,21 @@ import { getCurrentDatePrompt } from "./agentPromptTime";
 const MAX_CONTEXT_CHARS = 18_000;
 const MAX_PLAN_STEPS = 8;
 const MAX_PLAN_ITEMS = 6;
+const MAX_PLAN_PATHS = 12;
+
+export type AgentPlanArtifactScopeMode = "single" | "multiple" | "unknown";
+
+export interface AgentPlanArtifactScope {
+  mode: AgentPlanArtifactScopeMode;
+  paths: string[];
+}
 
 export interface AgentPlan {
   summary: string;
   steps: string[];
   risks: string[];
   verification: string[];
+  artifactScope?: AgentPlanArtifactScope;
 }
 
 export interface AgentPlanRequest {
@@ -50,8 +59,9 @@ export function buildAgentPlannerMessages(
         "Group edits by intent, not by technology: inspect relevant files, apply one coherent change set, update connected imports/usages/configuration, then verify.",
         "For multi-file work, name the expected affected files or areas when they are known from the goal/context.",
         "For new-artifact work where requested files are known from the goal, plan creation directly instead of spending the run searching for files that should not exist yet.",
+        "Decide the artifact scope from user intent. Use artifactScope.mode \"single\" when the requested deliverable belongs in one file, \"multiple\" when separate file artifacts are intended, or \"unknown\" when unclear. Include only explicit concrete file paths in artifactScope.paths; do not turn slash-separated technology or UI wording into paths.",
         request.responseLanguageInstruction,
-        "Use this JSON shape exactly: {\"summary\":\"...\",\"steps\":[\"...\"],\"risks\":[\"...\"],\"verification\":[\"...\"]}.",
+        "Use this JSON shape exactly: {\"summary\":\"...\",\"steps\":[\"...\"],\"risks\":[\"...\"],\"verification\":[\"...\"],\"artifactScope\":{\"mode\":\"single|multiple|unknown\",\"paths\":[\"...\"]}}.",
         `Keep steps between 2 and ${MAX_PLAN_STEPS}. Keep risks and verification concise.`,
       ].filter(Boolean).join("\n"),
     },
@@ -74,6 +84,7 @@ export function parseAgentPlan(content: string): AgentPlan {
   const steps = getStringArray(parsed.steps, MAX_PLAN_STEPS);
   const risks = getStringArray(parsed.risks, MAX_PLAN_ITEMS);
   const verification = getStringArray(parsed.verification, MAX_PLAN_ITEMS);
+  const artifactScope = parseArtifactScope(parsed.artifactScope);
 
   if (!summary) {
     throw new Error("Agent planner output omitted summary.");
@@ -88,6 +99,7 @@ export function parseAgentPlan(content: string): AgentPlan {
     steps,
     risks,
     verification,
+    artifactScope,
   };
 }
 
@@ -110,6 +122,10 @@ export function buildFallbackAgentPlan(
     verification: [
       "Use git diff/status, diagnostics, preview, and configured tests according to policy.",
     ],
+    artifactScope: {
+      mode: "unknown",
+      paths: [],
+    },
   };
 }
 
@@ -117,6 +133,13 @@ export function formatAgentPlanForContext(plan: AgentPlan): string {
   return [
     "Structured agent plan:",
     `Summary: ${plan.summary}`,
+    plan.artifactScope
+      ? `Artifact scope: ${plan.artifactScope.mode}${
+        plan.artifactScope.paths.length
+          ? ` (${plan.artifactScope.paths.join(", ")})`
+          : ""
+      }`
+      : undefined,
     formatList("Steps", plan.steps),
     plan.risks.length ? formatList("Risks", plan.risks) : undefined,
     plan.verification.length
@@ -164,6 +187,28 @@ function getStringArray(value: unknown, maxItems: number): string[] {
     .map((item) => item.trim())
     .filter(Boolean)
     .slice(0, maxItems);
+}
+
+function parseArtifactScope(value: unknown): AgentPlanArtifactScope | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const raw = value as Record<string, unknown>;
+  const mode = raw.mode;
+
+  if (mode !== "single" && mode !== "multiple" && mode !== "unknown") {
+    return undefined;
+  }
+
+  return {
+    mode,
+    paths: getStringArray(raw.paths, MAX_PLAN_PATHS),
+  };
 }
 
 function formatList(label: string, items: string[]): string {

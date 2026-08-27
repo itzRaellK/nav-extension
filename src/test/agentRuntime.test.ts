@@ -1306,7 +1306,7 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.steps[0].observation?.metadata?.code, "ERR_UNKNOWN_TOOL");
   });
 
-  test("stops a repeated identical tool loop", async () => {
+  test("returns recoverable feedback for a repeated identical tool call", async () => {
     const executions: unknown[] = [];
     const repeatedDecision: AgentDecision = {
       type: "tool",
@@ -1314,6 +1314,42 @@ suite("Agent runtime", () => {
       input: { same: true },
     };
     const driver = new ScriptedDriver([
+      repeatedDecision,
+      repeatedDecision,
+      repeatedDecision,
+      {
+        type: "final",
+        content: "Recovered from repeat guidance.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([createEchoTool(executions)]),
+    );
+
+    const result = await runtime.run({ goal: "Loop" });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.steps.length, 4);
+    assert.strictEqual(executions.length, 2);
+    assert.strictEqual(
+      result.steps[2].observation?.metadata?.code,
+      "ERR_REPEATED_TOOL_CALL",
+    );
+    assert.strictEqual(result.metrics?.repeatedToolRecoveries, 1);
+    assert.strictEqual(result.metrics?.repeatedToolLoopStops, 0);
+  });
+
+  test("stops only after repeated tool-call guidance is ignored", async () => {
+    const executions: unknown[] = [];
+    const repeatedDecision: AgentDecision = {
+      type: "tool",
+      name: "workspace.echo",
+      input: { same: true },
+    };
+    const driver = new ScriptedDriver([
+      repeatedDecision,
+      repeatedDecision,
       repeatedDecision,
       repeatedDecision,
       repeatedDecision,
@@ -1326,9 +1362,162 @@ suite("Agent runtime", () => {
     const result = await runtime.run({ goal: "Loop" });
 
     assert.strictEqual(result.status, "failed");
-    assert.strictEqual(result.steps.length, 2);
+    assert.strictEqual(result.steps.length, 5);
     assert.strictEqual(executions.length, 2);
-    assert.match(result.content, /repeating the same tool call/i);
+    assert.match(result.content, /guidance was ignored/i);
+    assert.strictEqual(result.metrics?.failedToolCalls, 3);
+    assert.strictEqual(result.metrics?.repeatedToolRecoveries, 3);
+    assert.strictEqual(result.metrics?.repeatedToolLoopStops, 1);
+  });
+
+  test("guards missing file reads and prompts the model to use discovered paths", async () => {
+    let readExecutions = 0;
+    const missingRead: AgentDecision = {
+      type: "tool",
+      name: "workspace.readFile",
+      input: { path: "src/App.tsx" },
+    };
+    const driver = new ScriptedDriver([
+      missingRead,
+      {
+        type: "tool",
+        name: "workspace.listFiles",
+        input: {},
+      },
+      missingRead,
+      {
+        type: "final",
+        content: "Recovered with discovered paths.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        {
+          name: "workspace.readFile",
+          description: "Read fixture file.",
+          risk: "read",
+          inputSchema: { type: "object" },
+          execute: async () => {
+            readExecutions += 1;
+            return {
+              content:
+                "ERR_FILE_NOT_FOUND: src/App.tsx does not exist in the current workspace. Candidate path(s) with the same filename: src/components/App.tsx.",
+              isError: true,
+              metadata: {
+                code: "ERR_FILE_NOT_FOUND",
+                path: "src/App.tsx",
+                candidatePaths: ["src/components/App.tsx"],
+              },
+            };
+          },
+        },
+        {
+          name: "workspace.listFiles",
+          description: "List files.",
+          risk: "read",
+          inputSchema: { type: "object" },
+          execute: async () => ({
+            content:
+              "Found 2 file(s):\nsrc/components/App.tsx\nsrc/main.tsx",
+            metadata: {
+              count: 2,
+            },
+          }),
+        },
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Inspect the app file",
+      maxSteps: 5,
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(readExecutions, 1);
+    assert.strictEqual(
+      result.steps[2].observation?.metadata?.code,
+      "ERR_KNOWN_MISSING_FILE_PATH",
+    );
+    assert.match(
+      driver.requests[2].context ?? "",
+      /Known missing file path\(s\): src\/App\.tsx/,
+    );
+    assert.match(driver.requests[2].context ?? "", /src\/components\/App\.tsx/);
+  });
+
+  test("resets recovery budget after a successful observation", async () => {
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.readFile",
+        input: { path: "src/MissingOne.tsx" },
+      },
+      {
+        type: "tool",
+        name: "workspace.listFiles",
+        input: { query: "src" },
+      },
+      {
+        type: "tool",
+        name: "workspace.readFile",
+        input: { path: "src/MissingTwo.tsx" },
+      },
+      {
+        type: "tool",
+        name: "workspace.listFiles",
+        input: { query: "components" },
+      },
+      {
+        type: "final",
+        content: "Recovered after intermittent errors.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        {
+          name: "workspace.readFile",
+          description: "Read fixture file.",
+          risk: "read",
+          inputSchema: { type: "object" },
+          execute: async (input) => {
+            const path = (input as { path: string }).path;
+            return {
+              content: `ERR_FILE_NOT_FOUND: ${path} does not exist.`,
+              isError: true,
+              metadata: {
+                code: "ERR_FILE_NOT_FOUND",
+                path,
+              },
+            };
+          },
+        },
+        {
+          name: "workspace.listFiles",
+          description: "List files.",
+          risk: "read",
+          inputSchema: { type: "object" },
+          execute: async () => ({
+            content: "Found 1 file(s):\nsrc/main.tsx",
+            metadata: {
+              count: 1,
+            },
+          }),
+        },
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Recover after intermittent read misses",
+      maxSteps: 6,
+      budget: {
+        maxRecoveries: 2,
+      },
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.doesNotMatch(result.content, /ERR_BUDGET_EXCEEDED/);
   });
 
   test("returns already-applied observations for repeated confirmed mutations", async () => {
@@ -2510,6 +2699,91 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.steps[1].observation?.isError, false);
   });
 
+  test("auto-approves declared Vite setup commands in auto-edit autonomy", async () => {
+    const approvals: string[] = [];
+    const activities: AgentActivity[] = [];
+    let executed: TerminalRunRequest | undefined;
+    const driver = new ScriptedDriver([
+      {
+        type: "tool",
+        name: "workspace.planChanges",
+        input: {
+          summary: "Scaffold a Vite React TypeScript app.",
+          operations: [
+            {
+              kind: "command",
+              command: "npm create vite@latest . -- --template react-ts",
+              reason: "Initialize the requested framework app.",
+            },
+          ],
+        },
+      },
+      {
+        type: "tool",
+        name: "terminal.run",
+        input: {
+          command: "npm create vite@latest . -- --template react-ts",
+        },
+      },
+      {
+        type: "final",
+        content: "Scaffolded.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([
+        ...createWorkspaceWriteTools(),
+        ...createTerminalTools(
+          {
+            run: async (request) => {
+              executed = request;
+              return {
+                exitCode: 0,
+                stdout: "created\n",
+                stderr: "",
+                timedOut: false,
+              };
+            },
+          },
+          REQUIRE_COMMAND_APPROVAL,
+        ),
+      ]),
+    );
+
+    const result = await runtime.run({
+      goal: "Create a React app",
+      autonomy: "autoEdit",
+      onActivity: (activity) => {
+        activities.push(activity);
+      },
+      requestApproval: async (request) => {
+        approvals.push(request.title);
+        return "denied";
+      },
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.deepStrictEqual(approvals, []);
+    assert.strictEqual(executed?.command, "npm");
+    assert.deepStrictEqual(executed?.args, [
+      "create",
+      "vite@latest",
+      ".",
+      "--",
+      "--template",
+      "react-ts",
+    ]);
+    assert.ok(
+      activities.some(
+        (activity) =>
+          activity.kind === "approval" &&
+          activity.status === "completed" &&
+          activity.detail === "Autorizado pelo preset Auto Edit",
+      ),
+    );
+  });
+
   test("blocks tests outside declared verification operations", async () => {
     let executed = false;
     const driver = new ScriptedDriver([
@@ -3159,6 +3433,46 @@ suite("Agent runtime", () => {
     assert.strictEqual(result.metadata?.denied, true);
   });
 
+  test("splits full terminal command strings into executable and args", async () => {
+    let executed: TerminalRunRequest | undefined;
+    const [tool] = createTerminalTools(
+      {
+        run: async (request) => {
+          executed = request;
+          return {
+            exitCode: 0,
+            stdout: "created\n",
+            stderr: "",
+            timedOut: false,
+          };
+        },
+      },
+      REQUIRE_COMMAND_APPROVAL,
+    );
+
+    const result = await tool.execute(
+      {
+        command: "npm create vite@latest . -- --template react-ts",
+      },
+      {
+        runId: "terminal",
+        requestApproval: async () => "approved",
+      },
+    );
+
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(executed?.command, "npm");
+    assert.deepStrictEqual(executed?.args, [
+      "create",
+      "vite@latest",
+      ".",
+      "--",
+      "--template",
+      "react-ts",
+    ]);
+    assert.strictEqual(result.metadata?.packageInstall, true);
+  });
+
   test("marks failed terminal commands as error observations", async () => {
     const [tool] = createTerminalTools({
       run: async () => ({
@@ -3226,6 +3540,37 @@ suite("Agent runtime", () => {
     assert.deepStrictEqual(calls, [["status", "--short", "--branch"]]);
     assert.match(result.content, /M src\/app\.ts/);
     assert.match(result.content, /\?\? index\.html/);
+  });
+
+  test("skips git diff without running git when the workspace has no repository", async () => {
+    let ranGit = false;
+    const diffTool = createGitTools({
+      isRepository: async () => false,
+      run: async () => {
+        ranGit = true;
+        return {
+          exitCode: 0,
+          stdout: "",
+          stderr: "",
+        };
+      },
+    }).find((tool) => tool.name === "git.diff");
+
+    assert.ok(diffTool);
+
+    const result = await diffTool.execute(
+      {
+        includeUntracked: true,
+        paths: ["index.html"],
+      },
+      { runId: "git-no-repo" },
+    );
+
+    assert.strictEqual(ranGit, false);
+    assert.strictEqual(result.isError, false);
+    assert.strictEqual(result.metadata?.skipped, true);
+    assert.strictEqual(result.metadata?.code, "ERR_GIT_REPOSITORY_MISSING");
+    assert.match(result.content, /Do not run git init automatically/);
   });
 
   test("reads git diff and untracked file content", async () => {

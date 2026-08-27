@@ -27,6 +27,11 @@ import { AgentRuntime } from "./agentRuntime";
 import { maybeRunSubtaskOrchestration } from "./agentSubtaskOrchestrator";
 import { AgentSubtaskStateStore } from "./agentSubtaskStore";
 import { AgentTaskGraphState } from "./agentSubtasks";
+import {
+  formatAgentTaskContinuationState,
+  runAgentTaskWithContinuations,
+  shouldContinueAgentTask,
+} from "./agentTaskController";
 import { AgentToolRegistry } from "./agentToolRegistry";
 import {
   AgentActivity,
@@ -37,6 +42,7 @@ import {
   AgentAutonomyPreset,
   AgentRunMetrics,
   AgentRunResult,
+  AgentRuntimeBudget,
 } from "./agentTypes";
 import {
   AgentVerificationReport,
@@ -50,6 +56,7 @@ import { createAgentExploration } from "./agentExplorer";
 import { AgentPromptBudgetOptions } from "./agentWorkingMemory";
 
 const MAX_AGENT_CORRECTION_ATTEMPTS = 1;
+const MAX_AGENT_CONTINUATION_ATTEMPTS = 3;
 
 export interface AgentConversationRunRequest {
   runId: string;
@@ -159,6 +166,10 @@ export class AgentConversationRunner {
       plan,
       effectiveRequest.goal,
     );
+    const runtimeStepBudget = getConversationRuntimeStepBudget(
+      effectiveRequest.promptBudget,
+    );
+    const runtimeBudget = buildConversationRuntimeBudget(runtimeStepBudget);
     let subtaskState: AgentTaskGraphState | undefined;
     const orchestrationResult = await effectiveRequest.performanceTrace.measure(
       "agent",
@@ -185,14 +196,45 @@ export class AgentConversationRunner {
         }
 
         return {
-          result: await runtime.run({
-            runId: effectiveRequest.runId,
-            goal: effectiveRequest.goal,
-            context: agentContext,
+          result: await runAgentTaskWithContinuations({
+            runtime,
+            runRequest: {
+              runId: effectiveRequest.runId,
+              goal: effectiveRequest.goal,
+              context: agentContext,
+              signal: effectiveRequest.signal,
+              autonomy: effectiveRequest.autonomy,
+              maxSteps: runtimeStepBudget,
+              budget: runtimeBudget,
+              onActivity: effectiveRequest.onActivity,
+              requestApproval: effectiveRequest.requestApproval,
+            },
             signal: effectiveRequest.signal,
-            autonomy: effectiveRequest.autonomy,
-            onActivity: effectiveRequest.onActivity,
-            requestApproval: effectiveRequest.requestApproval,
+            maxContinuationAttempts: MAX_AGENT_CONTINUATION_ATTEMPTS,
+            continuationRunIdPrefix: effectiveRequest.runId,
+            buildContinuationGoal: ({ attempt, maxAttempts, result }) =>
+              buildAgentContinuationGoal({
+                originalGoal: effectiveRequest.goal,
+                attempt,
+                maxAttempts,
+                result,
+              }),
+            buildContinuationContext: ({ result }) =>
+              buildAgentContinuationContext(agentContext, result),
+            onContinuationStart: async ({ attempt, maxAttempts }) => {
+              await effectiveRequest.startActivity(
+                "inference",
+                `Continuando agente (${attempt}/${maxAttempts})...`,
+              );
+            },
+            onContinuationComplete: async ({ continuation }) => {
+              await effectiveRequest.finishActivity(
+                continuation.status === "failed" ? "failed" : "completed",
+                shouldContinueAgentTask(continuation)
+                  ? "Rodada continuada atingiu um limite recuperável; avaliando nova continuação"
+                  : "Rodada continuada concluída",
+              );
+            },
           }),
           state: undefined,
         };
@@ -404,16 +446,59 @@ export class AgentConversationRunner {
 
       const correctionResult = await request.performanceTrace.measure(
         "agent",
-        () => runtime.run({
-          runId: `${result.runId}-correction-${attempt}`,
-          goal: correctionGoal,
-          context:
-            "This is an automatic correction run after verifier failure. Use the verification report as the source of truth for what must be fixed.",
-          signal: request.signal,
-          autonomy: request.autonomy,
-          onActivity: request.onActivity,
-          requestApproval: request.requestApproval,
-        }),
+        () => {
+          const correctionStepBudget = Math.max(
+            10,
+            Math.ceil(getConversationRuntimeStepBudget(request.promptBudget) / 2),
+          );
+          const correctionContext =
+            "This is an automatic correction run after verifier failure. Use the verification report as the source of truth for what must be fixed.";
+          const correctionRunRequest = {
+            runId: `${result.runId}-correction-${attempt}`,
+            goal: correctionGoal,
+            context: correctionContext,
+            signal: request.signal,
+            autonomy: request.autonomy,
+            maxSteps: correctionStepBudget,
+            budget: {
+              ...buildConversationRuntimeBudget(correctionStepBudget),
+              maxRecoveries: 1,
+            },
+            onActivity: request.onActivity,
+            requestApproval: request.requestApproval,
+          };
+
+          return runAgentTaskWithContinuations({
+            runtime,
+            runRequest: correctionRunRequest,
+            signal: request.signal,
+            maxContinuationAttempts: 2,
+            continuationRunIdPrefix: correctionRunRequest.runId,
+            buildContinuationGoal: ({ attempt: continuationAttempt, maxAttempts, result }) =>
+              buildAgentContinuationGoal({
+                originalGoal: correctionGoal,
+                attempt: continuationAttempt,
+                maxAttempts,
+                result,
+              }),
+            buildContinuationContext: ({ result }) =>
+              buildAgentContinuationContext(correctionContext, result),
+            onContinuationStart: async ({ attempt: continuationAttempt, maxAttempts }) => {
+              await request.startActivity(
+                "validation",
+                `Continuando correção (${continuationAttempt}/${maxAttempts})...`,
+              );
+            },
+            onContinuationComplete: async ({ continuation }) => {
+              await request.finishActivity(
+                continuation.status === "failed" ? "failed" : "completed",
+                shouldContinueAgentTask(continuation)
+                  ? "Correção atingiu um limite recuperável; avaliando nova continuação"
+                  : "Correção continuada concluída",
+              );
+            },
+          });
+        },
       );
       throwIfCanceled(request.signal);
 
@@ -565,6 +650,67 @@ function throwIfCanceled(signal: AbortSignal): void {
   }
 }
 
+function getConversationRuntimeStepBudget(
+  budget: AgentPromptBudgetOptions | undefined,
+): number {
+  const contextWindow = budget?.contextWindow ?? 8_192;
+
+  if (contextWindow <= 8_192) {
+    return 20;
+  }
+
+  if (contextWindow <= 32_768) {
+    return 24;
+  }
+
+  return 28;
+}
+
+function buildConversationRuntimeBudget(
+  maxSteps: number,
+): AgentRuntimeBudget {
+  return {
+    maxModelTurns: maxSteps,
+    maxReadOps: Math.max(40, maxSteps * 3),
+    maxMutations: Math.max(12, Math.ceil(maxSteps * 0.75)),
+    maxVerificationCycles: 3,
+    maxRecoveries: 3,
+  };
+}
+
+function buildAgentContinuationGoal(options: {
+  originalGoal: string;
+  attempt: number;
+  maxAttempts: number;
+  result: AgentRunResult;
+}): string {
+  return [
+    "Continue the same user task after the previous agent run reached its per-round step budget.",
+    `Continuation ${options.attempt} of ${options.maxAttempts}.`,
+    "",
+    "Original user goal:",
+    options.originalGoal,
+    "",
+    "Previous run status:",
+    `${options.result.status}: ${options.result.content}`,
+    "",
+    "Work in small localized blocks. Do not restart completed setup or recreate files that already exist. If the previous observation contains an error, inspect the affected file or command output, apply the smallest focused fix, and validate before moving on. If the task is now complete, produce the final answer.",
+  ].join("\n");
+}
+
+function buildAgentContinuationContext(
+  baseContext: string | undefined,
+  result: AgentRunResult,
+): string {
+  return [
+    baseContext,
+    "Automatic continuation state:",
+    formatAgentTaskContinuationState(result),
+  ]
+    .filter((value): value is string => Boolean(value))
+    .join("\n\n");
+}
+
 export function buildAgentContext(
   preparedContext: string | undefined,
   recentMessages: AIMessage[],
@@ -633,7 +779,7 @@ function getAgentPermissionPrompt(autonomy: AgentAutonomyPreset): string {
   }
 
   if (autonomy === "autoEdit") {
-    return "Current agent autonomy: Auto Edit. Repository reads and write-risk file edits are automatic. Safe validation commands allowlisted in nav.agent.commands may run automatically. Destructive actions and unlisted terminal commands still require explicit approval in the chat or are blocked by policy.";
+    return "Current agent autonomy: Auto Edit. Repository reads and write-risk file edits are automatic. Safe validation commands allowlisted in nav.agent.commands may run automatically. Common JavaScript project setup and dependency commands may also run automatically when needed for the requested implementation. Destructive actions and other unlisted terminal commands still require explicit approval in the chat or are blocked by policy.";
   }
 
   return "Current agent autonomy: Ask. Repository reads are automatic. Safe validation commands allowlisted in nav.agent.commands may run automatically. File creation, exact patches to existing files, file rename, file deletion, and unlisted terminal commands require explicit approval in the chat.";

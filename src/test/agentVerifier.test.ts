@@ -57,6 +57,36 @@ suite("Agent verifier", () => {
     ]);
   });
 
+  test("skips git diff verification when the workspace is not a Git repository", async () => {
+    const verifier = new AgentVerifier(
+      new AgentToolRegistry([
+        createTool("git.diff", [], {
+          content:
+            "Git repository not initialized for this workspace; skipped git diff.",
+          metadata: {
+            code: "ERR_GIT_REPOSITORY_MISSING",
+            skipped: true,
+            gitRepositoryMissing: true,
+          },
+        }),
+        createTool("diagnostics.get", [], {
+          content: "No diagnostics.",
+          metadata: { count: 0 },
+        }),
+      ]),
+    );
+
+    const report = await verifier.verify(createRunResult(), {
+      includeTests: false,
+    });
+
+    assert.strictEqual(report.status, "passed");
+    assert.strictEqual(report.steps[0].tool, "git.diff");
+    assert.strictEqual(report.steps[0].status, "skipped");
+    assert.match(report.summary, /git\.diff: skipped/);
+    assert.match(report.summary, /diagnostics\.get: passed/);
+  });
+
   test("marks diagnostics with errors as failed", async () => {
     const verifier = new AgentVerifier(
       new AgentToolRegistry([
@@ -105,6 +135,116 @@ suite("Agent verifier", () => {
     ]);
   });
 
+  test("flags Vite index.html created inside src", async () => {
+    const report = await new AgentVerifier(new AgentToolRegistry()).verify(
+      createRunResult({
+        files: [
+          {
+            path: "package.json",
+            operation: "created",
+          },
+          {
+            path: "vite.config.ts",
+            operation: "created",
+          },
+          {
+            path: "src/main.tsx",
+            operation: "created",
+          },
+          {
+            path: "src/index.html",
+            operation: "created",
+          },
+        ],
+      }),
+      {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includeTests: false,
+      },
+    );
+
+    assert.strictEqual(report.status, "failed");
+    assert.strictEqual(report.steps[0].tool, "project.structure");
+    assert.strictEqual(
+      report.steps[0].metadata?.code,
+      "ERR_VITE_INDEX_LOCATION",
+    );
+  });
+
+  test("skips project structure checks for subtask verification scope", async () => {
+    const report = await new AgentVerifier(new AgentToolRegistry()).verify(
+      createRunResult({
+        files: [
+          {
+            path: "package.json",
+            operation: "created",
+          },
+          {
+            path: "vite.config.ts",
+            operation: "created",
+          },
+          {
+            path: "src/main.tsx",
+            operation: "created",
+          },
+          {
+            path: "src/index.html",
+            operation: "created",
+          },
+        ],
+      }),
+      {
+        scope: "subtask",
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includeTests: false,
+      },
+    );
+
+    assert.strictEqual(report.status, "passed");
+    assert.deepStrictEqual(report.steps, []);
+  });
+
+  test("accepts Vite index.html after it is moved to the root", async () => {
+    const report = await new AgentVerifier(new AgentToolRegistry()).verify(
+      createRunResult({
+        files: [
+          {
+            path: "package.json",
+            operation: "created",
+          },
+          {
+            path: "vite.config.ts",
+            operation: "created",
+          },
+          {
+            path: "src/main.tsx",
+            operation: "created",
+          },
+          {
+            path: "src/index.html",
+            operation: "created",
+          },
+          {
+            path: "index.html",
+            operation: "renamed",
+            from: "src/index.html",
+            to: "index.html",
+          },
+        ],
+      }),
+      {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includeTests: false,
+      },
+    );
+
+    assert.strictEqual(report.status, "passed");
+    assert.deepStrictEqual(report.steps, []);
+  });
+
   test("skips missing verification tools", async () => {
     const report = await new AgentVerifier(new AgentToolRegistry()).verify(
       createRunResult(),
@@ -140,7 +280,9 @@ function createTool(
   };
 }
 
-function createRunResult(): AgentRunResult {
+function createRunResult(options: {
+  files?: AgentRunResult["workingSet"]["files"];
+} = {}): AgentRunResult {
   return {
     runId: "agent-verify",
     status: "completed",
@@ -148,7 +290,7 @@ function createRunResult(): AgentRunResult {
     steps: [],
     undoPlan: [],
     workingSet: {
-      files: [
+      files: options.files ?? [
         {
           path: "src/app.ts",
           operation: "modified",

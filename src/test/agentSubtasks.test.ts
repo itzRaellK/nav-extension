@@ -9,7 +9,10 @@ import {
   getRunnableSubtaskBatches,
   validateAgentTaskGraph,
 } from "../core/agent/agentSubtasks";
-import { AgentChangeSet } from "../core/agent/agentTypes";
+import {
+  AgentChangeSet,
+  AgentChangeSetOperation,
+} from "../core/agent/agentTypes";
 
 suite("Agent subtasks", () => {
   test("does not treat technology stack slashes as broad file scope", () => {
@@ -32,6 +35,92 @@ suite("Agent subtasks", () => {
       }),
       false,
     );
+  });
+
+  test("does not treat slash-separated landing page wording as file scope", () => {
+    assert.strictEqual(
+      hasBroadTaskSignal(
+        "Crie uma landing page de CS2/esports em um unico arquivo HTML com estados hover/focus.",
+      ),
+      false,
+    );
+  });
+
+  test("uses model-declared artifact scope before textual broad plan signals", () => {
+    assert.strictEqual(
+      hasBroadPlanSignal({
+        summary: "Create one self-contained landing page file.",
+        steps: [
+          "Create index.html.",
+          "Keep HTML, CSS, and JavaScript in the same file.",
+        ],
+        risks: [],
+        verification: ["Confirm no extra files were created."],
+        artifactScope: {
+          mode: "single",
+          paths: ["index.html"],
+        },
+      }),
+      false,
+    );
+
+    assert.strictEqual(
+      hasBroadPlanSignal({
+        summary: "Create a split landing page implementation.",
+        steps: ["Create markup.", "Create styles.", "Create interaction."],
+        risks: [],
+        verification: ["Confirm all artifacts exist."],
+        artifactScope: {
+          mode: "multiple",
+          paths: ["index.html", "styles.css", "script.js"],
+        },
+      }),
+      true,
+    );
+  });
+
+  test("allows framework scaffolds with more than twelve bounded tasks", () => {
+    const operations: AgentChangeSetOperation[] = [
+      ...[
+        "package.json",
+        "index.html",
+        "src/main.tsx",
+        "src/App.tsx",
+        "src/styles.css",
+        "src/components/Hero.tsx",
+        "src/components/Experiences.tsx",
+        "src/components/Tickets.tsx",
+        "src/components/Schedule.tsx",
+        "src/components/Footer.tsx",
+        "src/components/Navbar.tsx",
+        "src/components/CTA.tsx",
+        "src/components/AnimatedSection.tsx",
+      ].map((path): AgentChangeSetOperation => ({
+        kind: "create",
+        path,
+        reason: `Create ${path}.`,
+      })),
+      {
+        kind: "command",
+        command: "npm install",
+        reason: "Install frontend dependencies.",
+      },
+    ];
+    const changeSet: AgentChangeSet = {
+      summary: "Create a Vite React landing page project.",
+      operations,
+      verification: ["Run npm run build."],
+    };
+
+    const graph = buildAgentTaskGraphFromChangeSet(changeSet, {
+      rootGoal: "Create a React/Vite anime landing page with dependencies.",
+    });
+
+    assert.strictEqual(graph.tasks.length, 14);
+    assert.deepStrictEqual(validateAgentTaskGraph(graph), {
+      valid: true,
+      errors: [],
+    });
   });
 
   test("builds a sequential task graph from a three-file change set", () => {

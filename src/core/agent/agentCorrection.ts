@@ -60,7 +60,9 @@ export function mergeAgentRunResults(
     steps,
     workingSet: mergeWorkingSets(previous.workingSet, correction.workingSet),
     undoPlan: [...correction.undoPlan, ...previous.undoPlan],
-    failure: correction.failure ?? previous.failure,
+    failure: correction.status === "completed"
+      ? undefined
+      : correction.failure ?? previous.failure,
     metrics: mergeMetrics(previous.metrics, correction.metrics),
   };
 }
