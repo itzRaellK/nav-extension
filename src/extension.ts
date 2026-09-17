@@ -17,6 +17,7 @@ import { createAIProvider } from "./providers/providerFactory";
 import { AIChatRequest } from "./providers/aiProvider";
 import { resolveProviderApiKey } from "./core/providerApiKeys";
 import { ShadowDocumentProvider } from "./core/shadow/shadowDocumentProvider";
+import { getConfiguredModelProfiles } from "./core/userModelSettings";
 
 export function activate(context: vscode.ExtensionContext) {
   console.log("Nav is now active!");
@@ -76,11 +77,27 @@ function registerInternalAgentE2ECommands(
   context: vscode.ExtensionContext,
   secretStorage: SecretStorage,
 ): void {
-  if (!getAgentE2EEnv("PROVIDER")) {
+  if (context.extensionMode !== vscode.ExtensionMode.Test && !getAgentE2EEnv("PROVIDER")) {
     return;
   }
 
+  const pending = new Map<string, AbortController>();
   context.subscriptions.push(
+    { dispose: () => { for (const controller of pending.values()) { controller.abort(); } } },
+    vscode.commands.registerCommand(
+      "nav.internal.agentE2EConfiguredProfile",
+      async (provider: string, id: string) => {
+        const profile = getConfiguredModelProfiles().find((candidate) =>
+          candidate.provider === provider && candidate.id === id && candidate.status !== "unavailable"
+        );
+        if (!profile) { throw new Error("Requested live-test model is not configured and enabled."); }
+        if (!(await resolveProviderApiKey(secretStorage, provider, profile.apiKeySecretKey))) {
+          throw new Error("Requested live-test model has no key in this VS Code profile.");
+        }
+        return profile;
+      },
+    ),
+    vscode.commands.registerCommand("nav.internal.agentE2ECancel", (id: string) => pending.get(id)?.abort()),
     vscode.commands.registerCommand(
       "nav.internal.agentE2EHasNvidiaApiKey",
       async () => Boolean(await resolveProviderApiKey(secretStorage, "nvidia")),
@@ -88,15 +105,18 @@ function registerInternalAgentE2ECommands(
     vscode.commands.registerCommand(
       "nav.internal.agentE2ECloudChat",
       async (payload: {
+        requestId?: string;
         profile: ModelProfile;
         request: Omit<AIChatRequest, "signal">;
       }) => {
-        const provider = await createAIProvider(
-          payload.profile,
-          secretStorage,
-        );
-
-        return provider.chat(payload.request);
+        const controller = new AbortController();
+        if (payload.requestId) { pending.set(payload.requestId, controller); }
+        try {
+          const provider = await createAIProvider(payload.profile, secretStorage);
+          return await provider.chat({ ...payload.request, signal: controller.signal });
+        } finally {
+          if (payload.requestId) { pending.delete(payload.requestId); }
+        }
       },
     ),
   );

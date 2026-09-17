@@ -1,11 +1,19 @@
 # Nav Documentation
 
 Status: active
-Updated: 2026-08-24
+Updated: 2026-09-17
 
 ## Purpose
 
 This folder is the project memory for Nav. It must explain the current system, record important decisions, preserve diagnostic evidence, and keep a closed plan for the Codex-like agent foundation.
+
+## Current Handoff
+
+Code baseline: `b7b3873` (2026-08-27). The foundation checklist is complete; multi-file reliability and the interactive release smoke remain open. Automatic task continuations are implemented, but the older local-model E2Es do not validate this latest code.
+
+The current test target is the user's enabled DeepSeek V4 Flash profile. Luna is unavailable due to lack of credit and must not be used as a fallback in this diagnostic. Start with the [DeepSeek diagnostic protocol](diagnostics/agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17) and the updated [subtask handoff](diagnostics/subtask-orchestration-pendencias.md).
+
+The [September 17 live report](diagnostics/deepseek-2026-09-17.md) records real DeepSeek results, two confirmed fixes and the Explorer attachment change for version 0.1.1. The original 50-minute stall is still not conclusively attributed.
 
 ## Documentation Standard
 
@@ -49,9 +57,9 @@ Rules:
 ### Architecture
 
 - [`architecture/overview.md`](architecture/overview.md): extension structure and high-level architecture.
-- [`architecture/agent-runtime.md`](architecture/agent-runtime.md): agent runtime, bounded working memory, tools, permissions, verifier and planned file-subtask orchestration.
+- [`architecture/agent-runtime.md`](architecture/agent-runtime.md): agent runtime, bounded working memory, tools, permissions, verifier and bounded continuations.
 - [`architecture/context-pipeline.md`](architecture/context-pipeline.md): conversation context, condenser, NavBrain integration and continuity notes.
-- [`architecture/subtask-orchestration.md`](architecture/subtask-orchestration.md): planned task graph, bounded child contexts, receipts, recovery and aggregate verification.
+- [`architecture/subtask-orchestration.md`](architecture/subtask-orchestration.md): implemented task graph, bounded child contexts, receipts, recovery and remaining validation.
 
 ### Product
 
@@ -64,6 +72,7 @@ Rules:
 ### Diagnostics
 
 - [`diagnostics/agent-model-matrix.md`](diagnostics/agent-model-matrix.md): local/cloud model behavior in agent loops.
+- [`diagnostics/subtask-orchestration-pendencias.md`](diagnostics/subtask-orchestration-pendencias.md): current handoff, remaining work and historical failures.
 - [`diagnostics/llm-para-testar.md`](diagnostics/llm-para-testar.md): model candidates, research notes and recommended tutor/coder trials.
 - [`diagnostics/context-pipeline.md`](diagnostics/context-pipeline.md): context pipeline latency and recommendations.
 - [`diagnostics/performance-quality.md`](diagnostics/performance-quality.md): performance, quality and observability plan.

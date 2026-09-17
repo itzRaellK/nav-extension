@@ -1,13 +1,115 @@
 # Agent Model Matrix Diagnostic
 
 Status: diagnostic
-Updated: 2026-08-25
+Updated: 2026-09-17
 
 ## Purpose
 
 Record practical evidence about which configured models completed a short agent task. This is not a universal benchmark.
 
-## Scenario
+## DeepSeek V4 Flash: retomada 2026-09-17
+
+### Escopo e configuracao
+
+Objetivo: reproduzir timeouts e tarefas incompletas no fluxo real de chat, usando o codigo `b7b3873` e a chave ja salva no Nav. Esta rodada nao e uma comparacao publica de modelos.
+
+Configuracao observada na captura fornecida pelo usuario:
+
+- DeepSeek V4 Flash habilitado: `deepseek-v4-flash`, provider `deepseek`, endpoint `https://api.deepseek.com`, contexto 64000, saida 8192, chave armazenada.
+- DeepSeek V4 Pro e Luna 5.6 desabilitados. Luna nao tem credito e nao deve ser usada nesta rodada, inclusive como planner/reviewer/fallback.
+- Gemma 4 E2B tem papel de contexto; Nomic Embed Text tem papel de embedding. Esses modelos locais nao substituem o executor DeepSeek.
+- O timeout nao aparece na captura. Ler o valor no editor do perfil e registra-lo antes do teste. Preservar esse valor na primeira rodada; nao aumentar todos os limites antes de reproduzir a falha.
+- Conferir o modelo efetivo no recibo. Usar modo Agent e preferencia Cloud. Nao alterar chave, endpoint ou perfis globais para preparar a fixture.
+
+### Preparar e abrir
+
+Na raiz deste repositorio:
+
+```powershell
+node scripts/test/prepare-agent-diagnostic.mjs
+npm run compile
+```
+
+O preparador imprime uma pasta nova em `artifacts/agent-diagnostics/<rodada>/workspace` e o arquivo `TASKS.md` com os prompts. Ele nao sobrescreve rodadas anteriores, instala pacotes nem chama provedores. Os arquivos gerados sao ignorados pelo Git.
+
+Abra somente a pasta `workspace` como pasta de trabalho do Nav. Para carregar o build deste checkout no VS Code com seu perfil habitual:
+
+```powershell
+$navDiagnosticWorkspace = 'CAMINHO_WORKSPACE_IMPRESSO_PELO_PREPARADOR'
+code --new-window --extensionDevelopmentPath="$PWD" "$navDiagnosticWorkspace"
+```
+
+Use a mesma instalacao e perfil do VS Code onde a chave DeepSeek esta salva. Um perfil de teste isolado pode nao enxergar esse Secret Storage. Se o perfil ou chave nao aparecer, volte ao perfil habitual; nao copie segredos para arquivos ou logs.
+
+O E2E generico OpenAI-compatible exige endpoint e chave de ambiente. O novo runner `src/test/configuredAgent.live.ts` usa o perfil DeepSeek e Secret Storage da extensao atraves de comandos internos habilitados apenas em hosts de teste ou no modo E2E explicito. Ele nao exporta a chave. Ver [resultado e reproducao automatizada](deepseek-2026-09-17.md).
+
+### Etapas e aceite independente
+
+Os prompts completos estao no `TASKS.md` gerado. Nao envie todas as etapas juntas. A fixture usa Node e nao tem dependencias externas.
+
+| Etapa | Pedido | Aceite |
+| --- | --- | --- |
+| smoke | Trocar `pending` por `ready` em um arquivo | Teste smoke passa; arquivo realmente mudou; conclusao coerente. |
+| checkout | Implementar calculo, formatacao BRL e checkout em tres arquivos | `npm test` passa; testes/package.json preservados; recibo e resumo correspondem ao resultado. |
+| followup | Na mesma conversa, adicionar cupom SAVE10 com arredondamento e frete corretos | `npm run test:followup` passa sem quebrar a etapa anterior. |
+| undo | Desfazer somente a ultima rodada | Testes anteriores passam, testes de cupom falham e hashes dos fontes voltam ao snapshot da etapa checkout. |
+
+A fixture configura autonomia Ask e verifier `test:smoke`. Antes do checkout, mudar o script do verifier para `test`; antes do follow-up, para `test:followup`. Responder as aprovacoes e registrar tempo de espera humano separado do tempo de execucao. Uma falha causada por verificacao global antes de completar dependencias deve ser registrada como problema de orquestracao, nao como timeout do modelo.
+
+Depois de cada etapa, rode o validador a partir deste repositorio (fora do workspace do modelo):
+
+```powershell
+node scripts/test/prepare-agent-diagnostic.mjs verify "$navDiagnosticWorkspace" smoke
+# Depois da etapa 2; este snapshot e necessario para conferir o undo:
+node scripts/test/prepare-agent-diagnostic.mjs verify "$navDiagnosticWorkspace" checkout
+# Depois da etapa 3:
+node scripts/test/prepare-agent-diagnostic.mjs verify "$navDiagnosticWorkspace" followup
+# Depois do comando Nav: Undo Last Agent Run:
+node scripts/test/prepare-agent-diagnostic.mjs verify "$navDiagnosticWorkspace" undo
+```
+
+O validador confere hashes dos testes/package.json contra um baseline fora da pasta do agente, executa os testes com limite local de 30 s e grava `<etapa>.json` na pasta da rodada. Esse limite pertence aos testes Node, nao ao provedor. A fixture inicial falha intencionalmente; nao e defeito do preparador.
+
+### Timeout, continuacao e cancelamento
+
+- Registrar o timeout configurado, tempo ate a primeira ferramenta, duracao total, pausas de aprovacao, status final, categoria/HTTP quando houver, ultima ferramenta, continuacoes, verifier e resultado do validador.
+- Timeout e por chamada ao provedor. O runtime repete uma decisao com timeout uma vez; outras etapas do pipeline podem ter comportamento distinto. Nao confundir duas chamadas lentas com um unico timeout ignorado.
+- `max_steps` e certos limites recuperaveis podem gerar continuacao automatica. Anotar se ela ocorreu: concluir uma tarefa curta nao comprova esse caminho.
+- Se a resposta disser que concluiu, mas o validador falhar, classificar como conclusao incorreta. Se so passar depois de enviar "continue", registrar recuperacao manual e preservar a falha original.
+- Nao deixar a rodada sem supervisao: usar 10 minutos de execucao ativa por etapa como limite operacional inicial, descontando aprovacoes. Ao exceder, registrar ultimo estado e usar Stop; esse e um corte manual, nao um deadline implementado pelo produto.
+- Se ocorrer timeout, repetir apenas a etapa afetada em uma fixture nova com timeout de 180 s, caso o original seja menor. Manter contexto, saida e prompt; nao tratar esse aumento como correcao definitiva. Se o timeout original ja for maior, investigar a etapa lenta antes de amplia-lo.
+- Em uma rodada separada, pressionar Stop durante uma chamada ativa; observar que a atividade encerra e nao surgem novas escritas, e que um pedido posterior funciona. Cancelar antes da primeira decisao nao comprova cancelamento de rede.
+- Inspecionar recibo e logs do Extension Host (`[Nav performance]` / `[Nav context]` quando presentes). Guardar somente evidencias necessarias, sem chaves ou headers de autorizacao.
+
+### Resultado da retomada
+
+Status: **runner real aprovado apos duas correcoes; tentativa original de 50 minutos permanece inconclusiva**. Ver [relatorio da execucao automatizada](deepseek-2026-09-17.md). A edicao simples da tentativa original foi encontrada no disco, mas isso nao comprova que aquela rodada encerrou. Os testes historicos `deepseek-v4-*:cloud` abaixo usavam Ollama Cloud e nao determinam o resultado do endpoint DeepSeek configurado agora.
+
+Evidencia da primeira tentativa, inspecionada em 2026-09-17:
+
+- Usuario informou que o ultimo estado visivel envolvia leitura de arquivos JSON/MJS. Nao ha recibo final capturado que identifique a ultima chamada ou sua duracao.
+- Na fixture `2026-09-17T14-04-14-621Z-8668`, `src/status.js` foi alterado para `ready` as 11:21:28 (hora local). O validador independente passou o smoke em cerca de 100 ms; testes/package.json estavam preservados. Nao contar esse resultado como conclusao autonoma do fluxo do agente.
+- Perfil habitual consultado sem ler chaves: DeepSeek Flash tem `timeoutMs: 180000`, contexto 64000 e saida 8192. Luna e DeepSeek Pro continuam indisponiveis. Esse valor e de configuracao atual, nao uma captura do request original.
+- A instalacao normal e `nav.nav@0.1.0`, com bundle datado de 27/08. A janela preparada para o diagnostico registrou `Loading development extension at c:\\Dev\\Produção\\nav-extension` as 11:07:34; o bundle desse checkout foi compilado as 11:04:38. Portanto, nessa janela, a instalacao normal nao foi a origem do codigo executado.
+- O Extension Host dessa janela encerrou as 11:52:24. Os logs disponiveis nao contiveram a trilha de atividades/provider necessaria para atribuir a demora a timeout, repeticao, verificacao ou aprovacao.
+- `test:smoke` nao esta na allowlist padrao de scripts e pode exigir uma aprovacao adicional. Isso e uma hipotese a verificar, nao a causa confirmada: o usuario recorda leituras como ultimo estado.
+- Proximo diagnostico deve capturar a trilha de atividades com duracoes durante a execucao, distinguir espera humana e inferencia, e aplicar o corte operacional de 10 minutos. Nao repetir uma espera de 50 minutos nem aumentar o timeout de 180 s sem evidencia.
+
+Validacao da preparacao em 2026-09-17:
+
+- `npm run compile`: tipos, lint e bundle aprovados.
+- `npm run compile-tests` + `vscode-test`: **280 testes passando**, incluindo continuacoes, recuperacao de runtime e verificacao. A consulta de versoes nao teve acesso a rede; o runner usou o VS Code 1.135.0 ja instalado em `.vscode-test` e encerrou com codigo 0.
+- Preparador/validador exercitados em uma fixture separada com implementacao de referencia: estado inicial falha, smoke/checkout/followup corretos passam, undo exige o snapshot exato e adulteracao de teste e rejeitada. Essa verificacao nao chamou DeepSeek e nao conta como resultado live.
+
+| Etapa | Resultado live | Evidencia |
+| --- | --- | --- |
+| smoke | PASS no runner corrigido, 22,4 s | live-smoke.json; verificacao executada |
+| checkout | PASS no runner corrigido, 32,2 s | live-checkout.json; 5 testes passam |
+| followup | PASS no runner corrigido, 24,4 s | live-followup.json; 7 testes passam |
+| undo | PASS; snapshot exato restaurado, suite anterior passa e cupom falha | undo.json da rodada de confirmacao; ver relatorio vinculado acima |
+| cancelamento / continuacao automatica | Pendente | Atividade durante inferencia / continuacao; validacao posterior |
+
+## Scenario (historical local benchmark)
 
 Each model received the same workspace task:
 

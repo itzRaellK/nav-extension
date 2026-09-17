@@ -1,7 +1,7 @@
 # Agent Runtime
 
 Status: active
-Updated: 2026-08-25
+Updated: 2026-09-17
 
 ## Purpose
 
@@ -64,6 +64,20 @@ user task
   -> reviewer pass runs when changed work is not already failing verification
   -> final answer summarizes work and validation
 ```
+
+## Runtime Limits And Continuations
+
+Code baseline: `b7b3873` (2026-08-27). These are implemented limits, not proof that a live model completes a task.
+
+- Direct conversation runs receive 20, 24 or 28 steps per round for context windows up to 8K, up to 32K or above 32K respectively.
+- `agentTaskController.ts` allows up to three additional rounds in the conversation runner and two additional rounds per child. It forwards compact previous state and merges results/undo through `mergeAgentRunResults`.
+- Continuation applies to `max_steps` and selected recoverable runtime failures: ignored repeated-tool guidance and exhausted recovery, repeated-action or read budgets. It does not restart provider failures, denied actions or cancellation.
+- OpenAI-compatible requests use the model profile's `timeoutMs`, defaulting to 60 seconds when absent. This is a per-request timeout, not a whole-task deadline. The adapter does not stream responses and disables SDK retries.
+- The runtime retries a transient provider timeout once during model decisions. Planning, review and other provider stages must be identified separately when investigating a failure. A second provider timeout is not repaired by task continuation.
+- There is no single end-to-end wall-clock deadline in `AgentConversationRunner`. Repeated model requests, retries, child tasks, correction and review can make a task much longer than the configured request timeout. Cancellation remains a required interactive diagnostic.
+- Final verification includes a Vite index-location check. Child verification defers browser preview to final verification, avoiding premature preview of unfinished linked artifacts.
+
+Live acceptance for timeout, completion, continuation and undo is tracked in [the model matrix](../diagnostics/agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17).
 
 ## Tool Surface
 

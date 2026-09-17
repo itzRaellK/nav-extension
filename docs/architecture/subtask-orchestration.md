@@ -1,7 +1,7 @@
 # Subtask Orchestration
 
-Status: draft implementation
-Updated: 2026-08-24
+Status: active
+Updated: 2026-09-17
 
 ## Purpose
 
@@ -10,6 +10,14 @@ Define how Nav decomposes broad repository work into bounded, dependency-aware s
 ## Scope
 
 This document owns orchestration above `AgentRuntime`: task graph construction, child context packets, receipts, dependency handling, budgets, recovery and aggregate verification. Tool execution, permissions and mutation safety remain owned by [`agent-runtime.md`](agent-runtime.md). Context source collection and condensation remain owned by [`context-pipeline.md`](context-pipeline.md).
+
+## Current Implementation And Validation
+
+The sequential orchestrator, state persistence, receipts, SHA checks and scoped child execution are implemented. Broader policy/design sections below describe intended contracts; they are not evidence of passing live E2Es or implemented parallel execution.
+
+As of `b7b3873`, children receive 8 steps per round up to a 32K context window and 10 above 32K, with up to two automatic continuations after recoverable runtime limits. A declared single-artifact plan avoids unnecessary decomposition. Browser preview is deferred to final verification. Profile-specific user overrides and selection among multiple resumable graphs remain pending.
+
+The 2026-08-25 model failures predate these changes. The current acceptance target is DeepSeek V4 Flash through the user's configured endpoint, with Luna unavailable. See [the test protocol](../diagnostics/agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17).
 
 ## Core Principle
 

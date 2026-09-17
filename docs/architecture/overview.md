@@ -1,7 +1,7 @@
 # Nav Architecture
 
 Status: active
-Updated: 2026-08-25
+Updated: 2026-09-17
 
 ## Purpose
 
@@ -11,7 +11,7 @@ Describe the current architecture of Nav at a high level. This file is the map o
 
 This document owns the stable boundaries between UI, orchestration, providers, context, NavBrain and the agent runtime.
 
-Detailed agent behavior belongs in [`agent-runtime.md`](agent-runtime.md). Planned multi-file decomposition belongs in [`subtask-orchestration.md`](subtask-orchestration.md). Context continuity belongs in [`context-pipeline.md`](context-pipeline.md). Benchmarks and investigations belong in [`../diagnostics/`](../diagnostics/).
+Detailed agent behavior belongs in [`agent-runtime.md`](agent-runtime.md). Implemented multi-file decomposition and its remaining validation belong in [`subtask-orchestration.md`](subtask-orchestration.md). Context continuity belongs in [`context-pipeline.md`](context-pipeline.md). Benchmarks and investigations belong in [`../diagnostics/`](../diagnostics/).
 
 ## Current State
 
@@ -59,7 +59,7 @@ VS Code Extension Host
        -> undo plan
 ```
 
-The next planned layer sits above `AgentRuntime`:
+The implemented orchestration layer sits above `AgentRuntime`:
 
 ```text
 AgentConversationRunner
@@ -71,6 +71,8 @@ AgentConversationRunner
 ```
 
 `AgentRuntime` remains the only execution loop. The orchestrator decomposes and coordinates work; it does not bypass tools, approvals, change sets, verification or undo.
+
+`agentTaskController.ts` coordinates bounded automatic continuations after recoverable runtime stops, preserving previous files, commands and observations. Provider timeout is a separate failure category, not a request to continue a step-limited task. Agent tools also include opt-in `web.search`/`web.fetch`; Shadow can receive external documentation context.
 
 ## Main Directories
 
@@ -153,7 +155,7 @@ This keeps Bring Your Own Key cloud providers such as DeepSeek, Qwen/DashScope a
 ## Documentation Map
 
 - [`agent-runtime.md`](agent-runtime.md): concrete agent loop, tools, safety and validation.
-- [`subtask-orchestration.md`](subtask-orchestration.md): planned graph decomposition, child execution and receipt aggregation.
+- [`subtask-orchestration.md`](subtask-orchestration.md): graph decomposition, child execution, receipt aggregation and pending validation.
 - [`context-pipeline.md`](context-pipeline.md): context condensation, NavBrain references and continuity.
 - [`../product/vision.md`](../product/vision.md): product direction.
 - [`../product/decisions.md`](../product/decisions.md): durable decisions.
@@ -174,5 +176,5 @@ This keeps Bring Your Own Key cloud providers such as DeepSeek, Qwen/DashScope a
 The architecture is functional but still has three consolidation targets:
 
 - Extract more conversation/context orchestration out of `ChatViewProvider`.
-- Implement bounded file-subtask orchestration for broad multi-file work.
+- Validate and tune the implemented file-subtask orchestration and automatic continuations on current live models.
 - Complete the interactive installed-VSIX smoke test.

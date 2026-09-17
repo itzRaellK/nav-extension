@@ -1,9 +1,11 @@
 import OpenAI from "openai";
+import { createHash } from "crypto";
 import {
   AIChatRequest,
   AIChatResponse,
   AIMessage,
   AIToolCall,
+  createAIProviderError,
 } from "../aiProvider";
 import { applyProviderRequestPolicy } from "../../core/modelRequestPolicy";
 
@@ -34,7 +36,7 @@ export function buildOpenAIChatParams(
           tools: request.tools.map((tool) => ({
             type: "function" as const,
             function: {
-              name: tool.name,
+              name: toOpenAIToolName(tool.name),
               description: tool.description,
               parameters: tool.inputSchema,
             },
@@ -76,7 +78,13 @@ export function getOpenAIChatFinishReason(
 
 export function parseOpenAIChatResponse(
   completion: OpenAI.Chat.Completions.ChatCompletion,
+  request?: AIChatRequest,
 ): AIChatResponse {
+  const knownNames = [
+    ...(request?.tools?.map((tool) => tool.name) ?? []),
+    ...(request?.messages.flatMap((message) => message.toolCalls?.map((call) => call.name) ?? []) ?? []),
+  ];
+  const originalNames = new Map(knownNames.map((name) => [toOpenAIToolName(name), name]));
   const message = completion.choices[0]?.message;
   const toolCalls = message?.tool_calls
     ?.filter(
@@ -87,10 +95,11 @@ export function parseOpenAIChatResponse(
     )
     .map((toolCall) => ({
       id: toolCall.id,
-      name: toolCall.function.name,
+      name: originalNames.get(toolCall.function.name) ?? toolCall.function.name,
       input: parseToolInput(
         toolCall.function.arguments,
-        toolCall.function.name,
+        originalNames.get(toolCall.function.name) ?? toolCall.function.name,
+        completion,
       ),
     }));
 
@@ -107,6 +116,14 @@ function getReasoningContent(
     ?.reasoning_content;
 
   return typeof value === "string" ? value : undefined;
+}
+
+// Wire names must satisfy compatible endpoints' function-name grammar. Keep
+// runtime names unchanged; hash suffixes distinguish punctuation collisions.
+export function toOpenAIToolName(name: string): string {
+  if (/^[a-zA-Z0-9_-]{1,64}$/.test(name) && !name.startsWith("nav_")) { return name; }
+  return "nav_" + name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 38) + "_" +
+    createHash("sha256").update(name).digest("hex").slice(0, 16);
 }
 
 function toOpenAIMessage(
@@ -132,7 +149,7 @@ function toOpenAIMessage(
         id: toolCall.id,
         type: "function",
         function: {
-          name: toolCall.name,
+          name: toOpenAIToolName(toolCall.name),
           arguments: JSON.stringify(toolCall.input),
         },
       })),
@@ -145,17 +162,33 @@ function toOpenAIMessage(
   } as OpenAI.Chat.Completions.ChatCompletionMessageParam;
 }
 
-function parseToolInput(value: string, toolName: string): AIToolCall["input"] {
+function parseToolInput(
+  value: string,
+  toolName: string,
+  completion: OpenAI.Chat.Completions.ChatCompletion,
+): AIToolCall["input"] {
   let parsed: unknown;
+  const fail = (reason: string): never => {
+    throw createAIProviderError({
+      category: "invalid_tool_arguments",
+      model: completion.model,
+      retryAfterMs: 0,
+      message: `${toolName} returned ${reason} (finish_reason=${getOpenAIChatFinishReason(completion) ?? "unknown"}; argument_chars=${value.length}). No tool calls from this response were executed.`,
+    });
+  };
+
+  if (getOpenAIChatFinishReason(completion) === "length") {
+    fail("truncated tool arguments: model output limit reached");
+  }
 
   try {
     parsed = JSON.parse(value);
   } catch {
-    throw new Error(`${toolName} returned invalid JSON tool arguments.`);
+    fail("invalid JSON tool arguments");
   }
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`${toolName} returned non-object tool arguments.`);
+    fail("non-object tool arguments");
   }
 
   return parsed as Record<string, unknown>;

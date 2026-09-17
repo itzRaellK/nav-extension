@@ -104,7 +104,10 @@ export function selectAgentWorkingMemory(
       continue;
     }
 
-    omittedSteps.unshift(step);
+    // Keep a chronological suffix. Replaying an older plan after a newer large
+    // write was reduced to an earlier receipt makes the plan look unexecuted.
+    omittedSteps.unshift(...steps.slice(0, index + 1));
+    break;
   }
 
   return {

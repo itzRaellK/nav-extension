@@ -76,7 +76,7 @@ export class NvidiaProvider implements AIProvider {
       throw this.normalizeProviderError(error, timeoutMs);
     }
 
-    const response = parseOpenAIChatResponse(completion);
+    const response = parseOpenAIChatResponse(completion, request);
 
     if (!response.content && !response.toolCalls?.length) {
       throw new Error(`${this.modelProfile.label} returned an empty response.`);

@@ -186,7 +186,7 @@ function parseWorkspaceItemUri(value: string): vscode.Uri | undefined {
   }
 
   try {
-    return /^[a-zA-Z]:[\\/]/.test(trimmed)
+    return path.isAbsolute(trimmed) || /^[a-zA-Z]:[\\/]/.test(trimmed)
       ? vscode.Uri.file(trimmed)
       : vscode.Uri.parse(trimmed, true);
   } catch {

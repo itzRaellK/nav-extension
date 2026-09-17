@@ -879,6 +879,7 @@ export class AgentRuntime {
     let retryAttempt = 0;
 
     while (true) {
+      this.throwIfCanceled(runRequest.signal);
       try {
         metrics.modelDecisions += 1;
         return await this.driver.decide(turnRequest);
@@ -890,6 +891,16 @@ export class AgentRuntime {
         }
 
         retryAttempt += 1;
+        if (isAIProviderError(error) && error.category === "invalid_tool_arguments") {
+          turnRequest = {
+            ...turnRequest,
+            context: [
+              "Your last response was rejected before any tool executed: " + error.message,
+              "Retry the next action using one native tool call with a complete JSON object. Escape newlines, quotes and backslashes inside strings. Keep generated file content concise and create one file at a time to fit the output budget. Do not repeat discovery or claim that the rejected call changed files. If a change plan is still required, submit it first.",
+              turnRequest.context,
+            ].filter(Boolean).join("\n\n"),
+          };
+        }
         metrics.providerRetryCount = (metrics.providerRetryCount ?? 0) + 1;
         const retryDelayMs = getProviderRetryDelayMs(error);
         const retryDetail = formatProviderRetryDetail(
@@ -1071,7 +1082,8 @@ function isRetryableProviderDecisionError(error: unknown): boolean {
     error.category === "timeout" ||
     error.category === "network" ||
     error.category === "overloaded" ||
-    error.category === "empty_response"
+    error.category === "empty_response" ||
+    error.category === "invalid_tool_arguments"
   );
 }
 
@@ -2394,6 +2406,9 @@ function upsertFile(
   files.set(next.path, {
     ...existing,
     ...next,
+    operation: next.operation === "read" && existing
+      ? existing.operation
+      : next.operation,
     sha256: next.sha256 ?? existing?.sha256,
   });
 }

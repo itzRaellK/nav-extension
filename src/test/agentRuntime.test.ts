@@ -677,12 +677,13 @@ suite("Agent runtime", () => {
     );
   });
 
-  test("builds a working set from tool observations", async () => {
+  test("keeps mutations in the working set after rereading edited files", async () => {
     const provider = new QueuedProvider([
       '{"type":"tool","name":"navbrain.search","input":{"query":"landing page"}}',
       '{"type":"tool","name":"workspace.readFile","input":{"path":"index.html"}}',
       '{"type":"tool","name":"workspace.planChanges","input":{"summary":"Update landing page","operations":[{"kind":"edit","path":"index.html","reason":"Apply requested page update."}],"verification":["Run tests"]}}',
       '{"type":"tool","name":"workspace.applyPatch","input":{}}',
+      '{"type":"tool","name":"workspace.readRange","input":{"path":"index.html","startLine":1,"endLine":1}}',
       '{"type":"tool","name":"terminal.run","input":{"command":"npm","args":["test"]}}',
       '{"type":"tool","name":"git.diff","input":{}}',
       '{"type":"tool","name":"diagnostics.get","input":{}}',
@@ -695,6 +696,10 @@ suite("Agent runtime", () => {
         createMetadataTool("workspace.readFile", {
           path: "index.html",
           sha256: "abc123",
+        }),
+        createMetadataTool("workspace.readRange", {
+          path: "index.html",
+          sha256: "patched-sha",
         }),
         createMetadataTool("workspace.planChanges", {
           changeSet: {
@@ -743,7 +748,7 @@ suite("Agent runtime", () => {
       {
         path: "index.html",
         operation: "modified",
-        sha256: "abc123",
+        sha256: "patched-sha",
       },
     ]);
     assert.deepStrictEqual(result.workingSet.commands, [
@@ -1338,6 +1343,61 @@ suite("Agent runtime", () => {
     );
     assert.strictEqual(result.metrics?.repeatedToolRecoveries, 1);
     assert.strictEqual(result.metrics?.repeatedToolLoopStops, 0);
+  });
+
+  test("retries invalid tool arguments once with corrective feedback and no premature execution", async () => {
+    const requests: AgentTurnRequest[] = [];
+    const activities: AgentActivity[] = [];
+    let executions = 0;
+    const driver: AgentTurnDriver = { decide: async (request) => {
+      requests.push(request);
+      if (requests.length === 1) {
+        throw createAIProviderError({ category: "invalid_tool_arguments", message: "workspace.createFile returned invalid JSON tool arguments.", retryAfterMs: 0 });
+      }
+      if (requests.length === 2) {
+        assert.strictEqual(executions, 0);
+        assert.match(request.context ?? "", /one native tool call with a complete JSON object/);
+        assert.match(request.context ?? "", /original context/);
+        return { type: "tool", name: "fixture.read", input: {} };
+      }
+      return { type: "final", content: "Recovered." };
+    } };
+    const runtime = new AgentRuntime(driver, new AgentToolRegistry([{
+      name: "fixture.read", description: "Read fixture", risk: "read", inputSchema: {},
+      execute: async () => { executions++; return { content: "OK" }; },
+    }]));
+    const result = await runtime.run({ goal: "Read fixture", context: "original context", onActivity: (activity) => { activities.push(activity); } });
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(executions, 1);
+    assert.strictEqual(result.metrics?.providerRetryCount, 1);
+    assert.ok(activities.some((activity) => activity.detail?.includes("invalid_tool_arguments")));
+  });
+
+  test("stops repeated invalid tool responses after one retry", async () => {
+    let calls = 0;
+    const runtime = new AgentRuntime({ decide: async () => {
+      calls++;
+      throw createAIProviderError({ category: "invalid_tool_arguments", message: "Invalid arguments", retryAfterMs: 0 });
+    } }, new AgentToolRegistry());
+    const result = await runtime.run({ goal: "Test rejection" });
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(result.status, "failed");
+    assert.strictEqual(result.metrics?.providerErrorCategory, "invalid_tool_arguments");
+  });
+
+  test("honors cancellation before retrying malformed tool arguments", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const runtime = new AgentRuntime({ decide: async () => {
+      calls++;
+      throw createAIProviderError({ category: "invalid_tool_arguments", message: "Invalid arguments", retryAfterMs: 0 });
+    } }, new AgentToolRegistry());
+    const result = await runtime.run({
+      goal: "Test cancellation", signal: controller.signal,
+      onActivity: (activity) => { if (activity.detail?.includes("retrying")) { controller.abort(); } },
+    });
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(result.status, "canceled");
   });
 
   test("stops only after repeated tool-call guidance is ignored", async () => {

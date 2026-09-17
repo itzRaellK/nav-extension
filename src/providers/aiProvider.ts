@@ -75,6 +75,7 @@ export type AIProviderErrorCategory =
   | "overloaded"
   | "unsupported_tools"
   | "empty_response"
+  | "invalid_tool_arguments"
   | "canceled"
   | "unknown";
 

@@ -1,3 +1,5 @@
+import { extractWorkspaceDropValues } from "./workspaceDrop";
+
 export function renderChatInputScript(): string {
   return `
         <script>
@@ -10,6 +12,7 @@ export function renderChatInputScript(): string {
             const textarea = document.getElementById('chat-message');
             const sendButton = document.getElementById('send-message-button');
             const chatInput = document.querySelector('.chat-input');
+            const chatDropZone = document.querySelector('.chat-shell');
             const attachmentList = document.getElementById('chat-attachment-list');
             const attachButton = document.getElementById('attach-button');
             const navBrainIndexButton = document.getElementById('navbrain-index-button');
@@ -2365,70 +2368,7 @@ export function renderChatInputScript(): string {
                 );
             }
 
-            function addDraggedValue(values, value) {
-                if (typeof value !== 'string') {
-                    return;
-                }
-
-                const trimmed = value.trim();
-
-                if (
-                    trimmed.startsWith('file:') ||
-                    trimmed.startsWith('vscode-remote:') ||
-                    /^[a-zA-Z]:[\\\\/]/.test(trimmed)
-                ) {
-                    values.add(trimmed);
-                }
-            }
-
-            function collectJsonStrings(values, value) {
-                if (typeof value === 'string') {
-                    addDraggedValue(values, value);
-                    return;
-                }
-
-                if (Array.isArray(value)) {
-                    value.forEach((item) => collectJsonStrings(values, item));
-                    return;
-                }
-
-                if (value && typeof value === 'object') {
-                    Object.values(value).forEach(
-                        (item) => collectJsonStrings(values, item)
-                    );
-                }
-            }
-
-            function extractDraggedValues(dataTransfer) {
-                const values = new Set();
-                const types = Array.from(dataTransfer.types || []);
-
-                for (const type of types) {
-                    const payload = dataTransfer.getData(type);
-
-                    if (!payload) {
-                        continue;
-                    }
-
-                    if (type === 'text/uri-list' || type === 'text/plain') {
-                        payload.split(/\\r?\\n/).forEach(
-                            (line) => addDraggedValue(values, line)
-                        );
-                    }
-
-                    try {
-                        collectJsonStrings(values, JSON.parse(payload));
-                    } catch {
-                        addDraggedValue(values, payload);
-                    }
-                }
-
-                for (const file of Array.from(dataTransfer.files || [])) {
-                    addDraggedValue(values, file.path);
-                }
-
-                return Array.from(values);
-            }
+            const extractDraggedValues = ${extractWorkspaceDropValues.toString()};
 
             textarea.addEventListener('input', resizeTextarea);
 
@@ -2578,29 +2518,33 @@ export function renderChatInputScript(): string {
             });
 
             for (const eventName of ['dragenter', 'dragover']) {
-                chatInput.addEventListener(eventName, (event) => {
+                chatDropZone.addEventListener(eventName, (event) => {
+                    if (!settingsHub.hidden || !event.dataTransfer) { return; }
                     event.preventDefault();
                     event.dataTransfer.dropEffect = 'copy';
                     chatInput.classList.add('chat-input--dragging');
                 });
             }
 
-            chatInput.addEventListener('dragleave', (event) => {
-                if (!chatInput.contains(event.relatedTarget)) {
+            chatDropZone.addEventListener('dragleave', (event) => {
+                if (!(event.relatedTarget instanceof Node) || !chatDropZone.contains(event.relatedTarget)) {
                     chatInput.classList.remove('chat-input--dragging');
                 }
             });
 
-            chatInput.addEventListener('drop', (event) => {
-                event.preventDefault();
+            chatDropZone.addEventListener('drop', (event) => {
                 chatInput.classList.remove('chat-input--dragging');
+                if (!settingsHub.hidden) { return; }
                 const values = extractDraggedValues(event.dataTransfer);
 
                 if (values.length) {
+                    event.preventDefault();
+                    event.stopPropagation();
                     vscode.postMessage({
                         type: 'resolveWorkspaceItems',
                         values
                     });
+                    textarea.focus();
                 }
             });
 

@@ -1,7 +1,13 @@
 # LLMs Para Testar
 
 Status: notes
-Updated: 2026-08-27
+Updated: 2026-09-17
+
+## Disponibilidade Na Retomada
+
+Em 2026-09-17, o alvo autorizado e o perfil DeepSeek V4 Flash ja configurado pelo usuario. Luna esta sem credito e indisponivel; DeepSeek V4 Pro tambem aparece desabilitado. Nao usar esses perfis como fallback nem promover as recomendacoes historicas abaixo a configuracao atual. Primeiro validar timeout e conclusao pelo [protocolo DeepSeek](agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17).
+
+As pesquisas e comparacoes seguintes sao registros de agosto, nao uma nova verificacao de catalogos, precos ou disponibilidade.
 
 ## Contexto
 

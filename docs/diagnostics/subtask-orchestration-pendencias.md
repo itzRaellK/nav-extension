@@ -1,7 +1,43 @@
 # Subtask Orchestration Pendencias
 
-Status: handoff
-Updated: 2026-08-25
+Status: diagnostic
+Updated: 2026-09-17
+
+## Retomada Atual
+
+Baseline de codigo: `b7b3873`, de 2026-08-27. A prioridade relatada pelo usuario e investigar timeouts e tarefas que nao chegam ao fim. O modelo desta rodada e o DeepSeek V4 Flash configurado no Nav. Luna esta indisponivel por falta de credito; DeepSeek V4 Pro tambem aparece desabilitado na configuracao fornecida.
+
+O protocolo, os comandos e os resultados da rodada ficam em [agent-model-matrix.md](agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17). Teste preparado nao equivale a teste live aprovado.
+
+Primeira tentativa: usuario relatou cerca de 50 minutos sem finalizar, com leituras de JSON/MJS no ultimo estado lembrado. A edicao `pending -> ready` aconteceu e o smoke externo passou, mas nao ha evidencia de encerramento do agente. A janela de diagnostico carregou o build atual do checkout; o timeout atual do perfil DeepSeek e 180 s por chamada. A causa da espera permanece inconclusiva sem a trilha da rodada; nao marcar esse fluxo como aprovado.
+
+## Avancos Posteriores Ao Handoff De Agosto
+
+- Em 17/09, DeepSeek real completou smoke, checkout e followup apos corrigir nomes de tools no transporte e preservacao de mutacoes apos releitura. Ver [relatorio](deepseek-2026-09-17.md). O runner automatizado nao valida os cliques/aprovacoes do chat nem reproduz a espera original de 50 minutos.
+- `agentTaskController.ts` implementa continuacao automatica com estado resumido, agregacao de resultados e undo: ate 3 continuacoes na conversa e 2 por child.
+- O runner principal recebe 20/24/28 passos por rodada conforme o contexto; children recebem 8/8/10. As metas antigas de 3-4 ou 4-6 passos abaixo sao historicas, nao os limites atuais.
+- Limites recuperaveis de passos, leituras e repeticao podem iniciar uma nova rodada. Timeout de provedor e tratado separadamente, com uma repeticao da decisao antes de falhar.
+- Repeticao de ferramentas e leitura de caminhos ja ausentes recebem orientacao recuperavel; observacoes bem-sucedidas zeram o contador de recuperacoes.
+- O planner declara escopo de artefatos para evitar decompor incorretamente pedidos de arquivo unico.
+- Preview de subtarefas fica para a verificacao final. Ha verificacao de `index.html` no lugar errado em projetos Vite e tratamento de Git ausente.
+- Ha cobertura deterministica dessas mudancas no codigo. Os resultados live de 25/08 abaixo nao avaliam esta revisao.
+
+## Pendencias Atuais
+
+Prioridade identificada na landing: validar contratos HTML/CSS entre subtarefas. A rodada concluiu em 92 s apos corrigir historico e JSON truncado, mas classes do HTML ficaram sem estilos. Preview de assets nao e aceite visual. Evidencias e limites no [relatorio de 17/09](deepseek-2026-09-17.md#landing-page-e-argumentos-truncados-012).
+
+1. Revalidar pelo chat interativo as etapas ja aprovadas no runner real: edicao simples, tarefa em tres arquivos, follow-up e undo. Capturar espera por aprovacao e contexto, que o runner isolado nao mede.
+2. Distinguir timeout por chamada, espera em planejamento/contexto/revisao, limite de runtime, falha de verificacao e falsa conclusao. O adapter OpenAI-compatible usa 60 s por chamada quando o perfil nao informa `timeoutMs`; nao ha deadline unico da tarefa no runner.
+3. Validar cancelamento e recuperacao apos falha real. Nao contar envio manual de "continue" como conclusao autonoma nem uma tarefa curta como prova de continuacao automatica.
+4. Calibrar budgets com evidencia, adicionar overrides por perfil e melhorar a selecao entre varias execucoes incompletas; hoje a retomada carrega o estado mais recente.
+5. Terminar a separacao de builder/validator, verificacao e receipts. Os arquivos propostos abaixo ainda nao existem com esses nomes; ha equivalentes parciais.
+6. Detalhar acceptance por criterio quando houver criterios heterogeneos.
+7. Revalidar os E2Es antigos de HTML/CSS/JS e landing; testar boilerplate maior depois dos cenarios basicos.
+8. Concluir o smoke interativo de release com o VSIX atual.
+
+## Registro Historico De 2026-08-25
+
+As secoes seguintes preservam a evidencia da rodada antiga. Quantidades de linhas, budgets e recomendacoes de modelos nao representam uma nova medicao.
 
 ## O Que Ja Foi Resolvido
 
@@ -27,7 +63,7 @@ Updated: 2026-08-25
 - Subtasks agora carregam `writeSet`; `getRunnableSubtaskBatches` identifica tarefas prontas com write sets disjuntos para paralelismo futuro.
 - Testes unitarios passaram com `npm test`.
 
-## O Que Ainda Falta
+## Pendencias Registradas Em 2026-08-25
 
 1. Refatoracao ainda nao terminou.
 

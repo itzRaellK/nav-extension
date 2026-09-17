@@ -85,7 +85,7 @@ export class OpenAICompatibleProvider implements AIProvider {
       throw this.normalizeProviderError(error, timeoutMs);
     }
 
-    const response = parseOpenAIChatResponse(completion);
+    const response = parseOpenAIChatResponse(completion, request);
 
     if (
       !response.content &&

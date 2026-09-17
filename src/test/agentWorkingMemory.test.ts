@@ -42,6 +42,22 @@ suite("Agent working memory", () => {
     assert.strictEqual(observation.metadata?.workingMemoryTruncated, true);
   });
 
+  test("never replays an old plan after summarizing a newer large file write", () => {
+    const plan = createPlanStep({ summary: "Create CSS", operations: [{ kind: "create", path: "styles.css", reason: "Style page" }], verification: [] });
+    const write: AgentStep = {
+      ...createStep(1, "Created styles.css"),
+      decision: { type: "tool", name: "workspace.createFile", input: { files: [{ path: "styles.css", content: "a".repeat(30_000) }] } },
+      observation: { content: "Created styles.css", metadata: { created: ["styles.css"] } },
+    };
+    const budget = createAgentPromptBudget({ contextWindow: 64_000 });
+    const afterWrite = selectAgentWorkingMemory([plan, write], budget);
+    assert.deepStrictEqual(afterWrite.recentSteps, []);
+    assert.match(afterWrite.receipts ?? "", /workspace\.createFile ok/);
+    const afterRead = selectAgentWorkingMemory([plan, write, createStep(2, "Latest read")], budget);
+    assert.deepStrictEqual(afterRead.recentSteps.map((step) => step.index), [2]);
+    assert.match(afterRead.receipts ?? "", /workspace\.createFile ok/);
+  });
+
   test("exposes only discovery tools before a change set", () => {
     const selected = selectAgentTurnTools(TOOLS, [], "ask");
 

@@ -1,7 +1,7 @@
 # Context Pipeline
 
 Status: active
-Updated: 2026-08-24
+Updated: 2026-09-17
 
 ## Purpose
 
@@ -153,4 +153,4 @@ It should stay curated and factual. It is not a dump of the whole conversation.
 - Extend provenance from source/message IDs to richer per-observation citation edges in persisted run history.
 - Improve persisted conversation/history support.
 - Add aggregate p50/p95 and TTFT diagnostics for context stages.
-- Define receipt compaction and invalidation rules for the planned file-subtask orchestrator.
+- Validate receipt compaction and SHA invalidation in the implemented file-subtask orchestrator during live continuation/resume tests.

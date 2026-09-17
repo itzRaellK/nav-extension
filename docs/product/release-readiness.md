@@ -1,7 +1,7 @@
 # Release Readiness
 
 Status: active
-Updated: 2026-08-23
+Updated: 2026-09-17
 
 ## Purpose
 
@@ -17,7 +17,11 @@ Nav has the foundation needed for daily agent use: model configuration, intent o
 
 The release track is about proving that the extension can be installed, configured from zero and used without relying on development-only scaffolding.
 
-Automated preflight, production build and VSIX packaging pass. The packaged extension installs into an isolated VS Code profile as `nav.nav@0.0.1`.
+The earlier release record reports passing preflight, production build, packaging and isolated installation as `nav.nav@0.0.1`. The current manifest is `0.1.1`. On September 17, type checks, lint, 285 deterministic tests and production VSIX packaging passed. `artifacts/vsix/nav-0.1.1.vsix` was installed successfully into the user's normal VS Code profile. Open windows need Reload Window to activate the installed update. The interactive fresh-profile checks remain open.
+
+The [DeepSeek live report](../diagnostics/deepseek-2026-09-17.md) records successful real-provider edits, followup and exact undo. Explorer payload handling has automated coverage; physical drag/drop into the chat still needs interactive confirmation.
+
+Current follow-up package `0.1.2`: type checks, lint, 290 deterministic tests and production VSIX packaging passed. The package was installed in the normal profile; open windows need Reload Window. The landing-page runner completed in 92 seconds after malformed-argument recovery and history-order fixes. Browser checks passed for counter interactions, anchors and viewport overflow; visual HTML/CSS integration remains a separate open issue documented in the live report.
 
 ## Release Checklist
 
@@ -25,7 +29,7 @@ Automated preflight, production build and VSIX packaging pass. The packaged exte
 - Done: run `npm run package`.
 - Done: build a VSIX with local `@vscode/vsce` through `npm run package:vsix`; output goes to `artifacts/vsix/`.
 - Done: install the VSIX in a fresh VS Code profile.
-- Done: confirm packaged extension id is `nav.nav@0.0.1`.
+- Done: packaged and installed extension id is `nav.nav@0.1.2`; earlier `0.0.1` and `0.1.1` evidence is historical.
 - Done: confirm scaffold command `nav.helloWorld` is not registered.
 - Confirm `Nav: Open Chat` opens the side view.
 - Confirm `Nav: Add Model` can add:

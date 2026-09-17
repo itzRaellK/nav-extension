@@ -1,7 +1,7 @@
 # Post-Foundation Attack Plan
 
 Status: active
-Updated: 2026-08-24
+Updated: 2026-09-17
 
 ## Purpose
 
@@ -19,13 +19,15 @@ Provider errors now have a shared `AIProviderError` shape with categories for ra
 
 Agent UX now exposes the main runtime evidence without forcing users into raw logs. Plan cards are split into steps, risks and verification. Approval cards show risk, affected file count and a compact diff preview. Activity receipts show status, duration, changed files, commands, verifier/reviewer outcomes, provider failure category and undo availability. Long tool histories collapse to the latest entries, and provider/rate-limit failures have distinct visual states.
 
-Editing quality now has live and deterministic coverage for larger agent runs. The runtime handles multiple native or textual tool calls returned in one provider response by queueing them one per step, rejects incomplete change-set completion and keeps bounded working memory. Broad task orchestration is the next editing-quality milestone: Nav should turn large requests into focused, dependency-aware child runs for every model, with budgets and task size adapted to the selected profile.
+Editing quality has historical live coverage and deterministic regression tests. The runtime queues multiple native or textual tool calls one per step, rejects incomplete change-set completion and keeps bounded working memory. Broad task orchestration is implemented with dependency-aware child runs, scoped writes, persisted receipts and SHA-checked resume. The latest commit also adds bounded continuations after recoverable runtime stops; live validation of this revision remains open.
+
+The 2026-09-17 restart prioritizes the user's reported provider timeouts and unfinished tasks. Test the configured DeepSeek V4 Flash only; Luna has no credit and is unavailable. Distinguish provider timeout, runtime budget exhaustion, failed verification and false completion using actual file/test evidence. The [diagnostic protocol](../diagnostics/agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17) owns the reproducible test.
 
 Memory and context now have a stricter persistence policy. ProjectMemory records completed agent runs only when they leave durable signal, such as changed files, executed commands, failed verification or review findings. Read-only explanations and failed runs are skipped. Task entries are deduplicated and pruned, verifier/reviewer outcomes are stored only when useful, and the command palette can inspect a single memory entry by run/task. Runtime context now labels Workspace Attachments, NavBrain References and ProjectMemory as separate evidence sources, and each run logs context size/source composition.
 
 ## Attack Order
 
-1. Editing quality: adaptive subtask orchestration.
+1. Editing quality: validate timeout handling, completion and continuation with DeepSeek V4 Flash.
 2. Release readiness.
 3. Hardening maintenance.
 4. Agent UX follow-ups.
@@ -85,6 +87,8 @@ Tasks:
 
 - Add configurable model-profile settings for child context, step and artifact grouping budgets.
 - Improve resume selection beyond the latest incomplete graph when several partial runs exist.
+- Finish separation of graph building/validation, child verification and receipt responsibilities.
+- Validate the current runtime live; compare against historical failures without treating old test results as current approval.
 
 Completed:
 
@@ -178,5 +182,5 @@ Done when:
 
 | Priority | Track | Next Task | Completion Criteria |
 | ---: | --- | --- | --- |
-| 1 | Editing quality | Validate adaptive subtask orchestrator | Deterministic and live runs confirm child verification, stale SHA blocking, persisted resume state, UI receipts and aggregate undo. |
+| 1 | Editing quality | Run DeepSeek diagnostic on current code | Simple edit, multi-file checkout, follow-up and undo have independent file/test evidence plus runtime duration/status; record timeout, continuation and cancellation separately. |
 | 2 | Release | Interactive installed-VSIX smoke test | Fresh profile can configure provider, complete a simple agent edit, inspect receipt/memory and undo. |
