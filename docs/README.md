@@ -52,6 +52,7 @@ Rules:
 
 ## Map
 
+- [`resumo-tecnico.md`](resumo-tecnico.md): concise technical overview in Portuguese covering features, NavBrain, context condensation and the agent execution cycle.
 - [`repository-organization.md`](repository-organization.md): repository layout rules, root-file policy and cleanup candidates.
 
 ### Architecture
