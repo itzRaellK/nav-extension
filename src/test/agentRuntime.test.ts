@@ -458,6 +458,22 @@ suite("Agent runtime", () => {
     );
   });
 
+  test("preserves declared final issues through JSON and native drivers", async () => {
+    const expected = { type: "final", content: "The edit needs correction.", unresolvedIssues: ["Duplicate assignment remains."] };
+    for (const Driver of [JsonAgentTurnDriver, NativeAgentTurnDriver]) {
+      const provider = new NativeQueuedProvider([{ content: JSON.stringify(expected) }]);
+      const decision = await new Driver(provider).decide({ runId: "final-issues", goal: "Finish the subtask", tools: [], steps: [] });
+      assert.deepStrictEqual(decision, expected);
+    }
+    assert.deepStrictEqual(parseAgentDecision('{"type":"final","content":"Fixed","unresolvedIssues":[]}'), { type: "final", content: "Fixed", unresolvedIssues: [] });
+  });
+
+  test("rejects malformed declared final issue lists instead of silently clearing them", () => {
+    for (const unresolvedIssues of [null, "none", [123], [""], ["   "], {}]) {
+      assert.throws(() => parseAgentDecision(JSON.stringify({ type: "final", content: "Done", unresolvedIssues })), /unresolvedIssues/);
+    }
+  });
+
   test("parses strict, fenced and surrounding agent decisions", () => {
     assert.deepStrictEqual(
       parseAgentDecision(
@@ -623,7 +639,7 @@ suite("Agent runtime", () => {
     assert.strictEqual(provider.requests.length, 2);
   });
 
-  test("reuses unchanged read observations by sha", async () => {
+  test("preserves fresh read contents even when the sha is unchanged", async () => {
     let reads = 0;
     const driver = new ScriptedDriver([
       {
@@ -669,13 +685,61 @@ suite("Agent runtime", () => {
 
     assert.strictEqual(result.status, "completed");
     assert.strictEqual(reads, 2);
-    assert.strictEqual(result.steps[1].observation?.metadata?.cached, true);
-    assert.strictEqual(result.steps[1].observation?.metadata?.reusedStep, 0);
-    assert.match(
-      result.steps[1].observation?.content ?? "",
-      /unchanged since step 0/,
+    assert.strictEqual(result.steps[1].observation?.metadata?.cached, undefined);
+    assert.strictEqual(result.metrics?.reusedReadObservations, 0);
+    assert.strictEqual(
+      result.steps[1].observation?.content,
+      "src/value.ts\n1: export const value = 1;\n",
     );
   });
+
+  for (const protocol of ["native", "json"] as const) {
+    for (const readTool of ["workspace.readFile", "workspace.readRange"] as const) {
+      test(`reread restores an evicted contract in ${protocol} prompts via ${readTool}`, async () => {
+        const contract = 'COUNTER_CONTRACT_START\n<span id="contador-itens">0</span> itens';
+        const input = readTool === "workspace.readRange"
+          ? { path: "index.html", startLine: 35, endLine: 45 }
+          : { path: "index.html" };
+        const decisions: AgentDecision[] = [
+          { type: "tool", name: readTool, input },
+          { type: "tool", name: "workspace.readFile", input: { path: "one.css" } },
+          { type: "tool", name: "workspace.readFile", input: { path: "two.css" } },
+          { type: "tool", name: readTool, input },
+          { type: "final", content: "Used the recovered contract." },
+        ];
+        const provider = protocol === "native"
+          ? new NativeQueuedProvider(decisions.map((decision, index) => decision.type === "tool"
+            ? { content: "", toolCalls: [{ id: `call-${index}`, name: decision.name, input: decision.input as Record<string, unknown> }] }
+            : { content: decision.content }))
+          : new QueuedProvider(decisions.map((decision) => JSON.stringify(decision)));
+        let contractReads = 0;
+        const tools: AgentTool[] = ["workspace.readFile", "workspace.readRange"].map((name) => ({
+          name, description: "Read fixture content", risk: "read", inputSchema: { type: "object" },
+          execute: async (readInput) => {
+            const path = (readInput as { path: string }).path;
+            const content = path === "index.html" ? contract : "x".repeat(9_000);
+            if (path === "index.html") { contractReads += 1; }
+            return { content, metadata: { path, sha256: hashText(content) } };
+          },
+        }));
+        const runtime = new AgentRuntime(
+          createAgentTurnDriver(provider, { contextWindow: 8_192, maxOutputTokens: 2_048 }),
+          new AgentToolRegistry(tools),
+        );
+        const result = await runtime.run({ goal: "Recover the HTML contract after other reads", maxSteps: 6 });
+
+        assert.strictEqual(result.status, "completed");
+        assert.strictEqual(contractReads, 2);
+        const beforeReread = provider.requests[3].messages.map((message) => message.content).join("\n");
+        const afterReread = provider.requests[4].messages.map((message) => message.content).join("\n");
+        assert.ok(!beforeReread.includes("COUNTER_CONTRACT_START"), "Fixture must evict the initial contract");
+        assert.ok(afterReread.includes("COUNTER_CONTRACT_START"), "Fresh reread must reach the next model request");
+        assert.ok(!afterReread.includes("Reuse the previous"));
+        assert.strictEqual(result.steps[3].observation?.content, contract);
+        assert.strictEqual(result.metrics?.toolCalls, 4);
+      });
+    }
+  }
 
   test("keeps mutations in the working set after rereading edited files", async () => {
     const provider = new QueuedProvider([
@@ -1504,6 +1568,90 @@ suite("Agent runtime", () => {
       /Known missing file path\(s\): src\/App\.tsx/,
     );
     assert.match(driver.requests[2].context ?? "", /src\/components\/App\.tsx/);
+  });
+
+  for (const scenario of ["create", "rename", "failed-create", "unrelated-create"] as const) {
+    test(`invalidates missing-read evidence only after a confirmed matching mutation: ${scenario}`, async () => {
+      const files = new Map<string, string>([["draft.js", "const count = 0;\n"]]);
+      let readExecutions = 0;
+      const succeeds = scenario === "create" || scenario === "rename";
+      const target = scenario === "unrelated-create" ? "other.js" : "script.js";
+      const operation = scenario === "rename"
+        ? { kind: "rename", from: "draft.js", to: target, reason: "Publish script" }
+        : { kind: "create", path: target, reason: "Create script" };
+      const driver = new ScriptedDriver([
+        { type: "tool", name: "workspace.readFile", input: { path: "script.js" } },
+        { type: "tool", name: "workspace.planChanges", input: { summary: "Prepare script", operations: [operation] } },
+        scenario === "rename"
+          ? { type: "tool", name: "workspace.renameFile", input: { files: [{ from: "draft.js", to: target }] } }
+          : { type: "tool", name: "workspace.createFile", input: { files: [{ path: target, content: "const count = 0;\n" }] } },
+        { type: "tool", name: "workspace.readRange", input: { path: "script.js", startLine: 1, endLine: 1 } },
+        { type: "final", content: "Checked script state." },
+      ]);
+      const host: WorkspacePatchHost = {
+        readFile: async (filePath) => {
+          const text = files.get(filePath);
+          if (text === undefined) { throw new Error("File not found"); }
+          return { resource: `memory:${filePath}`, displayPath: filePath, text };
+        },
+        applyFiles: async () => { throw new Error("Unexpected patch"); },
+        createFiles: async (created) => {
+          if (scenario === "failed-create") { throw new Error("Fixture write failed"); }
+          for (const file of created) { files.set(file.displayPath, file.text); }
+        },
+        renameFiles: async (renamed) => {
+          for (const file of renamed) {
+            files.set(file.to, files.get(file.from)!);
+            files.delete(file.from);
+          }
+        },
+      };
+      const reads: AgentTool[] = ["workspace.readFile", "workspace.readRange"].map((name) => ({
+        name, description: "Read fixture script", risk: "read", inputSchema: { type: "object" },
+        execute: async () => {
+          readExecutions += 1;
+          const content = files.get("script.js");
+          return content === undefined
+            ? { content: "ERR_FILE_NOT_FOUND: script.js", isError: true, metadata: { code: "ERR_FILE_NOT_FOUND", path: "script.js" } }
+            : { content, metadata: { path: "script.js", sha256: hashText(content) } };
+        },
+      }));
+      const runtime = new AgentRuntime(driver, new AgentToolRegistry([...reads, ...createWorkspaceWriteTools(host)]));
+      const result = await runtime.run({ goal: "Read script after creating it", maxSteps: 6, requestApproval: async () => "approved" });
+
+      assert.strictEqual(result.status, scenario === "failed-create" ? "failed" : "completed");
+      assert.strictEqual(readExecutions, succeeds ? 2 : 1);
+      if (succeeds) {
+        assert.strictEqual(result.steps[3].observation?.content, "const count = 0;\n");
+        assert.doesNotMatch(driver.requests[3].context ?? "", /Known missing file path\(s\): script\.js/);
+        assert.strictEqual(result.workingSet.files.find((file) => file.path === "script.js")?.operation, scenario === "rename" ? "renamed" : "created");
+      } else {
+        assert.strictEqual(result.steps[3].observation?.metadata?.code, "ERR_KNOWN_MISSING_FILE_PATH");
+        assert.match(driver.requests[3].context ?? "", /Known missing file path\(s\): script\.js/);
+      }
+    });
+  }
+
+  test("does not treat missing-file phrases in successful file contents as read failures", async () => {
+    let executions = 0;
+    const driver = new ScriptedDriver([
+      { type: "tool", name: "workspace.readFile", input: { path: "errors.ts" } },
+      { type: "tool", name: "workspace.readRange", input: { path: "errors.ts", startLine: 1, endLine: 1 } },
+      { type: "final", content: "Read error definitions." },
+    ]);
+    const runtime = new AgentRuntime(driver, new AgentToolRegistry(
+      ["workspace.readFile", "workspace.readRange"].map((name): AgentTool => ({
+        name, description: "Read error definitions", risk: "read", inputSchema: { type: "object" },
+        execute: async () => {
+          executions += 1;
+          return { content: 'throw new Error("ENOENT: file not found");', metadata: { path: "errors.ts" } };
+        },
+      })),
+    ));
+    const result = await runtime.run({ goal: "Inspect error definitions" });
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(executions, 2);
+    assert.doesNotMatch(driver.requests[1].context ?? "", /Known missing file path/);
   });
 
   test("resets recovery budget after a successful observation", async () => {
@@ -2459,6 +2607,74 @@ suite("Agent runtime", () => {
     assert.match(driver.requests[3].context ?? "", /create b\.txt/);
   });
 
+  for (const scenario of [
+    { name: "retains confirmed edits across command revisions", mode: "same", completed: true },
+    { name: "keeps new paths pending", mode: "added", completed: false },
+    { name: "does not reuse evidence for another plan", mode: "different", completed: false },
+    { name: "does not reuse evidence after an intervening plan", mode: "intervening", completed: false },
+    { name: "does not resurrect removed operations", mode: "removed", completed: false },
+    { name: "does not reuse evidence for a different operation kind", mode: "kind", completed: false },
+    { name: "does not accept failed writes", mode: "failed", completed: false },
+  ]) {
+    test(`tracks completion across plan revisions: ${scenario.name}`, async () => {
+      const paths = ["src/pricing.js", "src/checkout.js", "src/receipt.js", "src/shipping.js"];
+      const operations = paths.map(path => ({ kind: "edit", path, reason: "Adapt contract." }));
+      const plan = (id: string, revisedOperations: unknown[]): AgentDecision => ({
+        type: "tool", name: "workspace.planChanges", input: {
+          id, summary: "Migrate contract and check consumers.", operations: revisedOperations,
+        },
+      });
+      const decisions: AgentDecision[] = [
+        plan("contract", operations),
+        { type: "tool", name: "workspace.applyPatch", input: { changes: paths.map(path => ({
+          path, expectedSha256: hashText("before\n"), edits: [{ oldText: "before", newText: "after" }],
+        })) } },
+      ];
+      if (scenario.mode === "intervening") {
+        decisions.push(plan("other", operations));
+      } else if (scenario.mode === "removed") {
+        decisions.push(plan("contract", [{ kind: "command", command: "node --version", reason: "Check runtime." }]));
+      }
+      const revised = scenario.mode === "kind"
+        ? operations.map(operation => ({ ...operation, kind: "delete" }))
+        : operations.map(operation => ({ ...operation, reason: "Preserve the adapted API." }));
+      if (scenario.mode === "added") {
+        revised.push({ kind: "edit", path: "src/new-consumer.js", reason: "Adapt new consumer." });
+      }
+      const id = scenario.mode === "different" ? "next-contract" : "contract";
+      decisions.push(
+        plan(id, [...revised, { kind: "command", command: "node --version", reason: "Check runtime." }]),
+        { type: "tool", name: "terminal.run", input: { command: "node", args: ["--version"] } },
+        { type: "final", content: "Migration complete." },
+        { type: "final", content: "Migration complete." },
+      );
+      const driver = new ScriptedDriver(decisions);
+      const applied: string[] = [];
+      const runtime = new AgentRuntime(driver, new AgentToolRegistry([
+        ...createWorkspaceWriteTools({
+          readFile: async path => ({ resource: `memory:${path}`, displayPath: path, text: "before\n" }),
+          applyFiles: async files => {
+            if (scenario.mode === "failed") { throw new Error("Write failed."); }
+            applied.push(...files.map(file => file.displayPath));
+          },
+        }),
+        ...createTerminalTools({ run: async () => ({ exitCode: 0, stdout: "v24", stderr: "", timedOut: false }) }),
+      ]));
+      const result = await runtime.run({
+        goal: "Migrate contract", autonomy: "ask", maxSteps: decisions.length,
+        requestApproval: async () => "approved",
+      });
+      assert.strictEqual(result.status === "completed", scenario.completed, result.content);
+      assert.deepStrictEqual(applied, scenario.mode === "failed" ? [] : paths);
+      if (scenario.completed) {
+        assert.strictEqual(result.steps.filter(step => step.decision.type === "final").length, 1);
+      } else if (scenario.mode === "added") {
+        assert.match(driver.requests.at(-1)?.context ?? "", /Pending operation\(s\): edit src\/new-consumer\.js\./);
+        assert.doesNotMatch(driver.requests.at(-1)?.context ?? "", /Pending operation\(s\): edit src\/pricing/);
+      }
+    });
+  }
+
   test("blocks workspace mutations outside the declared change set", async () => {
     const driver = new ScriptedDriver([
       {
@@ -2758,6 +2974,87 @@ suite("Agent runtime", () => {
     assert.strictEqual(executed?.command, "npm");
     assert.strictEqual(result.steps[1].observation?.isError, false);
   });
+
+  for (const scenario of [
+    { name: "quoted inline verification", planned: `node --input-type=module -e "console.log('contract ok');"`, args: ["--input-type=module", "-e", "console.log('contract ok');"], allowed: true },
+    { name: "quoted path and empty argument", planned: `node 'src/my file.js' ""`, args: ["src/my file.js", ""], allowed: true },
+    { name: "argument boundaries", planned: "node check.js alpha beta", args: ["check.js", "alpha beta"], allowed: false },
+    { name: "argument case", planned: "node check.js Expected", args: ["check.js", "expected"], allowed: false },
+    { name: "literal repeated spaces", planned: `node check.js "a  b"`, args: ["check.js", "a b"], allowed: false },
+    { name: "undeclared extra arguments", planned: "node", args: ["check.js"], allowed: false },
+    { name: "placeholder is not a wildcard", planned: "node -e <script>", args: ["-e", "console.log('ok');"], allowed: false },
+  ]) {
+    test(`matches declared terminal commands structurally: ${scenario.name}`, async () => {
+      let executed: TerminalRunRequest | undefined;
+      const driver = new ScriptedDriver([
+        { type: "tool", name: "workspace.planChanges", input: {
+          summary: "Validate the changed contract.",
+          operations: [{ kind: "command", command: scenario.planned, reason: "Contract check." }],
+        } },
+        { type: "tool", name: "terminal.run", input: { command: "node", args: scenario.args } },
+        { type: "final", content: "Report command result." },
+      ]);
+      const runtime = new AgentRuntime(driver, new AgentToolRegistry([
+        ...createWorkspaceWriteTools(),
+        ...createTerminalTools({ run: async (request) => {
+          executed = request;
+          return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+        } }),
+      ]));
+      const result = await runtime.run({
+        goal: "Validate contract", autonomy: "ask", requestApproval: async () => "approved",
+      });
+      assert.strictEqual(Boolean(executed), scenario.allowed, result.steps[1].observation?.content);
+      assert.strictEqual(Boolean(result.steps[1].observation?.isError), !scenario.allowed);
+      if (scenario.allowed) {
+        assert.deepStrictEqual(executed?.args, scenario.args);
+      }
+    });
+  }
+
+  for (const scenario of [
+    { name: "accepts the declared check in a mixed plan", mixed: true, command: "node", script: "console.log('contract ok');", allowed: true },
+    { name: "rejects different arguments in a mixed plan", mixed: true, command: "node", script: "console.log('different');", allowed: false },
+    { name: "accepts the declared check in a verification-only plan", mixed: false, command: "node", script: "console.log('contract ok');", allowed: true },
+    { name: "rejects different arguments in a verification-only plan", mixed: false, command: "node", script: "console.log('different');", allowed: false },
+    { name: "rejects a different executable in a verification-only plan", mixed: false, command: "other", script: "console.log('contract ok');", allowed: false },
+  ]) {
+    test(`enforces verify.command for terminal: ${scenario.name}`, async () => {
+      const executed: TerminalRunRequest[] = [];
+      const operations = [
+        ...(scenario.mixed ? [{ kind: "command", command: "npm test", reason: "Run existing tests." }] : []),
+        { kind: "verify", command: `node --input-type=module -e "console.log('contract ok');"`, reason: "Check new contract." },
+      ];
+      const args = ["--input-type=module", "-e", scenario.script];
+      const driver = new ScriptedDriver([
+        { type: "tool", name: "workspace.planChanges", input: { summary: "Verify migrated contract.", operations } },
+        { type: "tool", name: "terminal.run", input: { command: scenario.command, args } },
+        { type: "final", content: "Report verification result." },
+      ]);
+      const runtime = new AgentRuntime(driver, new AgentToolRegistry([
+        ...createWorkspaceWriteTools(),
+        ...createTerminalTools({ run: async request => {
+          executed.push(request);
+          return { exitCode: 0, stdout: "contract ok", stderr: "", timedOut: false };
+        } }, REQUIRE_COMMAND_APPROVAL),
+      ]));
+      let approvals = 0;
+      const result = await runtime.run({
+        goal: "Verify contract", autonomy: "ask",
+        requestApproval: async () => { approvals += 1; return "approved"; },
+      });
+      assert.strictEqual(executed.length, scenario.allowed ? 1 : 0, result.steps[1].observation?.content);
+      assert.strictEqual(Boolean(result.steps[1].observation?.isError), !scenario.allowed);
+      if (scenario.allowed) {
+        assert.deepStrictEqual(executed[0].args, args);
+        assert.strictEqual(approvals, 1, "Matching scope must still require terminal approval.");
+        assert.strictEqual(result.workingSet.commands[0].exitCode, 0);
+      } else {
+        assert.strictEqual(approvals, 0, "Reject undeclared commands before approval or execution.");
+        assert.strictEqual(result.steps[1].observation?.metadata?.code, "ERR_PATH_NOT_DECLARED");
+      }
+    });
+  }
 
   test("auto-approves declared Vite setup commands in auto-edit autonomy", async () => {
     const approvals: string[] = [];

@@ -5,6 +5,8 @@ import { getCurrentDatePrompt } from "./agentPromptTime";
 
 const MAX_REVIEW_CONTEXT_CHARS = 22_000;
 const MAX_STEP_CONTENT_CHARS = 2_000;
+const MAX_STEP_INPUT_CHARS = 1_000;
+const MAX_VERIFICATION_CHARS = 4_000;
 const MAX_FINDINGS = 8;
 
 export type AgentReviewStatus = "clean" | "findings" | "skipped";
@@ -71,6 +73,7 @@ export function buildAgentReviewMessages(
         getCurrentDatePrompt(),
         "Return only valid JSON. Do not wrap it in markdown.",
         "Review only the evidence provided. Do not invent files, tests, failures, or tool output.",
+        "Evidence may be truncated or omitted. Missing output does not prove a tool never ran; distinguish recorded outcomes from claims you cannot verify.",
         "Look for concrete bugs, regressions, incomplete implementation, risky assumptions, and missing verification.",
         "Do not request broad refactors or nice-to-have improvements.",
         request.responseLanguageInstruction,
@@ -136,26 +139,26 @@ export function formatAgentResponseWithReview(
 }
 
 function buildReviewContext(request: AgentReviewRequest): string {
-  return truncate(
-    [
-      "Original user goal:",
-      request.goal,
-      "",
-      "Agent final response:",
-      request.result.content,
-      "",
-      "Changed files:",
-      formatChangedFiles(request.result),
-      "",
-      "Verification:",
-      request.verification
-        ? formatVerificationReport(request.verification)
-        : "No verifier report was produced.",
-      "",
-      "Recent tool evidence:",
-      formatRecentToolSteps(request.result),
-    ].join("\n"),
-    MAX_REVIEW_CONTEXT_CHARS,
+  const context = [
+    "Original user goal:",
+    truncate(request.goal, 2_500),
+    "",
+    "Agent final response:",
+    truncate(request.result.content, 1_500),
+    "",
+    "Changed files:",
+    truncate(formatChangedFiles(request.result), 1_000),
+    "",
+    "Verification:",
+    request.verification
+      ? formatVerificationReport(request.verification)
+      : "No verifier report was produced.",
+    "",
+    "Recent tool evidence (newest first):",
+    "",
+  ].join("\n");
+  return context + formatRecentToolSteps(
+    request.result, MAX_REVIEW_CONTEXT_CHARS - context.length,
   );
 }
 
@@ -172,49 +175,94 @@ function formatChangedFiles(result: AgentRunResult): string {
 }
 
 function formatVerificationReport(report: AgentVerificationReport): string {
-  const steps = report.steps.map((step) =>
+  const steps = [...report.steps].reverse().map((step) =>
     [
       `- ${step.tool}: ${step.status}`,
-      `  input: ${JSON.stringify(step.input)}`,
-      `  output: ${truncate(step.content, MAX_STEP_CONTENT_CHARS)}`,
-      step.metadata ? `  metadata: ${JSON.stringify(step.metadata)}` : undefined,
+      `  outcome: ${formatOutcome(step.status === "failed", step.metadata)}`,
+      `  output: ${excerptEvidence(step.content, MAX_STEP_CONTENT_CHARS)}`,
+      `  input: ${excerptEvidence(JSON.stringify(step.input), MAX_STEP_INPUT_CHARS)}`,
+      step.metadata ? `  metadata: ${truncate(JSON.stringify(step.metadata), 400)}` : undefined,
     ]
       .filter(Boolean)
       .join("\n"),
   );
 
-  return [`status: ${report.status}`, `summary: ${report.summary}`, ...steps]
-    .filter(Boolean)
-    .join("\n");
+  const header = `status: ${report.status}\nsummary: ${truncate(report.summary, 500)}\n`;
+  return header + fitEvidenceEntries(steps, MAX_VERIFICATION_CHARS - header.length);
 }
 
-function formatRecentToolSteps(result: AgentRunResult): string {
+function formatRecentToolSteps(result: AgentRunResult, maxChars: number): string {
   const toolSteps = result.steps
     .filter((step) => step.decision.type === "tool")
-    .slice(-10);
+    .slice(-10)
+    .reverse();
 
   if (!toolSteps.length) {
     return "- No tool steps were recorded.";
   }
 
-  return toolSteps
+  const entries = toolSteps
     .map((step) => {
       const decision = step.decision as Extract<AgentDecision, { type: "tool" }>;
 
       return [
         `- step ${step.index}: ${decision.name}`,
-        `  input: ${JSON.stringify(decision.input)}`,
         step.observation
-          ? `  observation: ${truncate(
+          ? `  outcome: ${formatOutcome(Boolean(step.observation.isError), step.observation.metadata)}`
+          : "  outcome: No observation recorded.",
+        step.observation
+          ? `  observation: ${excerptEvidence(
               step.observation.content,
               MAX_STEP_CONTENT_CHARS,
             )}`
           : undefined,
+        `  input: ${excerptEvidence(JSON.stringify(decision.input) ?? "undefined", MAX_STEP_INPUT_CHARS)}`,
       ]
         .filter(Boolean)
         .join("\n");
-    })
-    .join("\n");
+    });
+  return fitEvidenceEntries(entries, maxChars);
+}
+
+function formatOutcome(isError: boolean, metadata?: Record<string, unknown>): string {
+  // Keep execution status ahead of potentially long command echoes or inputs.
+  // Missing exit metadata remains unknown, never an inferred zero exit code.
+  return JSON.stringify({
+    isError,
+    exitCode: typeof metadata?.exitCode === "number" ? metadata.exitCode : undefined,
+    timedOut: typeof metadata?.timedOut === "boolean" ? metadata.timedOut : undefined,
+  });
+}
+
+function fitEvidenceEntries(entries: string[], maxChars: number): string {
+  const selected: string[] = [];
+  // Reserve room for the omission notice, including its newline.
+  let remaining = maxChars - 64;
+  for (const entry of entries) {
+    const cost = entry.length + (selected.length ? 1 : 0);
+    if (cost > remaining) {
+      if (!selected.length) {
+        selected.push(truncate(entry, remaining));
+      }
+      break;
+    }
+    selected.push(entry);
+    remaining -= cost;
+  }
+  const omitted = entries.length - selected.length;
+  return selected.join("\n") + (omitted ? `\n[${omitted} older evidence entries omitted.]` : "");
+}
+
+function excerptEvidence(value: string, maxChars: number): string {
+  if (value.length <= maxChars) {
+    return value;
+  }
+  const marker = "\n[Middle content truncated.]\n";
+  const head = Math.ceil((maxChars - marker.length) / 2);
+  const tail = maxChars - marker.length - head;
+  // Terminal observations can begin with a long echoed command and end in its
+  // actual output. Preserve both ends rather than retaining only the echo.
+  return value.slice(0, head) + marker + value.slice(-tail);
 }
 
 function parseJsonObject(content: string): Record<string, unknown> {
@@ -289,5 +337,6 @@ function truncate(value: string, maxChars: number): string {
     return value;
   }
 
-  return `${value.slice(0, maxChars)}\n[Content truncated.]`;
+  const marker = "\n[Content truncated.]";
+  return `${value.slice(0, Math.max(0, maxChars - marker.length))}${marker}`;
 }

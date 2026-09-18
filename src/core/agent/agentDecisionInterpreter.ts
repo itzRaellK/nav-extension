@@ -17,6 +17,7 @@ export const AGENT_DECISION_FORMAT_ERROR_MESSAGES = new Set([
   "Agent response contains invalid JSON.",
   "Agent decision must be a JSON object.",
   "A final decision requires non-empty content.",
+  "Final unresolvedIssues must be an array of non-empty strings.",
   "A tool decision requires a tool name.",
   "A tool decision requires an input object.",
   'Agent decision type must be "tool" or "final".',
@@ -39,9 +40,18 @@ export function interpretAgentTextDecision(
       throw new Error("A final decision requires non-empty content.");
     }
 
+    const unresolvedIssues = parsed.unresolvedIssues;
+    if (unresolvedIssues !== undefined &&
+      (!Array.isArray(unresolvedIssues) ||
+        !unresolvedIssues.every(issue => typeof issue === "string" && issue.trim()))) {
+      throw new Error("Final unresolvedIssues must be an array of non-empty strings.");
+    }
     return {
       type: "final",
       content: parsed.content.trim(),
+      ...(unresolvedIssues !== undefined
+        ? { unresolvedIssues: (unresolvedIssues as string[]).map(issue => issue.trim()) }
+        : {}),
     };
   }
 

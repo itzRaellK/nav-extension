@@ -125,6 +125,7 @@ export type AgentDecision =
   | {
       type: "final";
       content: string;
+      unresolvedIssues?: string[];
     };
 
 export interface AgentStep {

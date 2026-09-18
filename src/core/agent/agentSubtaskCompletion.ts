@@ -12,6 +12,7 @@ import {
   PlannedOperation,
 } from "./agentSubtasks";
 import { AgentVerificationReport } from "./agentVerifier";
+import { commandLinesEqual, parsePlannedCommand } from "./agentCommandLine";
 
 export interface AgentSubtaskCompletionAssessment {
   status: AgentSubtaskReceiptStatus;
@@ -29,24 +30,30 @@ export function assessAgentSubtaskCompletion(options: {
   const { task, operationsById, result, verification } = options;
 
   if (result.status !== "completed") {
+    const issues = [...new Set([
+      result.failure?.message ?? result.content,
+      ...getLastDeclaredIssues(result),
+    ])];
     return {
       status: result.status,
-      issues: [result.failure?.message ?? result.content],
-      summary: result.failure?.message ?? result.content,
+      issues,
+      summary: issues.join(" "),
       acceptance: buildAcceptanceResults({
         task,
-        issues: [result.failure?.message ?? result.content],
+        issues,
       }),
     };
   }
 
+  const reportedIssues = getSubtaskReportIssues(result);
+
   if (verification?.status === "failed") {
-    const issues = [verification.summary];
+    const issues = [...new Set([verification.summary, ...reportedIssues])];
 
     return {
       status: "failed",
       issues,
-      summary: `Verification failed: ${verification.summary}`,
+      summary: `Verification failed: ${issues.join(" ")}`,
       acceptance: buildAcceptanceResults({
         task,
         issues,
@@ -57,9 +64,9 @@ export function assessAgentSubtaskCompletion(options: {
   const operations = task.operationIds
     .map((id) => operationsById.get(id))
     .filter((operation): operation is PlannedOperation => Boolean(operation));
-  const issues = operations.flatMap((operation) =>
+  const issues = [...reportedIssues, ...operations.flatMap((operation) =>
     findMissingOperationEvidence(operation, result)
-  );
+  )];
 
   if (issues.length) {
     return {
@@ -83,6 +90,31 @@ export function assessAgentSubtaskCompletion(options: {
       evidence: "Confirmed by child run evidence and subtask verification rules.",
     }),
   };
+}
+
+function isIssueReport(value: unknown): value is string[] {
+  return Array.isArray(value) &&
+    value.every(issue => typeof issue === "string" && issue.trim().length > 0);
+}
+
+function getLastDeclaredIssues(result: AgentRunResult): string[] {
+  for (const step of [...result.steps].reverse()) {
+    if (step.decision.type === "final" && isIssueReport(step.decision.unresolvedIssues)) {
+      return step.decision.unresolvedIssues;
+    }
+  }
+  return [];
+}
+
+function getSubtaskReportIssues(result: AgentRunResult): string[] {
+  const final = result.steps.at(-1)?.decision;
+  if (final?.type === "final" && isIssueReport(final.unresolvedIssues)) {
+    return final.unresolvedIssues;
+  }
+  return [
+    'The subtask final decision must include unresolvedIssues as an array of non-empty strings, or [] when no in-scope issues remain. Prose alone is not a completion report.',
+    ...getLastDeclaredIssues(result),
+  ];
 }
 
 export function buildAgentSubtaskReceipt(options: {
@@ -197,9 +229,16 @@ function requireCommandEvidence(
     return [];
   }
 
-  const matchingCommand = result.workingSet.commands.find((item) =>
-    item.command === command || item.script === command
-  );
+  const planned = parsePlannedCommand(command);
+  // Corrections append observations: the latest matching attempt is authoritative.
+  const matchingCommand = [...result.workingSet.commands].reverse().find((item) => {
+    if (item.tool === "tests.run") {
+      return item.script === command.trim();
+    }
+
+    return planned !== undefined && item.command !== undefined &&
+      commandLinesEqual(planned, { executable: item.command, args: item.args ?? [] });
+  });
 
   if (!matchingCommand) {
     return [`Expected command evidence for ${command}, but the child did not run it.`];
@@ -209,10 +248,11 @@ function requireCommandEvidence(
     return [`Command evidence for ${command} timed out.`];
   }
 
-  if (
-    typeof matchingCommand.exitCode === "number" &&
-    matchingCommand.exitCode !== 0
-  ) {
+  if (typeof matchingCommand.exitCode !== "number") {
+    return [`Command evidence for ${command} has no confirmed exit code.`];
+  }
+
+  if (matchingCommand.exitCode !== 0) {
     return [`Command evidence for ${command} failed with exit code ${matchingCommand.exitCode}.`];
   }
 

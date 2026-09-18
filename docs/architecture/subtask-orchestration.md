@@ -1,7 +1,7 @@
 # Subtask Orchestration
 
 Status: active
-Updated: 2026-09-17
+Updated: 2026-09-18
 
 ## Purpose
 
@@ -14,6 +14,10 @@ This document owns orchestration above `AgentRuntime`: task graph construction, 
 ## Current Implementation And Validation
 
 The sequential orchestrator, state persistence, receipts, SHA checks and scoped child execution are implemented. Broader policy/design sections below describe intended contracts; they are not evidence of passing live E2Es or implemented parallel execution.
+
+Child completion now requires a structured final decision with `unresolvedIssues: string[]`. An empty list declares no known in-scope defect; missing reports and nonempty lists fail assessment even when writes and diagnostics pass. The existing single bounded correction receives these issues and must supply a valid final report, alongside operation and verification evidence. A failed receipt retains issues, exports no contracts and stops downstream execution. After correction, assessment is recomputed so a resolved report can clear the synthetic failure without ignoring tool verification failures. This requirement belongs to child orchestration; general runtime finals remain compatible with prose. Advisory global review findings remain separate. The [structured-issue diagnostic](../diagnostics/deepseek-2026-09-17.md#pendencias-estruturadas-na-conclusao-de-subtarefas-em-1809) records deterministic coverage and the limits of live recovery; the report is a model declaration, not proof of semantic correctness.
+
+Creation children can use `workspace.readFile` and `workspace.readRange` to inspect existing companion artifacts before writing their own target. Context packets list paths from completed receipts when the child has file-read tools, and instruct it to confirm current identifiers/interfaces through those reads. This is a reference handoff, not a complete semantic contract or inferred dependency graph. Mutation scope remains limited to the child's declared operations. Aggregating a later read preserves the earlier file mutation and refreshes its SHA so final verification still includes that file. The [September 18 diagnostic](../diagnostics/deepseek-2026-09-17.md#integracao-htmlcss-em-1809) records the reproduced gap, tests and live evidence.
 
 As of `b7b3873`, children receive 8 steps per round up to a 32K context window and 10 above 32K, with up to two automatic continuations after recoverable runtime limits. A declared single-artifact plan avoids unnecessary decomposition. Browser preview is deferred to final verification. Profile-specific user overrides and selection among multiple resumable graphs remain pending.
 
@@ -479,7 +483,8 @@ Implemented in the first structure:
 15. Activity/history UI exposure for subtask status, receipts, verification and unresolved issues.
 16. Basic child progress activity events.
 17. Multi-file create operations use the same bounded graph path as edits.
-18. Explicit multi-file goals can produce a deterministic change set when root planning omits or weakens executable operations.
+18. Explicit multi-file goals can produce a deterministic change set when root planning omits or weakens executable operations. Operation inference uses affirmative clause prefixes and ignores verbs after a negation in that clause; `do not create or delete` must not supply creation/deletion intent. A later affirmative sentence can still request edits. This conservative heuristic is not a general language parser; structured model plans and existing mutation permissions remain separate. See the [counter diagnostic](../diagnostics/deepseek-2026-09-17.md#negacao-na-inferencia-de-operacoes-em-1809).
+    Alternative file lists joined by `and/or` or `e/ou` in the same clause do not produce a deterministic all-files plan or cause coverage normalization to add omitted mutations. Without a concrete multi-file plan, execution returns to the main runtime; explicit plans requiring multiple edits still decompose. This removes automatic obligations, not model discretion or ordinary write approvals. [Regression and live evidence](../diagnostics/deepseek-2026-09-17.md#arquivos-alternativos-nao-sao-mutacoes-obrigatorias-em-1809).
 19. Tool shape cards and input normalization reinforce valid tool contracts for small local models before a child fails.
 20. Receipts include explicit file SHA before/after metadata and structured acceptance criteria results.
 21. `verify` operations execute as bounded subtasks and require verification-tool evidence.

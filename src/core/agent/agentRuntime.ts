@@ -29,6 +29,7 @@ import {
   AgentRunCanceledError,
   AgentToolRegistry,
 } from "./agentToolRegistry";
+import { commandLinesEqual, parsePlannedCommand } from "./agentCommandLine";
 
 const DEFAULT_MAX_STEPS = 12;
 const MAX_IDENTICAL_CONSECUTIVE_CALLS = 2;
@@ -595,11 +596,9 @@ export class AgentRuntime {
           });
           throw error;
         }
-        observation = reuseReadObservationIfUnchanged(
-          decision,
-          observation,
-          steps,
-        );
+        // Keep fresh read contents even when the SHA is unchanged. Prompt
+        // compaction may have evicted the earlier observation; a reference to
+        // that step cannot replace the evidence returned by this tool call.
         observation = addRuntimeStrategicGuidance(
           decision,
           observation,
@@ -1169,63 +1168,6 @@ function buildUndoPlan(steps: AgentStep[]): AgentUndoAction[] {
   return undoPlan;
 }
 
-function reuseReadObservationIfUnchanged(
-  decision: Extract<AgentDecision, { type: "tool" }>,
-  observation: AgentToolResult,
-  steps: AgentStep[],
-): AgentToolResult {
-  if (
-    !observation ||
-    observation.isError ||
-    !isReusableReadTool(decision.name)
-  ) {
-    return observation;
-  }
-
-  const path = getString(observation.metadata?.path);
-  const sha256 = getString(observation.metadata?.sha256);
-
-  if (!path || !sha256) {
-    return observation;
-  }
-
-  const signature = stableStringify(decision.input);
-
-  for (let index = steps.length - 1; index >= 0; index -= 1) {
-    const previous = steps[index];
-    const previousObservation = previous.observation;
-
-    if (
-      previous.decision.type !== "tool" ||
-      previous.decision.name !== decision.name ||
-      stableStringify(previous.decision.input) !== signature ||
-      !previousObservation ||
-      previousObservation.isError
-    ) {
-      continue;
-    }
-
-    const previousSha256 = getString(previousObservation.metadata?.sha256);
-
-    if (previousSha256 !== sha256) {
-      return observation;
-    }
-
-    return {
-      ...observation,
-      content: `${path} is unchanged since step ${previous.index}. Reuse the previous ${decision.name} observation for this same input. sha256: ${sha256}`,
-      metadata: {
-        ...(observation.metadata ?? {}),
-        cached: true,
-        reusedStep: previous.index,
-        originalContentChars: observation.content.length,
-      },
-    };
-  }
-
-  return observation;
-}
-
 function addRuntimeStrategicGuidance(
   decision: Extract<AgentDecision, { type: "tool" }>,
   observation: AgentToolResult,
@@ -1360,8 +1302,27 @@ function getKnownMissingReadPaths(steps: AgentStep[]): string[] {
   const paths = new Set<string>();
 
   for (const step of steps) {
+    if (step.decision.type !== "tool" || !step.observation) {
+      continue;
+    }
+
+    // Missing-file evidence expires when a later confirmed mutation creates
+    // that path. A plan, denied write or failed write is not confirmation.
+    if (!step.observation.isError && isWorkspaceMutationTool(step.decision.name)) {
+      for (const operation of getConfirmedWorkspaceOperations(step)) {
+        const presentPath = operation.kind === "rename"
+          ? operation.to
+          : operation.kind === "create" || operation.kind === "edit"
+            ? operation.path
+            : undefined;
+        if (presentPath) {
+          paths.delete(presentPath);
+        }
+      }
+    }
+
     if (
-      step.decision.type !== "tool" ||
+      !step.observation.isError ||
       (step.decision.name !== "workspace.readFile" &&
         step.decision.name !== "workspace.readRange")
     ) {
@@ -1429,10 +1390,6 @@ function getDecisionInputPath(
   }
 
   return getString((decision.input as Record<string, unknown>).path);
-}
-
-function isReusableReadTool(name: string): boolean {
-  return name === "workspace.readFile" || name === "workspace.readRange";
 }
 
 function normalizeRuntimeBudget(
@@ -1899,9 +1856,7 @@ function getDeclaredCommandViolationObservation(
   const actualCommands = getCommandVariantsForDecision(decision);
 
   if (
-    plannedCommands.some((planned) =>
-      actualCommands.some((actual) => commandsMatch(planned, actual))
-    )
+    plannedCommands.some((planned) => commandMatchesDecision(planned, decision))
   ) {
     return undefined;
   }
@@ -1944,11 +1899,8 @@ function changeSetOperationAppliesToCommand(
   operation: AgentChangeSetOperation,
   toolName: string,
 ): boolean {
-  if (toolName === "tests.run") {
-    return operation.kind === "verify" || operation.kind === "command";
-  }
-
-  return toolName === "terminal.run" && operation.kind === "command";
+  return (toolName === "tests.run" || toolName === "terminal.run") &&
+    (operation.kind === "verify" || operation.kind === "command");
 }
 
 function getLatestChangeSet(steps: AgentStep[]): AgentChangeSet | undefined {
@@ -1992,28 +1944,30 @@ function getUnappliedPlanOnlyChangeSet(
 function getPendingWorkspaceChangeSetOperations(
   steps: AgentStep[],
 ): AgentChangeSetOperation[] {
-  const latest = getLatestChangeSetStep(steps);
-
-  if (!latest) {
-    return [];
+  let active: AgentChangeSet | undefined;
+  let completedOperations: AgentChangeSetOperation[] = [];
+  for (const step of steps) {
+    if (step.decision.type !== "tool" || !step.observation || step.observation.isError) {
+      continue;
+    }
+    const changeSet = step.observation.metadata?.changeSet;
+    if (step.decision.name === "workspace.planChanges" && isAgentChangeSet(changeSet)) {
+      // A revision of the same capability keeps confirmed operations still in
+      // scope. Another plan, or removing an operation, resets that evidence.
+      completedOperations = active?.id && active.id === changeSet.id
+        ? completedOperations.filter(completed => changeSet.operations.some(planned =>
+          changeSetOperationMatches(planned, completed)
+        ))
+        : [];
+      active = changeSet;
+      continue;
+    }
+    if (active) {
+      completedOperations.push(...getConfirmedWorkspaceOperations(step));
+    }
   }
 
-  const planIndex = steps.indexOf(latest.step);
-  const completedOperations = steps
-    .slice(planIndex + 1)
-    .flatMap((step) => {
-      if (
-        step.decision.type !== "tool" ||
-        !step.observation ||
-        step.observation.isError
-      ) {
-        return [];
-      }
-
-      return getConfirmedWorkspaceOperations(step);
-    });
-
-  return latest.changeSet.operations.filter((planned) =>
+  return (active?.operations ?? []).filter((planned) =>
     isWorkspaceChangeSetOperation(planned) &&
     !completedOperations.some((completed) =>
       changeSetOperationMatches(planned, completed)
@@ -2249,8 +2203,27 @@ function renderCommand(command: string, args: string[]): string {
   return [command, ...args].join(" ").trim();
 }
 
-function commandsMatch(left: string, right: string): boolean {
-  return normalizeCommand(left) === normalizeCommand(right);
+function commandMatchesDecision(
+  planned: string,
+  decision: Extract<AgentDecision, { type: "tool" }>,
+): boolean {
+  if (decision.name !== "terminal.run") {
+    return getCommandVariantsForDecision(decision).some((actual) => planned.trim() === actual);
+  }
+
+  // An explicit tool-level declaration retains its existing meaning. Declaring
+  // only an executable, however, must not authorize arbitrary extra arguments.
+  if (planned.trim() === decision.name) {
+    return true;
+  }
+  const expected = parsePlannedCommand(planned);
+  const input = getObjectInput(decision.input);
+  const command = getString(input.command);
+  const args = getStringArray(input.args);
+  const actual = command
+    ? args.length ? { executable: command, args } : parsePlannedCommand(command)
+    : undefined;
+  return Boolean(expected && actual && commandLinesEqual(expected, actual));
 }
 
 function normalizeCommand(value: string): string {

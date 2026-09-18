@@ -153,10 +153,14 @@ function mergeWorkingSets(
   const files = new Map<string, AgentWorkingSetFile>();
 
   for (const file of [...previous.files, ...correction.files]) {
+    const existing = files.get(file.path);
     files.set(file.path, {
-      ...files.get(file.path),
+      ...existing,
       ...file,
-      sha256: file.sha256 ?? files.get(file.path)?.sha256,
+      operation: file.operation === "read" && existing
+        ? existing.operation
+        : file.operation,
+      sha256: file.sha256 ?? existing?.sha256,
     });
   }
 

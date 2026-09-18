@@ -59,6 +59,20 @@ suite("Agent correction", () => {
     );
   });
 
+  test("merging a companion read preserves the earlier mutation and refreshes its SHA", () => {
+    for (const operation of ["created", "modified", "renamed"] as const) {
+      const original = createRunResult("run-1", "Changed file.", ["index.html"]);
+      original.workingSet.files = [{ path: "index.html", operation, sha256: "old-sha", ...(operation === "renamed" ? { from: "old.html", to: "index.html" } : {}) }];
+      const next = createRunResult("run-2", "Read companion.", []);
+      next.workingSet.files = [{ path: "index.html", operation: "read", sha256: "current-sha" }];
+      const merged = mergeAgentRunResults(original, next);
+      assert.deepStrictEqual(merged.workingSet.files, [{ ...original.workingSet.files[0], sha256: "current-sha" }]);
+      assert.ok(merged.undoPlan.some(action => action.type === "writeFile" && action.path === "index.html"));
+      next.workingSet.files = [{ path: "index.html", operation: "deleted" }];
+      assert.strictEqual(mergeAgentRunResults(original, next).workingSet.files[0].operation, "deleted");
+    }
+  });
+
   test("appends failed verification summary to final response", () => {
     assert.strictEqual(
       formatAgentResponseWithVerification("Done.", {

@@ -1,7 +1,7 @@
 # Performance And Quality Diagnostic
 
 Status: diagnostic
-Updated: 2026-08-22
+Updated: 2026-09-18
 
 ## Purpose
 
@@ -16,6 +16,31 @@ Keep the performance and quality principles for Nav without duplicating the prod
 - Measure runtime stages instead of guessing.
 - Cache only when invalidation is explicit.
 - Treat quality as reproducible scenarios, not vibes.
+
+## Evaluation Protocol
+
+Current priority: reproduce an observed failure, identify the first deviation supported by evidence, add regression coverage, fix that cause and repeat the scenario. Selective-context experiments remain a [future proposal](../arquitetura-e-evolucao.md); one successful run is not a stable reliability baseline.
+
+Keep evaluation methods here and results in the existing diagnostic reports. For each investigation, record problem, evidence, cause, correction, regression coverage, rerun result and remaining limitations. Distinguish these validation layers:
+
+| Layer | What it establishes | What it does not establish |
+| --- | --- | --- |
+| Deterministic regression tests | Covered runtime invariants and reproduced defects | Real model behavior or overall task success rate |
+| Live diagnostic runner | Actual provider and tool execution in the recorded fixture | Chat UI, human approval waits or context pipelines omitted by that runner |
+| External artifact checks | The specific output properties checked, including browser behavior and layout | That Nav's own verifier detects those properties |
+| Interactive extension smoke | Behavior exercised through the installed extension | Reliability across untested tasks or models |
+
+Before each live run, preserve the exact request, initial fixture, acceptance criteria, model/profile settings, role assignments, permissions and budgets. Record the source commit and dirty state; preserve a patch or source snapshot when running uncommitted code. Record model identity as reported by the provider and note when a fixed backend revision is unavailable. Keep secrets out of artifacts.
+
+After each attempt, retain the run ID, outcome, duration and timing boundary, tool calls and failures, corrections, continuations and validation results. Record tokens and cost only when available, identifying estimates. Preserve failed attempts as well as successes. Model-declared completion, runner acceptance and independently verified task correctness are separate outcomes.
+
+For comparisons, predefine tasks, repetitions and success criteria; hold the model/configuration and starting state constant and disclose differences. Include failed attempts in cost per correct task. Do not infer a speedup from runs whose plans or checks differ. Report missing measurements rather than substituting zero.
+
+Raw artifacts under `artifacts/` are local and ignored by Git. A documented path identifies local evidence, not a public download. Record which reproduction steps are checked in and which helpers or source snapshots are unavailable. Before publishing a case with downloadable evidence, preserve a reviewed, secret-free evidence bundle and link it explicitly.
+
+Current examples: [Aurora Coffee](deepseek-2026-09-17.md#estudo-de-caso-aurora-coffee) records reproduced failures, fixes and validation limits. The [three-run contract migration batch](deepseek-2026-09-17.md#tres-repeticoes-na-mesma-revisao-em-1809) predeclared its repetitions and acceptance criteria, checked source/build and fixture identity, and reported task acceptance separately from reviewer findings. It provides an initial repeated reference for one scenario, not general reliability, token/cost comparisons or a full interactive evaluation.
+
+The [counter correction batch and follow-up](deepseek-2026-09-17.md#correcao-localizada-do-contador-em-1809) add a localized UI defect, browser checks and positive/negative controls for the evaluator. Three attempts passed functional acceptance while exposing an operation-classification defect; after its fix, a separate rerun passed acceptance but introduced redundant code flagged by review. Preserve both outcomes: functional checks do not establish minimal mutations or absence of quality defects, and external browser validation does not prove that the agent verified the rendered UI itself.
 
 ## Target Flows
 

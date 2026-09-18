@@ -1,7 +1,7 @@
 # Agent Runtime
 
 Status: active
-Updated: 2026-09-17
+Updated: 2026-09-18
 
 ## Purpose
 
@@ -38,7 +38,7 @@ Implemented runtime pieces:
 - change-set-driven tool schema paging
 - sequential recovery for multiple textual tool calls in one local-model response
 - partial change-set completion checks before accepting a final answer
-- read reuse by SHA
+- fresh read evidence preserved before prompt compaction
 - command policy
 - autonomy presets
 - ProjectMemory integration
@@ -116,6 +116,7 @@ Validation and repo state:
 - Destructive actions require explicit approval.
 - Terminal commands are governed by `nav.agent.commands.*`.
 - Repeated identical calls are bounded. Repeated confirmed workspace mutations are first returned as idempotent `ERR_ALREADY_APPLIED` observations so the model can recover and verify instead of mutating again; repeated non-productive calls still stop the run.
+- Missing-file read failures suppress repeated reads until a later confirmed create, edit or rename destination establishes that path. Plans and failed writes do not invalidate the missing-path evidence; successful file contents containing error phrases do not create it. See the [counter diagnostic and live reread](../diagnostics/deepseek-2026-09-17.md#contador-e-releitura-apos-criacao-em-1809).
 - Repeated invalid tool inputs are bounded.
 - Runtime budgets are split by model turns, read operations, mutations, verification cycles, recoveries and repeated equivalent actions.
 - Recoverable runtime/tool errors carry typed metadata codes such as `ERR_UNKNOWN_TOOL`, `ERR_TOOL_INPUT_INVALID`, `ERR_CHANGESET_REQUIRED`, `ERR_PATH_NOT_DECLARED`, `ERR_CHANGESET_MISMATCH`, `ERR_STALE_SHA`, `ERR_BUDGET_EXCEEDED` and `ERR_ALREADY_APPLIED`.
@@ -264,6 +265,8 @@ For frontend work, `browser.preview` opens a VS Code webview preview for changed
 
 After a changed run passes or skips verification, Nav can run a bounded reviewer/debugger pass. This pass is read-only: it reviews the original goal, final response, changed files, verifier output and recent tool evidence, then returns structured findings.
 
+The review user context stays within 22,000 characters, including truncation markers. Goal, response, changed-file list and verifier sections have explicit caps; remaining space holds recent tool evidence, newest first. Inputs and observations are bounded individually. Recorded error/exit/timeout outcomes precede long text, and long observations retain their beginning and end so command echoes do not displace all output. Older entries that do not fit are explicitly omitted. This policy preserves recent failures as well as successes; absent metadata does not imply a successful exit, and missing evidence is not proof that execution never happened. It remains a partial view, not the full execution trace.
+
 Concrete findings are appended to the final answer and recorded in the inspectable run history. If verification is already failing, Nav skips this pass because the autocorrection loop owns recovery from verifier failures.
 
 ## Memory And Trace
@@ -277,7 +280,7 @@ Each run can record:
 - approvals;
 - diagnostics and Git signals;
 - NavBrain queries;
-- reused reads by SHA;
+- read paths and SHA values, including repeated reads;
 - verification status;
 - review findings;
 - metrics such as duration, tool calls, failures and loop prevention.
@@ -285,6 +288,8 @@ Each run can record:
 Completed run summaries are written to ProjectMemory when useful, so future tasks do not depend only on the current chat window.
 
 For constrained local models, the runtime does not resend every observation forever. It keeps recent evidence, compacts older steps into receipts and lets the model page repository content back in through NavBrain and range reads. Models configured at 8K also skip the separate pre-explorer pass; discovery happens in the main loop where its observations can immediately drive the next action.
+
+Fresh `workspace.readFile` and `workspace.readRange` results retain their contents even when the SHA matches a previous read. The runtime no longer replaces that content with a pointer to an older step: prompt compaction may already have removed the referenced evidence. The existing prompt limits and loop guards still apply. The historical `reusedReadObservations` metric remains compatible with saved runs, but no longer counts these reads as reused; a lower value does not mean fewer tool calls. See the [memory/retrieval diagnostic](../diagnostics/deepseek-2026-09-17.md#releitura-e-memoria-limitada-em-1809).
 
 The completed activity receipt also exposes an inspectable run snapshot with change set, tools, files, commands, repository signals, verifier report, metrics and undo availability.
 
@@ -380,6 +385,9 @@ Practical extraction for the current Nav project:
 - `ContextOrchestrator` now gathers workspace attachments, NavBrain references, ProjectMemory and RepoMap evidence as separately labeled context sources with stable provenance IDs.
 - RepoMap now provides a cheap map of scripts, likely entrypoints, module import/export signals and important source/test/config/docs files before agent execution, reducing random file discovery for larger tasks.
 - Change set enforcement now covers declared command and verification operations. When `workspace.planChanges` declares concrete `command` or `verify` commands, `terminal.run` and `tests.run` must match before execution.
+- Concrete terminal commands are compared as executable and ordered arguments using the same literal parser as subtask completion evidence. Quoting may delimit an argument; its case, internal spaces and boundaries remain significant. Declaring only an executable does not permit extra arguments. Terminal approval policy is evaluated separately.
+- Both `command` and `verify.command` declarations participate in the scope check for `terminal.run` and `tests.run`. A verification-only plan with concrete commands still restricts execution; a mixed plan does not hide its verification commands from the terminal.
+- Workspace completion evidence survives consecutive revisions of the same identified change set while the operation remains declared with the same kind and path (or rename endpoints). New plan IDs reset that evidence; removed operations lose their confirmation, and failed writes never confirm completion. This is structural mutation evidence within one runtime run, not proof of functional acceptance or cross-run recovery.
 - MCP now has an adapter path through `AgentToolRegistry`, so MCP tools can become regular agent tools with schemas, risk metadata, approval handling, bounded observations and provenance instead of entering the runtime through a special path.
 - VS Code Language Model tools can also be exposed through the same registry when `nav.agent.enableVscodeLmTools` is enabled. The adapter filters likely external/MCP tools, infers conservative risk from tags, asks before non-read calls and invokes them through `vscode.lm.invokeTool`.
 - The first subagent is a bounded read-only explorer. It is opt-in for real chat agent runs, uses a filtered read-only registry, returns findings as context and cannot mutate files or run commands.

@@ -12,6 +12,7 @@ import {
 import {
   buildChildContext,
   buildChildGoal,
+  SUBTASK_FINAL_REPORT_INSTRUCTION,
 } from "./agentSubtaskPrompts";
 import { scopeToolsForSubtask } from "./agentSubtaskScope";
 import {
@@ -194,12 +195,12 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
     childTools,
   );
   let currentResult = options.result;
-  let currentVerification = options.verification;
+  let currentVerification: AgentVerificationReport | undefined = options.verification;
 
   for (
     let attempt = 1;
     attempt <= options.maxCorrectionAttempts &&
-      currentVerification.status === "failed";
+      currentVerification?.status === "failed";
     attempt += 1
   ) {
     throwIfCanceled(options.request.signal);
@@ -219,6 +220,7 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
         verification: currentVerification,
     });
     const correctionContext = [
+        SUBTASK_FINAL_REPORT_INSTRUCTION,
         "This correction belongs to one bounded subtask. Keep the same path scope and do not expand to future subtasks.",
         buildChildContext({
           prompt: {
@@ -281,10 +283,21 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
     });
 
     currentResult = mergeAgentRunResults(currentResult, correctionResult);
-    currentVerification = await verifyChildResult(
+    const toolVerification = await verifyChildResult(
       options.request,
       currentResult,
-    ) ?? currentVerification;
+    );
+    const assessment = assessAgentSubtaskCompletion({
+      task: options.task,
+      operationsById: options.operationsById,
+      result: currentResult,
+      verification: toolVerification,
+    });
+    currentVerification = assessment.status === "failed"
+      ? toolVerification?.status === "failed"
+        ? toolVerification
+        : buildSyntheticSubtaskVerification({ runId: currentResult.runId, issues: assessment.issues })
+      : toolVerification;
 
     if (correctionResult.status !== "completed") {
       break;
@@ -339,6 +352,7 @@ function buildChildContinuationGoal(options: {
 }): string {
   return [
     "Continue the same bounded subtask after the previous child run reached a recoverable runtime limit.",
+    SUBTASK_FINAL_REPORT_INSTRUCTION,
     `Continuation ${options.attempt} of ${options.maxAttempts}.`,
     "",
     `Subtask: ${options.task.goal}`,

@@ -315,6 +315,15 @@ function extractExplicitTargetPaths(goal: string): string[] {
     .filter(isLikelyMutableFilePath);
 }
 
+function hasAlternativeTargetPaths(goal: string): boolean {
+  // File names joined by and/or describe alternatives, not mandatory writes.
+  // Keep sentence boundaries distinct from the dots inside file names.
+  return goal.split(/[.!?](?=\s|$)|[;\r\n]/).some((clause) =>
+    /\b(?:and\/or|e\/ou)\b/i.test(clause) &&
+    extractGoalPathCandidates(clause).filter(isLikelyMutableFilePath).length >= 2
+  );
+}
+
 function extractGoalPathCandidates(goal: string): string[] {
   return [
     ...new Set(
@@ -429,7 +438,7 @@ async function tryRunRootPlanningPass(
         "Plan the repository change before execution.",
         "Inspect only the files needed to identify concrete operations.",
         "Call workspace.planChanges with the complete root change set.",
-        "Use one operation per concrete file path. If the user names three files, workspace.planChanges must contain three file operations.",
+        "Use one operation per file that actually needs a change. A list of allowed paths is not a requirement to edit every file; when the user says and/or, e/ou, or as needed, inspect the files and plan only necessary mutations. Cover every file when the user explicitly requires a change in each.",
         "If the user asks for a single-file deliverable, plan at most one file mutation and keep CSS/JavaScript inside that file when requested.",
         "Do not infer file paths from slash-separated product, domain, or UI terms such as CS2/esports, HTML/CSS/JS, hover/focus, client/server, or Next.js/React.",
         "For create operations, put the file-specific implementation requirements in each operation reason so the child executor can create that artifact without the whole repository task.",
@@ -510,7 +519,7 @@ function buildDeterministicChangeSetFromGoal(
 ): AgentChangeSet | undefined {
   const paths = extractExplicitTargetPaths(goal);
 
-  if (paths.length < 2) {
+  if (paths.length < 2 || hasAlternativeTargetPaths(goal)) {
     return undefined;
   }
 
@@ -537,7 +546,18 @@ function inferDeterministicOperationKind(
   goal: string,
   toolNames: Set<string>,
 ): "create" | "edit" | "delete" | undefined {
-  const normalized = goal.toLowerCase();
+  // A prohibition is not evidence of a requested mutation. Conservatively
+  // ignore the rest of its clause, including coordinated verbs ("do not
+  // create or delete"). A later sentence can still request an edit.
+  const normalized = goal.toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\u2019/g, "'")
+    .split(/[.!?](?=\s|$)|[;\r\n]/)
+    .map((clause) => clause.split(
+      /\b(?:nao|nunca|jamais|nem|sem|evite|not|never|without|avoid|don't)\b/,
+    )[0])
+    .join("\n");
 
   if (
     /\b(create|generate|scaffold|new file|crie|criar|gere|gerar)\b/i
@@ -611,6 +631,10 @@ function completeChangeSetCoverageFromGoal(
   changeSet: AgentChangeSet,
   goal: string,
 ): AgentChangeSet {
+  if (hasAlternativeTargetPaths(goal)) {
+    return changeSet;
+  }
+
   const mutableOperations = changeSet.operations.filter(
     isWorkspaceMutationOperation,
   );

@@ -19,6 +19,12 @@ export interface AgentChildPromptContext {
   plan?: AgentPlan;
 }
 
+export const SUBTASK_FINAL_REPORT_INSTRUCTION = [
+  'Finish with a JSON final decision: {"type":"final","content":"Concise receipt with changes and evidence","unresolvedIssues":[]}.',
+  "List every known defect or unmet requirement within this subtask in unresolvedIssues; use [] only when none remain. Keep advisory suggestions and verification delegated to other tasks out of this list.",
+  "A missing or nonempty issue report cannot complete the subtask. If you cannot fix an issue within this attempt, report it explicitly instead of claiming completion.",
+].join(" ");
+
 export function buildChildGoal(options: {
   graph: AgentTaskGraph;
   task: AgentSubtask;
@@ -30,10 +36,11 @@ export function buildChildGoal(options: {
 
   return [
     "Execute exactly one bounded repository subtask.",
+    SUBTASK_FINAL_REPORT_INSTRUCTION,
     "Do not expand scope. Do not work on future subtasks.",
     "Read the current target file when it exists and use the latest sha256 before patching.",
     hasCreateOperation(operations)
-      ? "Creation subtask: create only the target artifact for this subtask. If the file does not exist, do not keep searching for it; call workspace.planChanges, then workspace.createFile with complete content for this file only."
+      ? "Creation subtask: create only the target artifact for this subtask. Read relevant companion files with workspace.readFile or workspace.readRange before creating an artifact that integrates with them; reuse their exact identifiers and interfaces. Completed artifact references below point to files you can consult, not permission to change them. If the target file does not exist, do not keep searching for it; call workspace.planChanges, then workspace.createFile with complete content for this file only."
       : undefined,
     "Call workspace.planChanges for only this subtask before any write.",
     "A subtask is not complete until the required write tool confirms the target operation.",
@@ -53,6 +60,12 @@ export function buildChildContext(options: {
   task: AgentSubtask;
   receipts: AgentSubtaskReceipt[];
 }): string {
+  const canReadFiles = options.task.allowedTools.some((name) =>
+    name === "workspace.readFile" || name === "workspace.readRange"
+  );
+  const completedPaths = canReadFiles
+    ? getCompletedArtifactPaths(options.receipts).filter((path) => !options.task.writeSet.includes(path))
+    : [];
   return [
     options.prompt.modelContext,
     options.prompt.plan ? formatPlanSummary(options.prompt.plan) : undefined,
@@ -61,6 +74,13 @@ export function buildChildContext(options: {
     `Original root request:\n${truncateText(options.graph.rootGoal, 1_200)}`,
     `Task id: ${options.task.id}`,
     `Primary artifacts: ${options.task.primaryArtifacts.map(formatArtifact).join(", ") || "(none)"}`,
+    completedPaths.length
+      ? [
+          "Completed artifact references:",
+          ...completedPaths.map((path) => `- ${path}`),
+          "Read the current contents of relevant files before relying on shared identifiers or interfaces. Receipts summarize work; they are not complete file contracts.",
+        ].join("\n")
+      : undefined,
     options.task.dependencyIds.length
       ? `Dependencies: ${options.task.dependencyIds.join(", ")}`
       : "Dependencies: none",
@@ -73,6 +93,26 @@ export function buildChildContext(options: {
   ]
     .filter((value): value is string => Boolean(value))
     .join("\n\n");
+}
+
+function getCompletedArtifactPaths(receipts: AgentSubtaskReceipt[]): string[] {
+  const paths = new Set<string>();
+  for (const receipt of receipts) {
+    if (receipt.status !== "completed") {
+      continue;
+    }
+    for (const file of receipt.changedFiles) {
+      if (file.operation === "renamed" && file.from) {
+        paths.delete(file.from);
+      }
+      if (file.operation === "deleted") {
+        paths.delete(file.path);
+      } else {
+        paths.add(file.path);
+      }
+    }
+  }
+  return [...paths];
 }
 
 export function buildRootPlanningContext(
@@ -113,6 +153,9 @@ export function formatReceipt(receipt: AgentSubtaskReceipt): string {
       ? `acceptance=${receipt.acceptance
           .map((item) => `${item.status}:${item.criterion}`)
           .join(";")}`
+      : undefined,
+    receipt.unresolvedIssues.length
+      ? `unresolvedIssues=${JSON.stringify(receipt.unresolvedIssues)}`
       : undefined,
     `summary=${receipt.summary}`,
   ].filter(Boolean).join(" ");

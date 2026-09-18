@@ -12,9 +12,88 @@ import {
 import {
   AgentChangeSet,
   AgentChangeSetOperation,
+  AgentTool,
 } from "../core/agent/agentTypes";
+import { AgentToolRegistry } from "../core/agent/agentToolRegistry";
+import { scopeToolsForSubtask } from "../core/agent/agentSubtaskScope";
+import { buildChildContext, buildChildGoal } from "../core/agent/agentSubtaskPrompts";
+import { selectAgentTurnTools } from "../core/agent/agentRuntime";
+import { AgentSubtaskReceipt } from "../core/agent/agentSubtasks";
 
 suite("Agent subtasks", () => {
+  test("a creation child can read companion files without gaining permission to overwrite them", async () => {
+    const graph = buildAgentTaskGraphFromChangeSet({
+      summary: "Create markup and its stylesheet.",
+      operations: [
+        { kind: "create", path: "index.html", reason: "Define the product markup." },
+        { kind: "create", path: "styles.css", reason: "Style the existing product markup." },
+      ],
+      verification: [],
+    }, { rootGoal: "Create index.html and styles.css." });
+    const cssTask = graph.tasks[1];
+    let writes = 0;
+    const readTool: AgentTool = {
+      name: "workspace.readFile", description: "Read current markup.", risk: "read",
+      inputSchema: { type: "object" },
+      execute: async () => ({ content: '<article class="produto-card">Cafe</article>', metadata: { path: "index.html", sha256: "current-sha" } }),
+    };
+    const createTool: AgentTool = {
+      name: "workspace.createFile", description: "Create a file.", risk: "write",
+      inputSchema: { type: "object" },
+      execute: async () => { writes += 1; return { content: "created" }; },
+    };
+    const planTool: AgentTool = { ...createTool, name: "workspace.planChanges", risk: "read" };
+    const scoped = scopeToolsForSubtask(new AgentToolRegistry([readTool, createTool, planTool]), cssTask,
+      new Map(graph.operations.map(operation => [operation.id, operation])));
+    assert.ok(selectAgentTurnTools(scoped.list(), []).some(tool => tool.name === "workspace.readFile"));
+    assert.ok(cssTask.allowedTools.includes("workspace.readRange"));
+    const read = await scoped.execute("workspace.readFile", { path: "index.html" }, { runId: "test" });
+    assert.ok(!read.isError, read.content);
+    assert.match(read.content, /produto-card/);
+    const overwrite = await scoped.execute("workspace.createFile", {
+      files: [{ path: "index.html", content: "wrong", overwrite: true }],
+    }, { runId: "test" });
+    assert.strictEqual(overwrite.metadata?.subtaskScopeViolation, true);
+    const replan = await scoped.execute("workspace.planChanges", {
+      summary: "Expand scope", operations: [{ kind: "create", path: "index.html", reason: "wrong" }],
+    }, { runId: "test" });
+    assert.strictEqual(replan.metadata?.subtaskScopeViolation, true);
+    assert.strictEqual(writes, 0);
+    assert.deepStrictEqual(cssTask.writeSet, ["styles.css"]);
+    const create = await scoped.execute("workspace.createFile", {
+      files: [{ path: "styles.css", content: ".produto-card { display: grid; }" }],
+    }, { runId: "test" });
+    assert.ok(!create.isError, create.content);
+    assert.strictEqual(writes, 1);
+  });
+
+  test("creation context points to completed companion artifacts when receipts omit their contracts", () => {
+    const graph = buildAgentTaskGraphFromChangeSet({
+      summary: "Create markup and styles.",
+      operations: [
+        { kind: "create", path: "index.html", reason: "Create markup." },
+        { kind: "create", path: "styles.css", reason: "Style the markup." },
+      ], verification: [],
+    }, { rootGoal: "Create index.html and styles.css." });
+    const receipt: AgentSubtaskReceipt = {
+      taskId: graph.tasks[0].id, status: "completed", summary: "File created.",
+      changedFiles: [{ path: "index.html", operation: "created", sha256: "html-sha" }],
+      fileShas: { "index.html": { after: "html-sha" } }, resultingSha256: { "index.html": "html-sha" },
+      exportedContracts: ["task.result"], acceptance: [], unresolvedIssues: [], undoActions: [], completedAt: new Date(0).toISOString(),
+    };
+    const task = graph.tasks[1];
+    const context = buildChildContext({ prompt: {}, graph, task, receipts: [receipt] });
+    const goal = buildChildGoal({ graph, task, operationsById: new Map(graph.operations.map(op => [op.id, op])) });
+    assert.match(context, /Completed artifact references:[\s\S]*index\.html/);
+    assert.match(goal, /Read relevant companion files/);
+    assert.match(goal, /exact identifiers and interfaces/);
+    assert.doesNotMatch(buildChildContext({ prompt: {}, graph, task, receipts: [{ ...receipt, status: "stale" }] }), /Completed artifact references:/);
+    assert.doesNotMatch(buildChildContext({ prompt: {}, graph, task, receipts: [] }), /Completed artifact references:/);
+    assert.doesNotMatch(buildChildContext({ prompt: {}, graph, task: { ...task, allowedTools: ["browser.preview"] }, receipts: [receipt] }), /Completed artifact references:/);
+    const deleted = { ...receipt, taskId: "delete", changedFiles: [{ path: "index.html", operation: "deleted" as const }] };
+    assert.doesNotMatch(buildChildContext({ prompt: {}, graph, task, receipts: [receipt, deleted] }), /Completed artifact references:/);
+  });
+
   test("does not treat technology stack slashes as broad file scope", () => {
     assert.strictEqual(
       hasBroadTaskSignal(

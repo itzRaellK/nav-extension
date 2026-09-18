@@ -1,8 +1,14 @@
 # Nav
 
-Nav is a VS Code coding assistant that runs chat and agent workflows against the current workspace.
+Nav is a model-agnostic coding-agent harness for VS Code: it manages the context, tools and execution loop around configured language models to perform workspace tasks.
 
 It is provider-agnostic: local Ollama models, NVIDIA models and OpenAI-compatible endpoints are configured as model profiles. Nav owns orchestration, context, workspace tools, permissions, verification, review, undo and ProjectMemory.
+
+## Engineering Status
+
+Nav is under active development. Multi-file execution has deterministic regression coverage and live diagnostics; repeatable reliability across tasks and models is still being evaluated.
+
+The [Aurora Coffee case study](docs/diagnostics/deepseek-2026-09-17.md#estudo-de-caso-aurora-coffee) documents reproduced defects in command evidence matching, access to artifacts from previous subtasks, stale missing-file evidence after creation and rereads after context compaction. It connects failures to their causes, corrections, regression coverage and live verification. Per-run results include external browser checks and residual output defects. This is evidence for specific fixes, not a general success-rate or cost benchmark.
 
 ## What It Can Do
 
@@ -58,4 +64,8 @@ The generated package is written to `artifacts/vsix/`.
 
 ## Documentation
 
-Project documentation lives in the source checkout under `docs/README.md`.
+- [Documentation index and current handoff](docs/README.md)
+- [Architecture and proposed evolution (Portuguese)](docs/arquitetura-e-evolucao.md)
+- [Runtime architecture](docs/architecture/agent-runtime.md) and [subtask orchestration](docs/architecture/subtask-orchestration.md)
+- [Architecture decisions](docs/product/decisions.md)
+- [Evaluation protocol](docs/diagnostics/performance-quality.md#evaluation-protocol) and [live diagnostic evidence](docs/diagnostics/deepseek-2026-09-17.md)

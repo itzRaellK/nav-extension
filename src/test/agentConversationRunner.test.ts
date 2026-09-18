@@ -12,6 +12,7 @@ import {
   selectAgentToolsForGoal,
 } from "../core/agent/agentConversationRunner";
 import { AgentToolRegistry } from "../core/agent/agentToolRegistry";
+import { maybeRunSubtaskOrchestration } from "../core/agent/agentSubtaskOrchestrator";
 import { AgentTool } from "../core/agent/agentTypes";
 import { ConversationPerformanceTrace } from "../core/performance/conversationPerformance";
 
@@ -836,6 +837,69 @@ suite("Agent conversation runner", () => {
     );
   });
 
+  test("passes current markup from an earlier creation child to the stylesheet child through a read", async () => {
+    const html = '<article class="produto-card"><button class="adicionar">Adicionar</button></article>';
+    const css = ".produto-card { display: grid; } .adicionar { color: orange; }";
+    const files = new Map<string, string>();
+    const toolResponse = (name: string, input: unknown): AIChatResponse => ({
+      content: JSON.stringify({ type: "tool", name, input }),
+    });
+    const provider = new QueueProvider([
+      toolResponse("workspace.planChanges", {
+        summary: "Create markup and matching styles.",
+        operations: [
+          { kind: "create", path: "index.html", reason: "Create product markup." },
+          { kind: "create", path: "styles.css", reason: "Style the existing markup." },
+        ],
+      }),
+      createFinalDecision("Root plan ready."),
+      createPlanChangeDecision("index.html", "create"),
+      toolResponse("workspace.createFile", { files: [{ path: "index.html", content: html }] }),
+      createFinalDecision("Created index.html."),
+      toolResponse("workspace.readFile", { path: "index.html" }),
+      createPlanChangeDecision("styles.css", "create"),
+      toolResponse("workspace.createFile", { files: [{ path: "styles.css", content: css }] }),
+      createFinalDecision("Created matching styles."),
+      { content: JSON.stringify({ summary: "No issues.", findings: [] }) },
+    ]);
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-create-companions", goal: "Create exactly index.html and styles.css with matching product cards.",
+      provider,
+      tools: new AgentToolRegistry([
+        planChangesTool,
+        { ...createFileTool, execute: async (input) => {
+          for (const file of (input as { files: Array<{ path: string; content: string }> }).files) {
+            files.set(file.path, file.content);
+          }
+          return createFileTool.execute(input, { runId: "test" });
+        } },
+        {
+          name: "workspace.readFile", description: "Read an existing file.", risk: "read", inputSchema: { type: "object" },
+          execute: async (input) => {
+            const path = (input as { path: string }).path;
+            const content = files.get(path);
+            assert.ok(content, "Companion must have been created before it is read");
+            return { content, metadata: { path } };
+          },
+        },
+      ]),
+      recentMessages: [], autonomy: "autoEdit", signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace("runner-create-companions"),
+      promptBudget: { contextWindow: 8192, maxOutputTokens: 2048 },
+      verifierPolicy: { includeGitDiff: false, includeDiagnostics: false, includePreview: false, includeTests: false },
+      onActivity: async () => undefined, startActivity: async () => undefined, finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+    assert.strictEqual(result.status, "completed");
+    const read = result.result.steps.find(step => step.decision.type === "tool" && step.decision.name === "workspace.readFile");
+    assert.strictEqual(read?.observation?.content, html);
+    assert.ok(provider.requests.some(request => request.messages.some(message => message.content.includes(html))),
+      "The stylesheet model must receive the actual markup read, not only the receipt");
+    assert.strictEqual(files.get("index.html"), html);
+    assert.strictEqual(files.get("styles.css"), css);
+    assert.deepStrictEqual(result.result.workingSet.files.filter(file => file.operation === "created").map(file => file.path), ["index.html", "styles.css"]);
+  });
+
   test("runs browser preview only during final verification for subtasks", async () => {
     let previewCount = 0;
     const provider = new QueueProvider([
@@ -1093,6 +1157,197 @@ suite("Agent conversation runner", () => {
         { kind: "create", path: "script.js" },
       ],
     );
+  });
+
+  for (const [label, goal] of [
+    ["Portuguese prohibition", "Altere somente index.html e src/app.js. Nao edite testes, estilos ou configuracao; nao crie arquivos nem instale dependencias."],
+    ["accented Portuguese prohibition", "Não crie arquivos. Altere index.html e src/app.js."],
+    ["English prohibition", "Edit index.html and src/app.js. Do not create files or delete existing files."],
+    ["English contraction", "Edit index.html and src/app.js; don't create or delete files."],
+    ["negated deletion", "Altere index.html e src/app.js. Nunca remover ou apagar arquivos."],
+  ]) {
+    test(`keeps edit subtasks when fallback sees ${label}`, async () => {
+      const paths = ["index.html", "src/app.js"];
+      const provider = new QueueProvider([
+        createFinalDecision("Root planning ended without an executable plan."),
+        ...paths.flatMap((path) => [
+          createPlanChangeDecision(path),
+          createPatchDecision(path),
+          createFinalDecision(`Edited ${path}.`),
+        ]),
+      ]);
+      const unexpectedMutations: string[] = [];
+      const result = await maybeRunSubtaskOrchestration({
+        runId: "negated-fallback",
+        goal,
+        provider,
+        tools: new AgentToolRegistry([
+          planChangesTool,
+          applyPatchTool,
+          ...["workspace.createFile", "workspace.deleteFile"].map((name): AgentTool => ({
+            name,
+            description: "Unexpected mutation",
+            inputSchema: { type: "object" },
+            risk: "write",
+            async execute() {
+              unexpectedMutations.push(name);
+              return { content: "Unexpected mutation", isError: true };
+            },
+          })),
+        ]),
+        recentMessages: [],
+        autonomy: "autoEdit",
+        signal: new AbortController().signal,
+        verifierPolicy: {
+          includeGitDiff: false,
+          includeDiagnostics: false,
+          includePreview: false,
+          includeTests: false,
+        },
+        onActivity: async () => undefined,
+        requestApproval: async () => "approved",
+      });
+
+      assert.ok(result, "An affirmative edit request still supports fallback");
+      assert.deepStrictEqual(
+        result.state.graph.changeSet.operations.map(({ kind, path }) => ({ kind, path })),
+        paths.map((path) => ({ kind: "edit", path })),
+      );
+      assert.strictEqual(result.state.status, "completed");
+      assert.deepStrictEqual(unexpectedMutations, []);
+      assert.deepStrictEqual(
+        result.result.steps.flatMap((step) =>
+          step.decision.type === "tool" ? [step.decision.name] : []),
+        ["workspace.planChanges", "workspace.applyPatch", "workspace.planChanges", "workspace.applyPatch"],
+      );
+    });
+  }
+
+  for (const [language, goal] of [
+    ["Portuguese", "Corrija o contador. Altere somente index.html e/ou src/app.js, conforme necessario. Nao crie arquivos."],
+    ["English", "Fix the counter. Edit only index.html and/or src/app.js as needed. Do not create files."],
+  ]) {
+    for (const rootHasPlan of [false, true]) {
+      test(`does not require every alternative file in ${language} when root ${rootHasPlan ? "plans one edit" : "omits the plan"}`, async () => {
+        const provider = new QueueProvider([
+          ...(rootHasPlan ? [createPlanChangeDecision("index.html")] : []),
+          createFinalDecision("Only index.html needs the text correction."),
+        ]);
+        const result = await maybeRunSubtaskOrchestration({
+          runId: "alternative-targets",
+          goal,
+          provider,
+          tools: new AgentToolRegistry([planChangesTool, applyPatchTool, createFileTool]),
+          recentMessages: [],
+          autonomy: "autoEdit",
+          signal: new AbortController().signal,
+          onActivity: async () => undefined,
+          requestApproval: async () => "approved",
+        });
+
+        assert.strictEqual(result, undefined, "An optional file must not become a required child mutation");
+        assert.strictEqual(provider.requests.length, rootHasPlan ? 2 : 1);
+      });
+    }
+  }
+
+  test("keeps explicit multi-file plans within alternative file scope", async () => {
+    const provider = new QueueProvider([
+      { content: JSON.stringify({ type: "tool", name: "workspace.planChanges", input: {
+        summary: "Both files require coordinated edits.",
+        operations: [
+          { kind: "edit", path: "index.html", reason: "Update the markup contract." },
+          { kind: "edit", path: "src/app.js", reason: "Adapt the corresponding selector." },
+        ],
+      } }) },
+      createFinalDecision("Both edits are necessary."),
+      ...["index.html", "src/app.js"].flatMap((path) => [
+        createPlanChangeDecision(path), createPatchDecision(path), createFinalDecision(`Edited ${path}.`),
+      ]),
+    ]);
+    const result = await maybeRunSubtaskOrchestration({
+      runId: "alternative-targets-both-needed",
+      goal: "Edit index.html and/or src/app.js as needed to update the markup contract.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, applyPatchTool]),
+      recentMessages: [],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      verifierPolicy: { includeGitDiff: false, includeDiagnostics: false, includePreview: false, includeTests: false },
+      onActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+    assert.strictEqual(result?.state.status, "completed");
+    assert.deepStrictEqual(result.state.graph.changeSet.operations.map(({ kind, path }) => ({ kind, path })), [
+      { kind: "edit", path: "index.html" }, { kind: "edit", path: "src/app.js" },
+    ]);
+  });
+
+  for (const outcome of ["fixed", "pending", "missing"] as const) {
+    test(`reassesses declared subtask issues after bounded correction: ${outcome}`, async () => {
+      const issue = "Remove the duplicate textContent assignment.";
+      const provider = new QueueProvider([
+        { content: JSON.stringify({ type: "tool", name: "workspace.planChanges", input: {
+          summary: "Edit the counter and stylesheet.",
+          operations: [
+            { kind: "edit", path: "src/app.js", reason: "Fix counter logic." },
+            { kind: "edit", path: "styles.css", reason: "Style the counter." },
+          ],
+        } }) },
+        createFinalDecision("Root plan ready."),
+        createPlanChangeDecision("src/app.js"), createPatchDecision("src/app.js"),
+        createFinalDecision("The edit duplicated textContent and did not achieve the goal.", [issue]),
+        ...(outcome === "fixed" ? [
+          createPlanChangeDecision("src/app.js"), createPatchDecision("src/app.js"), createFinalDecision("Duplicate removed."),
+          createPlanChangeDecision("styles.css"), createPatchDecision("styles.css"), createFinalDecision("Styles updated."),
+        ] : [outcome === "pending"
+          ? createFinalDecision("Could not remove the duplicate within this attempt.", [issue])
+          : { content: JSON.stringify({ type: "final", content: "Correction ended without a report." }) }]),
+      ]);
+      const activities: string[] = [];
+      const result = await maybeRunSubtaskOrchestration({
+        runId: "declared-issues", goal: "Edit src/app.js and styles.css.", provider,
+        tools: new AgentToolRegistry([planChangesTool, applyPatchTool]),
+        recentMessages: [], autonomy: "autoEdit", signal: new AbortController().signal,
+        verifierPolicy: { includeGitDiff: false, includeDiagnostics: false, includePreview: false, includeTests: false },
+        onActivity: async activity => { activities.push(activity.label); }, requestApproval: async () => "approved",
+      });
+      assert.ok(result);
+      assert.strictEqual(activities.filter(label => label.startsWith("Corrigindo")).length, 1);
+      const correctionRequest = provider.requests.find(request => request.messages.some(message => message.content.includes("Correction attempt 1 of 1.")));
+      assert.ok(correctionRequest);
+      assert.ok(correctionRequest.messages.some(message => message.content.includes(issue) && message.content.includes("unresolvedIssues")));
+      const receipt = result.state.receipts[0];
+      if (outcome === "fixed") {
+        assert.strictEqual(result.state.status, "completed");
+        assert.strictEqual(result.state.receipts.length, 2);
+        assert.deepStrictEqual(receipt.unresolvedIssues, []);
+        assert.ok(receipt.exportedContracts.length > 0);
+      } else {
+        assert.strictEqual(result.result.status, "failed");
+        assert.strictEqual(receipt.status, "failed");
+        assert.ok(receipt.unresolvedIssues.some(value => value.includes(issue)));
+        assert.deepStrictEqual(receipt.exportedContracts, []);
+        assert.strictEqual(result.state.receipts.length, 1, "Future child must not execute after unresolved failure");
+      }
+    });
+  }
+
+  test("does not invent mutation subtasks from prohibitions alone", async () => {
+    const provider = new QueueProvider([createFinalDecision("No changes requested.")]);
+    const result = await maybeRunSubtaskOrchestration({
+      runId: "prohibition-only-fallback",
+      goal: "Nao crie nem edite index.html e src/app.js.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, createFileTool, applyPatchTool]),
+      recentMessages: [],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      onActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+    assert.strictEqual(result, undefined);
+    assert.strictEqual(provider.requests.length, 1);
   });
 
   test("uses deterministic subtask change set when root planning is not executable", async () => {
@@ -1970,11 +2225,12 @@ function createPatchDecision(path: string): AIChatResponse {
   };
 }
 
-function createFinalDecision(content: string): AIChatResponse {
+function createFinalDecision(content: string, unresolvedIssues: string[] = []): AIChatResponse {
   return {
     content: JSON.stringify({
       type: "final",
       content,
+      unresolvedIssues,
     }),
   };
 }

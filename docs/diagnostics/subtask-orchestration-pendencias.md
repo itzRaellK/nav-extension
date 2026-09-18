@@ -1,11 +1,11 @@
 # Subtask Orchestration Pendencias
 
 Status: diagnostic
-Updated: 2026-09-17
+Updated: 2026-09-18
 
 ## Retomada Atual
 
-Baseline de codigo: `b7b3873`, de 2026-08-27. A prioridade relatada pelo usuario e investigar timeouts e tarefas que nao chegam ao fim. O modelo desta rodada e o DeepSeek V4 Flash configurado no Nav. Luna esta indisponivel por falta de credito; DeepSeek V4 Pro tambem aparece desabilitado na configuracao fornecida.
+Baseline historica de codigo: `b7b3873`, de 2026-08-27, com correcoes locais posteriores usadas nas rodadas de setembro. A prioridade e reproduzir falhas observadas e corrigir uma causa comprovada por vez. O modelo desta rodada e o DeepSeek V4 Flash configurado no Nav. Luna esta indisponivel por falta de credito; DeepSeek V4 Pro tambem aparece desabilitado na configuracao fornecida.
 
 O protocolo, os comandos e os resultados da rodada ficam em [agent-model-matrix.md](agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17). Teste preparado nao equivale a teste live aprovado.
 
@@ -13,6 +13,7 @@ Primeira tentativa: usuario relatou cerca de 50 minutos sem finalizar, com leitu
 
 ## Avancos Posteriores Ao Handoff De Agosto
 
+- Em 18/09, foram corrigidos o comparador de evidencia de comandos e a leitura de artefatos entre children, preservando escopo de escrita e mutacoes na agregacao. A ultima Aurora Coffee concluiu em aproximadamente 1min55s, com cards estilizados em desktop/mobile; suite final com 302 testes. Ver [estudo de caso e limites](deepseek-2026-09-17.md#estudo-de-caso-aurora-coffee).
 - Em 17/09, DeepSeek real completou smoke, checkout e followup apos corrigir nomes de tools no transporte e preservacao de mutacoes apos releitura. Ver [relatorio](deepseek-2026-09-17.md). O runner automatizado nao valida os cliques/aprovacoes do chat nem reproduz a espera original de 50 minutos.
 - `agentTaskController.ts` implementa continuacao automatica com estado resumido, agregacao de resultados e undo: ate 3 continuacoes na conversa e 2 por child.
 - O runner principal recebe 20/24/28 passos por rodada conforme o contexto; children recebem 8/8/10. As metas antigas de 3-4 ou 4-6 passos abaixo sao historicas, nao os limites atuais.
@@ -24,7 +25,27 @@ Primeira tentativa: usuario relatou cerca de 50 minutos sem finalizar, com leitu
 
 ## Pendencias Atuais
 
-Prioridade identificada na landing: validar contratos HTML/CSS entre subtarefas. A rodada concluiu em 92 s apos corrigir historico e JSON truncado, mas classes do HTML ficaram sem estilos. Preview de assets nao e aceite visual. Evidencias e limites no [relatorio de 17/09](deepseek-2026-09-17.md#landing-page-e-argumentos-truncados-012).
+**Handoff mais recente (18/09):** o [contrato de pendencias estruturadas](deepseek-2026-09-17.md#pendencias-estruturadas-na-conclusao-de-subtarefas-em-1809) foi implementado, com **352 testes**, tipos, lint e build aprovados. Children precisam emitir `unresolvedIssues`; lista ausente/nao vazia bloqueia conclusao e aciona a correcao limitada existente. Testes cobrem resolucao e bloqueio da proxima subtarefa quando a pendencia persiste ou o report e omitido. Review global segue consultivo; prosa nao e interpretada como um report semantico.
+
+No replay controlado, a correcao real removeu a duplicacao mas falhou depois de tentar ampliar o plano para o HTML fora de escopo. Uma repeticao autonoma separada corrigiu apenas o HTML, mas esgotou passos apos tres continuacoes. Ambos os codigos finais passam 3/3 testes e 29/29 checks externos; **ambos os runners permanecem falhos**. Proximo passo: reproduzir/isolar a expansao de escopo durante a continuacao da correcao. O esgotamento do runtime principal e uma ocorrencia distinta a investigar; nao atribuir automaticamente a causa ao novo campo nem aumentar budgets. Os paragrafos seguintes preservam o historico, com contagens e pendencias relativas a cada revisao.
+
+A investigacao de memoria confirmou que uma releitura podia retornar apenas uma referencia a conteudo ja removido do prompt. Essa substituicao foi removida; a captura real da rodada `16-17-13` confirmou a evidencia restaurada na chamada seguinte ao modelo. Runner aprovado em 117.557 ms; contador 0/1/2/3, singular/plural e layout conferidos externamente. Foram 32 chamadas de ferramentas, contra 31 na rodada anterior: nao ha ganho de eficiencia demonstrado.
+
+A [classificacao das 19 leituras](deepseek-2026-09-17.md#classificacao-das-19-leituras-da-rodada-16-17-13) foi concluida: 12 recuperam/complementam contexto, 5 sao acesso inicial/conferencia apos escrita e 2 consultam arquivo ainda ausente. Nenhum novo patch de producao foi justificado; nao bloquear releituras apenas porque o SHA e igual. Eventual otimizacao de retencao deve ser comparada com esta referencia. As verificacoes de interacao pelo proprio Nav e a confiabilidade em outros cenarios continuam pendentes.
+
+A [migracao de contrato em quatro arquivos](deepseek-2026-09-17.md#mudanca-de-contrato-entre-quatro-arquivos-em-1809) ampliou o diagnostico para codigo existente. A primeira rodada produziu codigo correto, mas falhou por rejeitar um comando literal equivalente ao plano. O comparador de escopo agora compartilha o parser de evidencia e preserva executavel/args; 318 testes, tipos, lint e build passaram. A repeticao concluiu em 72.070 ms, com 6/6 testes publicos e 9/9 checks externos. O cenario passou pelo runtime principal, sem children; nao e uma nova validacao da orquestracao de subtarefas.
+
+A [investigacao das conclusoes repetidas](deepseek-2026-09-17.md#conclusao-apos-revisao-de-plano-em-1809) confirmou perda de evidencias ao revisar o mesmo plano. O runtime agora preserva confirmacoes das operacoes mantidas; 325 testes, tipos, lint e build passaram. O replay encerra no passo 18 em vez de exigir novamente as quatro edicoes. A rodada live `17-28-11` gerou codigo aprovado externamente (6/6 + 9/9), mas falhou por budget de verificacao; permanece registrada como falha.
+
+O [filtro de verify.command](deepseek-2026-09-17.md#escopo-de-verifycommand-no-terminal-em-1809) foi corrigido sem ampliar limites ou aprovacoes; 330 testes, tipos, lint e build passaram. A rodada `17-39-54` concluiu em 46.660 ms, uma decisao final, nenhum budget esgotado e aceite externo 6/6 + 9/9. O terminal executou a verificacao declarada no plano misto, mas o contexto de 22K caracteres do revisor cortou essa evidencia e gerou um warning indevido.
+
+A [preservacao de evidencia recente na revisao](deepseek-2026-09-17.md#evidencia-recente-no-contexto-do-revisor-em-1809) foi corrigida sem aumentar o limite: secoes limitadas, resultados recentes primeiro, status explicito e cortes sinalizados. 333 testes, tipos, lint e build passaram; o replay do trace antigo recupera a execucao antes omitida. A rodada `18-02-06` concluiu em 44.273 ms, verifier `passed`, review `clean`, aceite 6/6 + 9/9 e uma decisao final. A captura real comprova que a saida Node chegou ao revisor. O nome de ferramenta malformado observado foi recuperado e nao impediu a conclusao.
+
+O [lote de repetibilidade](deepseek-2026-09-17.md#tres-repeticoes-na-mesma-revisao-em-1809) esta concluido: tres tentativas predefinidas, mesma revisao/fixture/perfil, **3/3 conclusoes verificadas** e aceite 6/6 + 9/9 em cada uma. Tempos: 40.471, 71.134 e 40.372 ms; uma continuacao automatica. Os hashes de fonte/build ficaram identicos. Review `clean` em 1/3; as demais trouxeram observacoes de evidencia/cobertura, sem finding `error`. Nenhuma mudanca de producao foi feita durante o lote. Essa referencia vale para o cenario de migracao de contrato; proximo marco e ampliar cobertura de tarefas ou executar o smoke interativo, sem declarar confiabilidade geral a partir dessas tres repeticoes.
+
+A [correcao localizada do contador](deepseek-2026-09-17.md#correcao-localizada-do-contador-em-1809) ampliou a cobertura com **3/3 aceites funcionais**, cada um com 3 testes e 29 checks reais no Edge. As tres rodadas executaram dois children e nenhuma continuacao. Duas expuseram um defeito do fallback: `nao crie arquivos` era interpretado como criacao. A [correcao de negacao](deepseek-2026-09-17.md#negacao-na-inferencia-de-operacoes-em-1809) passou 339 testes e a repeticao real selecionou `edit`, mantendo o aceite 3/3 + 29/29 em 71.512 ms. Ha uma nova pendencia concreta: o child duplicou uma atribuicao no JS, reconheceu o problema no texto final, e a revisao alertou, mas o runner concluiu. A evidencia foi preservada; investigar mutacao desnecessaria e propagacao/tratamento dessa pendencia antes de declarar qualidade consistente. O navegador externo nao demonstra validacao visual pelo proprio Nav.
+
+A [investigacao de escopo alternativo](deepseek-2026-09-17.md#arquivos-alternativos-nao-sao-mutacoes-obrigatorias-em-1809) corrigiu a imposicao automatica de edicoes em todos os caminhos unidos por `e/ou` ou `and/or`. Cinco testes novos cobrem fallback, cobertura e preservacao de planos concretos; suite de **344 testes** aprovada. Na repeticao de 42.129 ms, nao houve grafo de dois children, e o aceite 3/3 + 29/29 passou. O modelo ainda alterou JS sem necessidade, mas removeu sua propria duplicacao antes de concluir. Continua aberta a qualidade da selecao de mutacoes e do relato; pendencias semanticas declaradas somente no texto final nao sao verificadas pelo assessment estrutural. A correcao de escopo nao muda essa regra nem torna todos os warnings bloqueantes.
 
 1. Revalidar pelo chat interativo as etapas ja aprovadas no runner real: edicao simples, tarefa em tres arquivos, follow-up e undo. Capturar espera por aprovacao e contexto, que o runner isolado nao mede.
 2. Distinguir timeout por chamada, espera em planejamento/contexto/revisao, limite de runtime, falha de verificacao e falsa conclusao. O adapter OpenAI-compatible usa 60 s por chamada quando o perfil nao informa `timeoutMs`; nao ha deadline unico da tarefa no runner.

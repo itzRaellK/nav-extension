@@ -843,7 +843,12 @@ function getAllowedTools(operation: PlannedOperation): string[] {
 
   switch (operation.kind) {
     case "create":
-      return ["workspace.planChanges", "workspace.createFile"];
+      return [
+        "workspace.readFile",
+        "workspace.readRange",
+        "workspace.planChanges",
+        "workspace.createFile",
+      ];
     case "edit":
       return [...readTools, "workspace.planChanges", "workspace.applyPatch"];
     case "rename":
