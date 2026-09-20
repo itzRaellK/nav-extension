@@ -1,7 +1,7 @@
 # Decisions
 
 Status: active
-Updated: 2026-09-18
+Updated: 2026-09-20
 
 ## Purpose
 
@@ -179,6 +179,140 @@ Decision: carry `unresolvedIssues` on structured final decisions and require an 
 Alternatives: parsing arbitrary prose would make completion depend on uncertain text inference. Rejecting every review warning would conflate advice with known in-scope defects. A model declaration alone cannot replace operation evidence or independent validation.
 
 Evidence: [eight failing regressions, 352-test suite and controlled replay](../diagnostics/deepseek-2026-09-17.md#pendencias-estruturadas-na-conclusao-de-subtarefas-em-1809). The replay entered real correction and removed the duplicate, but failed later on recovery budget after a scope violation. It remains a failed attempt; this decision establishes honest completion gating, not reliable autonomous recovery.
+
+### ADR-2026-09-18-09: Preserve Correction State Across Child Continuations
+
+Date: 2026-09-18. Status: accepted.
+
+Context: a live child correction removed its declared defect, then attempted an out-of-scope HTML plan and exhausted the correction block's recovery budget. Its automatic continuation reused the generic child continuation goal. Although recent steps still showed the rejected path, the new request no longer carried the correction objective, the issue that triggered it or an explicit closed mutation-path list.
+
+Decision: correction continuations use a dedicated goal that carries the bounded correction objective, the required structured final report and the child `writeSet`. Rejected out-of-scope work must be abandoned; if the prior block already applied the fix, the continuation should inspect only an allowed target when necessary and report completion. Keep tool scope enforcement, correction attempts, recovery limits and continuation counts unchanged.
+
+Alternatives: increasing budgets would allow more drift without restoring intent. Reusing only the generic child goal keeps the original task but loses why the correction exists. Treating any out-of-scope attempt as success would bypass the required final issue report.
+
+Evidence: [deterministic reproduction, 353-test validation and completed live DeepSeek replay](../diagnostics/deepseek-2026-09-17.md#preservacao-do-objetivo-na-continuacao-da-correcao-em-1809). The isolated replay completed with an empty issue report, preserved the child scope and left `index.html` unchanged.
+
+### ADR-2026-09-19-10: Preserve Compatible-Provider Reasoning Across Tool Rounds
+
+Date: 2026-09-19. Status: accepted.
+
+Context: the focused DeepSeek replay reached the corrected continuation but failed on its second native round with HTTP 400 because thinking mode requires the prior assistant `reasoning_content`. The compatible-provider parser observed that field for diagnostics but discarded it from the normalized response. A response may contain multiple tool calls even when parallel calls are discouraged; the runtime queues them as separate assistant/tool pairs.
+
+Decision: carry optional reasoning content in the internal provider message/response contract, parse it from compatible responses and serialize it back only on assistant history. Keep it transient in the native driver, keyed by run and tool-call ID, and associate the same response reasoning with every tool call from that response. Preserve it in the JSON repair exchange as well. Account for its size in prompt estimates, but do not expose its contents in agent steps, receipts or logs.
+
+Alternatives: disabling thinking would change the selected provider behavior instead of honoring its protocol. Keeping the value only for the first tool call fails when the runtime serializes a returned batch as multiple assistant turns. Persisting it in public agent steps would unnecessarily expose internal reasoning.
+
+Evidence: [failed transport replay and completed follow-up](../diagnostics/deepseek-2026-09-17.md#preservacao-do-objetivo-na-continuacao-da-correcao-em-1809), plus protocol and runtime regressions in the **353-test** preflight. The final replay completed in 8.302 seconds across three real DeepSeek calls.
+
+### ADR-2026-09-19-11: Preserve Accepted Work Across Main Runtime Continuations
+
+Date: 2026-09-19. Status: accepted.
+
+Context: a main-runtime task had already applied its correct single-file edit, then exhausted the 28-step block after a rejected verification command and continued reading/searching through all three continuations. Result merging kept steps and working-set evidence but dropped the accepted change set, while the continuation prompt did not distinguish completed mutations from rejected verification.
+
+Decision: retain the effective latest change set in both `AgentRunResult` and `AgentWorkingSet` whenever results are merged. Build continuation state from all merged steps, including the accepted plan, still-pending workspace operations, mutation count and command outcomes. Tell the model to avoid restarting completed work, treat a rejected verifier as distinct from a code defect, try at most one useful alternative and finalize when no concrete work remains. Keep runtime budgets, approval policy and completion evidence unchanged.
+
+Alternatives: increasing step or continuation budgets would allow more drift without restoring lost state. Treating every rejected command as proof of completion could hide a real defect. Automatically completing without a model final would change the runtime contract and user-facing report.
+
+Evidence: [two failing regressions, 354-test preflight and focused DeepSeek replay](../diagnostics/deepseek-2026-09-17.md#checkpoint-de-conclusao-na-continuacao-do-runtime-principal-em-1909). The replay crossed the real 28-step boundary, preserved the accepted HTML edit and completed in one continuation with two real provider calls; the protected companion remained unchanged.
+
+### ADR-2026-09-19-12: Keep Child Budgets Adaptive Unless A Model Profile Overrides Them
+
+Date: 2026-09-19. Status: accepted.
+
+Context: child context, step and artifact-grouping budgets were selected only from broad context-window bands. Different local and cloud executors can need different limits even when their advertised context sizes are similar, but replacing adaptive behavior with required values would invalidate existing profiles.
+
+Decision: add optional `agentSubtaskBudget` settings to each model profile for child context window, maximum output tokens, steps and artifacts per task. Resolve all four values centrally before graph construction. Missing or invalid persisted values retain the existing adaptive defaults; explicit values retain hard ceilings, and child context/output can never exceed the selected executor profile. Expose the same fields in the Settings Hub and configuration schema.
+
+Alternatives: global settings would couple unrelated executors. Model-name conditionals would make routing provider-specific. Requiring all four values would create migration work and turn safe defaults into user-owned configuration.
+
+Consequences: existing profiles behave identically until edited. E2E harnesses that load a configured profile now honor its child settings. Evidence-volume limits remain separate future work, and the numeric values still require model-specific calibration.
+
+Evidence: focused resolver, orchestration-wiring and Settings Hub tests, followed by the full deterministic preflight.
+
+### ADR-2026-09-19-13: Select Resumable Graphs By Evidence, Not Only Recency
+
+Date: 2026-09-19. Status: accepted.
+
+Context: the subtask store retained up to 20 graph states, but a resume request loaded only `latestRunId`. A newer unrelated or already-completed run could therefore hide the incomplete work the user meant to continue.
+
+Decision: enumerate all incomplete persisted graphs before resume. Select an explicit root run ID first, then exact artifact paths and meaningful goal terms. Use update recency only to break a positive semantic tie, and directly select a sole incomplete candidate. If several candidates have no defensible match, return their run IDs, summaries and progress without calling children or mutation tools. The user must identify a run or its objective/path. Resume always keeps the selected graph's original change set; selection wording cannot add mutation scope.
+
+Alternatives: always choosing the latest preserves convenience but can resume unrelated work. Asking the model to choose spends provider context and gives an untrusted inference control over mutation scope. Silently abandoning orchestration would send a generic continuation request into the main runtime without identifying the intended prior state.
+
+Consequences: generic resume requests may require one clarifying turn when several unrelated graphs remain incomplete. Run IDs become a stable user-facing disambiguator, while ordinary single-candidate resumes remain unchanged.
+
+Evidence: deterministic coverage for explicit IDs, artifact/goal matching, positive recency ties, ambiguity, completed-state exclusion, persisted ordering and zero provider/tool execution on ambiguity, followed by the full deterministic preflight.
+
+### ADR-2026-09-19-14: Separate Orchestration Policy From Graph And Receipt Mechanics
+
+Date: 2026-09-19. Status: accepted.
+
+Context: `agentSubtasks.ts` mixed contracts, graph construction, validation and state transitions, while child verification, SHA freshness checks and receipt materialization were split across the runner, orchestrator, completion and resume modules. The behavior was covered, but ownership remained difficult to review and change safely.
+
+Decision: assign graph construction to `agentTaskGraphBuilder.ts`, graph invariants to `agentTaskGraphValidator.ts`, child/result and receipt-freshness checks to `agentSubtaskVerifier.ts`, and receipt/SHA materialization to `agentSubtaskReceipts.ts`. Keep `agentSubtasks.ts` as the contract plus graph state/scheduling boundary. Preserve existing imports through compatibility reexports where they already serve consumers.
+
+Alternatives: leaving helpers near their callers avoids new files but keeps policy and mechanics interleaved. Moving all orchestration code into one larger service would reduce imports while making review boundaries less explicit. A broad contract redesign was unnecessary for this behavior-preserving step.
+
+Consequences: the orchestrator remains responsible for sequencing, while graph, verification and receipt mechanics can evolve and be tested behind narrower module boundaries. No mutation scope, budget, approval, resume or completion rule changes as part of this split.
+
+Evidence: the complete deterministic preflight passed 368 tests together with type checking, lint and production build.
+
+### ADR-2026-09-19-15: Bind DeepSeek Reasoning Replay To Native Decisions
+
+Date: 2026-09-19. Status: accepted.
+
+Context: the v2 selective-context batch stopped during cell 10 when DeepSeek rejected the 25th call with HTTP 400 because a thinking-mode tool history omitted `reasoning_content`. The earlier replay policy indexed transient reasoning only by run and provider call id. That remains useful, but it is not a complete identity boundary when a compatible endpoint omits or normalizes a call id. The rejected request had no usage, so the experiment's exact-cost gate correctly stopped the batch.
+
+Decision: attach the original assistant content and optional reasoning content as non-enumerable transient metadata to each interpreted native tool decision. Reconstruct assistant history from that decision-bound metadata first and retain the call-id map as a fallback. Never serialize the metadata into public steps, receipts, events or logs. For DeepSeek thinking requests carrying tools, reject any assistant tool history that lacks reasoning content before transport instead of fabricating an empty value or paying for a request known to violate the provider contract.
+
+Alternatives: disabling thinking changes the frozen model behavior. Replaying an empty string violates the requirement to return the original reasoning. Depending only on call ids preserves the observed failure mode. Persisting reasoning in public agent state expands sensitive diagnostic surface unnecessarily.
+
+Consequences: native replay is robust to a missing or synthesized call id and retains the assistant content returned by the provider. A future missing replay fails locally and visibly. Because effective requests change, v1/v2 experimental attempts remain historical and protocol v3 requires a fresh calibration and main comparison.
+
+Evidence: the preserved v2 artifacts show 24/25 calls with usage followed by the DeepSeek 400, while offline verification found no scope violation. Deterministic regressions cover missing call ids and pre-transport validation; the complete preflight passes 392 tests with type checking, lint and build.
+
+### ADR-2026-09-19-16: Adopt Epistemic Memory As Nav's Conceptual Architecture
+
+Date: 2026-09-19. Status: accepted conceptually; implementation deferred until after selective-context v3.
+
+Context: the selective-context v3 calibration showed that initial context size is only one part of agent cost. In B, the focused packet represented about 3.1% of accumulated request characters, while retained history and native reasoning replay dominated the total. The investigation also exposed a mismatch between public-step working-memory estimation and the effective native prompt, duplication of one cognitive response across multiple operational tool steps, and three distinct forms of waste: operational, semantic and temporal. Treating context only as text or retrieval output cannot express what the agent merely located, directly observed, inferred, decided, invalidated or still needs for an open decision.
+
+Decision: adopt [`epistemic-memory.md`](../architecture/epistemic-memory.md) as the official conceptual architecture. Keep NavBrain as the umbrella retrieval and memory subsystem. Define NavNeuron as a future, separately bounded engine that coordinates activation, provenance, lifetime and validity without determining truth, executing tools or expanding mutation authority. Represent future run-scoped epistemic state through typed locator, observation, claim, decision and receipt nodes connected by explicit edges. Keep authority separate from validity, preserve `stale` as a revalidation state rather than falsehood, exclude provider `reasoning_content` from epistemic evidence, and make persistence opt-in. Separate the full EpistemicGraph, the decision-scoped WorkingSet and the bounded PromptProjection.
+
+Alternatives: expanding current NavBrain into one search/reasoning/memory/execution component creates a monolith and hides authority boundaries. Treating every model statement as memory promotes inference without evidence. Persisting a universal graph from the start replaces prompt bloat with storage bloat. Keeping only prompt summaries loses source versions, invalidation and auditability. Modeling provider reasoning as knowledge preserves the retention defect and gives hidden inference undeserved authority.
+
+Consequences: the architecture can retain compact claims plus provenance, validity and recovery paths while allowing raw evidence and transient reasoning to leave active attention. Source changes can mark dependent claims, decisions and receipts for revalidation without declaring them false. The first implementation remains deliberately small and run-scoped; most nodes die with `ActivationSession`, while only selected receipts and durable supported facts can be promoted. The frozen 27-cell v3 comparison cannot include any NavNeuron, graph, projection or lifetime behavior. Implementation begins only in a separately versioned post-v3 protocol with fresh calibration.
+
+Evidence: the [v3 retention-tax autopsy](../diagnostics/selective-context-metrics.md#autópsia-do-imposto-de-retenção-em-b), the [frozen experiment interpretation](../diagnostics/selective-context-experiment.md#calibração-paga) and the accepted conceptual contract in [`epistemic-memory.md`](../architecture/epistemic-memory.md).
+
+### ADR-2026-09-20-17: Reconcile Persisted NavBrain State Before Claiming Freshness
+
+Date: 2026-09-20. Status: accepted, implemented and confirmed by the installed reopening smoke.
+
+Context: NavBrain already updates lexical entries per file, but opening an existing index does not reconcile changes made while the extension was closed. Saving a changed index invalidates the whole vector store, and rebuilding embeddings processes all indexed chunks. These are separate lifecycle limitations; the lexical-only selective-context v3 experiment does not evaluate vector retrieval quality.
+
+Decision: adopt the [Bootstrap Reconciliation Contract](../architecture/context-pipeline.md#navbrain--bootstrap-reconciliation-contract) as the first NavBrain foundation increment. Treat disk state as a previous snapshot, verify indexable on-disk sources independently of Git HEAD, and track unknown/reconciling/reconciled-at-revision/dirty/failed states. A successful revision identifies the observed indexing scope and source set, not a permanent truth flag; observation time is not revision identity. Incorporate concurrent changes or leave the result pending/dirty. Require idempotence and preservation of compatible vectors on unchanged reopening.
+
+Alternatives: trusting a persisted index misses offline changes. Using Git HEAD alone misses local and untracked changes. Rebuilding everything on each open wastes work and invalidates usable vectors. Adding incremental embeddings, structural analysis and NavNeuron in the same increment obscures the freshness contract and expands the validation surface.
+
+Consequences: minimum source-version metadata and an explicit legacy migration are needed, without fixing storage/API formats in this decision. Unchanged verification may read sources but must not reindex or rewrite derived artifacts. Real index changes keep the existing embedding policy for now; input-keyed vector reuse is a separate next increment. Versioned source events later support epistemic validity without requiring a complete structural graph. Agent retrieval policy, A/B/C behavior and the reliability recalibration remain unchanged.
+
+Evidence: [`navBrainReconciler.ts`](../../src/core/navBrain/navBrainReconciler.ts), lifecycle/store/status integration and [`navBrainReconciliation.test.ts`](../../src/test/navBrainReconciliation.test.ts). The first-increment preflight passed 418 tests, including 26 new reconciliation cases, with types, lint and build; the frozen v3 fixture controls also passed offline. The implementation uses a separate source manifest, two source-verification passes and session generation guards. The installed `nav.nav@0.1.4` smoke confirmed one offline change followed by an unchanged reopen with zero embedding calls and no artifact rewrites. Large-repository latency remains unbenchmarked; vector reuse was kept separate and is decided below.
+
+### ADR-2026-09-20-18: Reuse NavBrain Vectors By Exact Embedding Input
+
+Date: 2026-09-20. Status: accepted, implemented and confirmed by the installed private VSIX.
+
+Context: after bootstrap reconciliation, a real one-file edit still retained no reusable vector identity and rebuilt embeddings for every indexed chunk. Chunk ids and source versions cannot answer whether a persisted vector represents the exact provider input: an in-place edit can preserve a chunk id, a rename can preserve source bytes while changing the path included in the input, and provider/model/template changes can invalidate otherwise unchanged text. Preserving stale vectors is useful only if semantic retrieval cannot consume them as current evidence.
+
+Decision: adopt [incremental vector reuse](../architecture/context-pipeline.md#incremental-vector-reuse--2026-09-20) as the second NavBrain foundation increment. Persist schema-v2 manifests with provider, model, endpoint, produced dimension, input-template version and one SHA-256 `embeddingInputHash` per aligned chunk/vector row. Reuse a row only when the exact input hash and configured identity match; send only misses to the provider, then publish one complete dimension-consistent vector set in current chunk order. Treat source-index or active-profile mismatches as stale across status, automatic context, manual semantic search and the search engine itself. Retain stale rows as rebuild cache, never as current retrieval evidence.
+
+Alternatives: rebuilding every row is simple but wastes embedding work. Reusing by chunk id can silently attach an old vector to changed content. Reusing by source SHA misses the fact that only a bounded normalized snippet is embedded and makes renames ambiguous. Deleting stale vectors before a successful rebuild loses recoverable cache and the last internally consistent set. Mixing source freshness and embedding-input identity into one SHA prevents each contract from answering its own question.
+
+Consequences: schema v1 remains readable but supplies no granular cache hits; a legacy manifest without a source-index revision is always stale. Rename normally generates a new vector because the path is part of the input. A source edit outside the normalized/bounded input may legitimately reuse a vector while still changing `sourceVersion`. If a new row reveals dimension drift under the same configured identity, provisionally reused rows are regenerated before publication. Provider dimension cannot be predicted without a request, so silent dimension drift is detected when generation next occurs rather than by reopening alone. Source-change events, structural relationships, locators and NavNeuron remain separate increments.
+
+Evidence: [`navBrainVectorBuilder.ts`](../../src/core/navBrain/navBrainVectorBuilder.ts), vector-manifest/store/currentness integration and [`navBrainVectorBuilder.test.ts`](../../src/test/navBrainVectorBuilder.test.ts). The full preflight passed 458 tests with types, lint and build. The final installed `nav.nav@0.1.5` smoke sent 3 local embedding inputs initially, 1 after a single offline file edit and 0 on the unchanged reopen; two hashes were reused after the edit and all four persisted artifacts retained identical SHA-256 and `mtime` on the final phase. The tested VSIX SHA-256 is `71246cc6da9abf81753966628c98f9aca1c241db698c9a847510e82558ec6e90`. No paid/cloud model was called.
 
 ## Open Work
 

@@ -98,6 +98,10 @@ interface EditableModelPayload {
   timeoutSeconds?: number;
   contextWindow?: number;
   maxTokens?: number;
+  subtaskContextWindow?: number;
+  subtaskMaxOutputTokens?: number;
+  subtaskMaxSteps?: number;
+  subtaskMaxArtifacts?: number;
   requestOptionsJson?: string;
 }
 
@@ -117,6 +121,56 @@ function parseRequestOptionsJson(
   }
 
   return parsed as Record<string, unknown>;
+}
+
+function parseOptionalInteger(
+  value: number | undefined,
+  label: string,
+  minimum: number,
+  maximum: number,
+): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new Error(`${label} must be an integer from ${minimum} to ${maximum}.`);
+  }
+
+  return value;
+}
+
+function buildAgentSubtaskBudget(payload: EditableModelPayload) {
+  const budget = {
+    contextWindow: parseOptionalInteger(
+      payload.subtaskContextWindow,
+      "Child context window",
+      2_048,
+      1_048_576,
+    ),
+    maxOutputTokens: parseOptionalInteger(
+      payload.subtaskMaxOutputTokens,
+      "Child max output tokens",
+      256,
+      65_536,
+    ),
+    maxSteps: parseOptionalInteger(
+      payload.subtaskMaxSteps,
+      "Child max steps",
+      1,
+      64,
+    ),
+    maxArtifactsPerTask: parseOptionalInteger(
+      payload.subtaskMaxArtifacts,
+      "Artifacts per child",
+      1,
+      12,
+    ),
+  };
+
+  return Object.values(budget).some((value) => value !== undefined)
+    ? budget
+    : undefined;
 }
 
 export class SettingsPanel {
@@ -350,6 +404,7 @@ export class SettingsPanel {
           : 60_000,
       contextWindow: payload.contextWindow,
       maxTokens: payload.maxTokens,
+      agentSubtaskBudget: buildAgentSubtaskBudget(payload),
       requestOptions,
     };
   }
@@ -429,6 +484,7 @@ export class SettingsPanel {
           timeoutMs: model.timeoutMs,
           contextWindow: model.contextWindow,
           maxTokens: model.maxTokens,
+          agentSubtaskBudget: model.agentSubtaskBudget,
           requestOptions: mergeRequestOptionDefaults(
             model.requestOptions,
             getFastProviderRequestDefaults(model.provider, model.id),

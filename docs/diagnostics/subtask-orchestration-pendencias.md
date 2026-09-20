@@ -1,7 +1,7 @@
 # Subtask Orchestration Pendencias
 
 Status: diagnostic
-Updated: 2026-09-18
+Updated: 2026-09-19
 
 ## Retomada Atual
 
@@ -25,9 +25,11 @@ Primeira tentativa: usuario relatou cerca de 50 minutos sem finalizar, com leitu
 
 ## Pendencias Atuais
 
-**Handoff mais recente (18/09):** o [contrato de pendencias estruturadas](deepseek-2026-09-17.md#pendencias-estruturadas-na-conclusao-de-subtarefas-em-1809) foi implementado, com **352 testes**, tipos, lint e build aprovados. Children precisam emitir `unresolvedIssues`; lista ausente/nao vazia bloqueia conclusao e aciona a correcao limitada existente. Testes cobrem resolucao e bloqueio da proxima subtarefa quando a pendencia persiste ou o report e omitido. Review global segue consultivo; prosa nao e interpretada como um report semantico.
+**Handoff mais recente (18-19/09):** a falha de continuacao da correcao foi reproduzida deterministicamente e fechada em replay live isolado. A sequencia aplica a correcao permitida em `src/app.js`, rejeita a tentativa posterior de incluir `index.html`, esgota o unico recovery do bloco e entra na continuacao. A causa inicial era o uso do objetivo generico da subtarefa: o novo request perdia o objetivo da correcao, a pendencia que a iniciou e uma lista explicita do `writeSet` permitido.
 
-No replay controlado, a correcao real removeu a duplicacao mas falhou depois de tentar ampliar o plano para o HTML fora de escopo. Uma repeticao autonoma separada corrigiu apenas o HTML, mas esgotou passos apos tres continuacoes. Ambos os codigos finais passam 3/3 testes e 29/29 checks externos; **ambos os runners permanecem falhos**. Proximo passo: reproduzir/isolar a expansao de escopo durante a continuacao da correcao. O esgotamento do runtime principal e uma ocorrencia distinta a investigar; nao atribuir automaticamente a causa ao novo campo nem aumentar budgets. Os paragrafos seguintes preservam o historico, com contagens e pendencias relativas a cada revisao.
+A continuacao de correcao agora tem prompt proprio. Ele preserva o objetivo original da correcao e seu report, enumera somente os caminhos mutaveis do child, manda abandonar tentativas fora de escopo e orienta concluir imediatamente quando a correcao anterior ja resolveu a pendencia. O primeiro replay focalizado revelou que o adaptador descartava `reasoning_content` entre rodadas nativas do DeepSeek; quando uma resposta trazia duas tool calls, o historico reconstruido precisava preservar esse campo para ambas. O transporte e os drivers agora mantem o valor apenas no historico transitorio, sem expo-lo em receipts ou logs. O replay final `2026-09-19T01-51-24-290Z-20588-correction-continuation` concluiu em 8.302 ms, com tres chamadas reais, assessment `completed`, lista de issues vazia, `index.html` intacto e apenas uma atribuicao final em `src/app.js`. **353 testes**, tipos e lint passaram. Nenhum budget, aprovacao ou protecao de escopo foi ampliado.
+
+O esgotamento distinto do runtime principal foi tratado depois no controlador compartilhado, nao no orquestrador de children. A mesclagem entre rodadas descartava o `changeSet`; agora preserva o plano efetivo e a continuacao recebe operacoes pendentes, mutacoes aceitas e resultados de comandos, alem de instrucao de encerramento quando nao resta trabalho concreto. O replay `2026-09-19T08-59-46-317Z-21096-main-continuation` atravessou 28 decisoes, uma verificacao de comando rejeitada e uma continuacao automatica; concluiu em 6.400 ms com duas chamadas DeepSeek, somente `index.html` alterado e arquivo protegido intacto. O preflight passou **354 testes**, tipos e lint. Isso fecha o caminho focalizado, nao toda a confiabilidade do runtime.
 
 A investigacao de memoria confirmou que uma releitura podia retornar apenas uma referencia a conteudo ja removido do prompt. Essa substituicao foi removida; a captura real da rodada `16-17-13` confirmou a evidencia restaurada na chamada seguinte ao modelo. Runner aprovado em 117.557 ms; contador 0/1/2/3, singular/plural e layout conferidos externamente. Foram 32 chamadas de ferramentas, contra 31 na rodada anterior: nao ha ganho de eficiencia demonstrado.
 
@@ -50,8 +52,8 @@ A [investigacao de escopo alternativo](deepseek-2026-09-17.md#arquivos-alternati
 1. Revalidar pelo chat interativo as etapas ja aprovadas no runner real: edicao simples, tarefa em tres arquivos, follow-up e undo. Capturar espera por aprovacao e contexto, que o runner isolado nao mede.
 2. Distinguir timeout por chamada, espera em planejamento/contexto/revisao, limite de runtime, falha de verificacao e falsa conclusao. O adapter OpenAI-compatible usa 60 s por chamada quando o perfil nao informa `timeoutMs`; nao ha deadline unico da tarefa no runner.
 3. Validar cancelamento e recuperacao apos falha real. Nao contar envio manual de "continue" como conclusao autonoma nem uma tarefa curta como prova de continuacao automatica.
-4. Calibrar budgets com evidencia, adicionar overrides por perfil e melhorar a selecao entre varias execucoes incompletas; hoje a retomada carrega o estado mais recente.
-5. Terminar a separacao de builder/validator, verificacao e receipts. Os arquivos propostos abaixo ainda nao existem com esses nomes; ha equivalentes parciais.
+4. Calibrar budgets com evidencia. Overrides por perfil e selecao segura entre varias execucoes incompletas ja foram implementados.
+5. **Concluido em 19/09:** separar builder/validator, verificacao e receipts nos quatro modulos planejados, preservando reexports de compatibilidade.
 6. Detalhar acceptance por criterio quando houver criterios heterogeneos.
 7. Revalidar os E2Es antigos de HTML/CSS/JS e landing; testar boilerplate maior depois dos cenarios basicos.
 8. Concluir o smoke interativo de release com o VSIX atual.
@@ -72,7 +74,7 @@ As secoes seguintes preservam a evidencia da rodada antiga. Quantidades de linha
 - Completion de `verify` exige evidencia de `git.status`, `git.diff`, `diagnostics.get`, `tests.run` ou `browser.preview`.
 - Receipt salva arquivos tocados, SHA final quando disponivel, SHA before/after, contratos exportados, acceptance criteria estruturados e issues.
 - Resume revalida SHA antes de pular receipts completos.
-- O fluxo foi parcialmente componentizado em modulos menores.
+- O fluxo foi componentizado em modulos menores, incluindo builder, validator, verifier e receipts dedicados.
 - O runtime agora retorna erros tipados para recuperacao: `ERR_UNKNOWN_TOOL`, `ERR_TOOL_INPUT_INVALID`, `ERR_CHANGESET_REQUIRED`, `ERR_PATH_NOT_DECLARED` e `ERR_ALREADY_APPLIED`.
 - Repeticao identica de mutacao ja confirmada vira observacao idempotente antes de virar loop fatal.
 - O E2E de landing deixou de exigir sequencia canonica exata e passou a validar invariantes: tools permitidas, arquivos esperados, conteudo final e verification passada.
@@ -86,20 +88,20 @@ As secoes seguintes preservam a evidencia da rodada antiga. Quantidades de linha
 
 ## Pendencias Registradas Em 2026-08-25
 
-1. Refatoracao ainda nao terminou.
+1. Estado historico da refatoracao em 25/08.
 
-- `agentSubtaskOrchestrator.ts` caiu de cerca de 1452 para cerca de 1024 linhas, mas ainda nao virou apenas um maestro pequeno.
+- `agentSubtaskOrchestrator.ts` havia caido de cerca de 1452 para cerca de 1024 linhas, mas ainda nao era apenas um maestro pequeno.
 - `agentRuntime.ts` continua grande.
-- `agentSubtasks.ts` ainda mistura tipos, builder e validator.
+- `agentSubtasks.ts` misturava tipos, builder e validator; essa separacao foi concluida em 19/09.
 
-2. Modulos finais ainda faltam.
+2. Modulos finais que faltavam em 25/08, criados em 19/09.
 
 - `agentTaskGraphBuilder.ts`
 - `agentTaskGraphValidator.ts`
 - `agentSubtaskVerifier.ts`
 - `agentSubtaskReceipts.ts`
 
-Hoje existem equivalentes parciais, mas a separacao final ainda nao esta completa.
+Os quatro modulos agora existem. `agentSubtasks.ts` preserva contratos, estado/agendamento e reexports de compatibilidade.
 
 3. Receipt/verificacao ainda podem ganhar mais granularidade.
 
@@ -108,7 +110,7 @@ Hoje existem equivalentes parciais, mas a separacao final ainda nao esta complet
 - `verify` ja fecha como operacao/subtask com regra propria.
 - Ainda falta detalhar acceptance por criterio especifico quando uma subtask tem varios criterios heterogeneos; hoje a avaliacao estrutural ainda e por resultado agregado da child.
 
-4. Tuning dos budgets por perfil ainda nao terminou.
+4. Os controles de budget por perfil foram implementados; a calibracao ainda nao terminou.
 
 Meta:
 
@@ -117,7 +119,7 @@ Meta:
 - verifier: 2-4 steps;
 - retry limitado por child.
 
-Hoje o runtime ja separa o custo por tipo, mas os valores por perfil ainda precisam ser calibrados com os E2Es locais e cloud.
+O Settings Hub e `nav.models` agora aceitam contexto, output, steps e artifacts por child. Campos vazios preservam os defaults adaptativos, e contexto/output nunca ultrapassam os limites do executor. Os valores ideais por modelo ainda precisam ser calibrados com os E2Es locais e cloud.
 
 5. E2E alvo ainda nao passa com os Qwen locais instalados.
 
@@ -142,4 +144,4 @@ Ainda precisa fazer passar:
 
 ## Resumo
 
-A arquitetura esta na direcao certa e as falhas perigosas do contrato foram corrigidas: mutacao exige evidencia real, verify exige evidencia propria e receipts carregam SHA before/after com acceptance estruturado. A branch agora trata a Nav como runtime transacional: invariantes de seguranca ficam duros, enquanto repeticoes recuperaveis e sequencias nao canonicas viram qualidade/eficiencia. As rodadas live com `qwen2.5-coder:7b`, `qwen2.5-coder:3b`, `xLAM-2-3B-fc-r`, `granite4:3b`, `ibm/granite4.1:3b`, `ministral-3:3b` e `qwen3.5:4b` ainda nao aprovam todos os cenarios de subtarefas. `qwen3.5:4b` chegou mais perto na landing, com verification passada; o proximo reteste deve usar os novos placares de compliance hard e eficiencia de protocolo. Ainda falta finalizar componentizacao, calibrar budgets por modelo, testar um modelo melhor ou criar uma rota compativel para modelos function-calling especializados antes de chamar essa estrutura de final.
+A arquitetura esta na direcao certa e as falhas perigosas do contrato foram corrigidas: mutacao exige evidencia real, verify exige evidencia propria e receipts carregam SHA before/after com acceptance estruturado. A branch agora trata a Nav como runtime transacional: invariantes de seguranca ficam duros, enquanto repeticoes recuperaveis e sequencias nao canonicas viram qualidade/eficiencia. As rodadas live com `qwen2.5-coder:7b`, `qwen2.5-coder:3b`, `xLAM-2-3B-fc-r`, `granite4:3b`, `ibm/granite4.1:3b`, `ministral-3:3b` e `qwen3.5:4b` ainda nao aprovam todos os cenarios de subtarefas. `qwen3.5:4b` chegou mais perto na landing, com verification passada; o proximo reteste deve usar os novos placares de compliance hard e eficiencia de protocolo. A componentizacao planejada foi concluida; ainda falta calibrar budgets por modelo, testar um modelo melhor ou criar uma rota compativel para modelos function-calling especializados antes de chamar essa estrutura de final.

@@ -49,6 +49,7 @@ export class JsonAgentTurnDriver implements AgentTurnDriver {
         {
           role: "assistant",
           content: firstResponse.content,
+          reasoningContent: firstResponse.reasoningContent,
         },
         {
           role: "user",

@@ -52,14 +52,23 @@ export function mergeAgentRunResults(
   correction: AgentRunResult,
 ): AgentRunResult {
   const steps = reindexSteps([...previous.steps, ...correction.steps]);
+  const changeSet = correction.changeSet ??
+    correction.workingSet.changeSet ??
+    previous.changeSet ??
+    previous.workingSet.changeSet;
 
   return {
     runId: previous.runId,
     status: correction.status,
     content: correction.content,
     steps,
-    workingSet: mergeWorkingSets(previous.workingSet, correction.workingSet),
+    workingSet: mergeWorkingSets(
+      previous.workingSet,
+      correction.workingSet,
+      changeSet,
+    ),
     undoPlan: [...correction.undoPlan, ...previous.undoPlan],
+    changeSet,
     failure: correction.status === "completed"
       ? undefined
       : correction.failure ?? previous.failure,
@@ -149,6 +158,7 @@ function reindexSteps(steps: AgentStep[]): AgentStep[] {
 function mergeWorkingSets(
   previous: AgentWorkingSet,
   correction: AgentWorkingSet,
+  changeSet: AgentWorkingSet["changeSet"],
 ): AgentWorkingSet {
   const files = new Map<string, AgentWorkingSetFile>();
 
@@ -181,6 +191,7 @@ function mergeWorkingSets(
       count: previous.diagnostics.count + correction.diagnostics.count,
     },
     commands: [...previous.commands, ...correction.commands],
+    changeSet,
   };
 }
 

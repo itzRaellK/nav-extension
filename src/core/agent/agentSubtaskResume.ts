@@ -1,31 +1,10 @@
 import {
-  AgentSubtaskReceipt,
   AgentTaskGraphState,
   recordAgentSubtaskReceipt,
 } from "./agentSubtasks";
+import { buildStaleSubtaskReceipt } from "./agentSubtaskReceipts";
 
-export function buildStaleSubtaskReceipt(options: {
-  taskId: string;
-  issues: string[];
-}): AgentSubtaskReceipt {
-  return {
-    taskId: options.taskId,
-    status: "stale",
-    summary: options.issues.join(" "),
-    changedFiles: [],
-    fileShas: {},
-    resultingSha256: {},
-    exportedContracts: [],
-    acceptance: options.issues.map((issue) => ({
-      criterion: "Receipt freshness",
-      status: "failed",
-      evidence: issue,
-    })),
-    unresolvedIssues: options.issues,
-    undoActions: [],
-    completedAt: new Date().toISOString(),
-  };
-}
+export { buildStaleSubtaskReceipt } from "./agentSubtaskReceipts";
 
 export function markReceiptAndDependentsStale(
   state: AgentTaskGraphState,

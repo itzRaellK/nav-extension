@@ -76,6 +76,33 @@ test('unknown coupons fail and empty cart stays empty', () => {
     'nav.agent.verifier.includePreview': false,
   }, null, 2) + '\n',
 };
+const correctionContinuationFiles = {
+  'index.html': `<!doctype html>
+<html lang="pt-BR">
+  <body>
+    <span id="cart-count" aria-live="polite">0</span>
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>
+`,
+  'src/app.js': `const counter = document.querySelector('#cart-count');
+let totalItems = 0;
+
+export function renderCounter() {
+  counter.textContent = String(totalItems);
+}
+`,
+};
+const mainContinuationFiles = {
+  'index.html': `<!doctype html>
+<html lang="pt-BR">
+  <body>
+    <p id="status">pending</p>
+  </body>
+</html>
+`,
+  'protected.txt': 'preserve this file exactly\n',
+};
 
 const tasks = `# Diagnostico Nav / DeepSeek
 
@@ -134,6 +161,44 @@ async function prepareLanding() {
   console.log(`Workspace: ${workspace}`);
 }
 
+async function prepareCorrectionContinuation() {
+  const id = `${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}-correction-continuation`;
+  const parent = path.join(root, id);
+  const workspace = path.join(parent, 'workspace');
+  await mkdir(workspace, { recursive: true });
+  for (const [name, content] of Object.entries(correctionContinuationFiles)) {
+    const target = path.join(workspace, name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content);
+  }
+  await writeFile(path.join(parent, 'baseline.json'), JSON.stringify({
+    hashes: Object.fromEntries(Object.entries(correctionContinuationFiles).map(([name, content]) => [name, hash(content)])),
+  }, null, 2));
+  await writeFile(path.join(parent, 'live-request.json'), JSON.stringify({
+    provider: 'deepseek', model: 'deepseek-v4-flash', stages: ['correction-continuation'], deadlineMs: 300000,
+  }, null, 2));
+  console.log(`Workspace: ${workspace}`);
+}
+
+async function prepareMainContinuation() {
+  const id = `${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}-main-continuation`;
+  const parent = path.join(root, id);
+  const workspace = path.join(parent, 'workspace');
+  await mkdir(workspace, { recursive: true });
+  for (const [name, content] of Object.entries(mainContinuationFiles)) {
+    const target = path.join(workspace, name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content);
+  }
+  await writeFile(path.join(parent, 'baseline.json'), JSON.stringify({
+    hashes: Object.fromEntries(Object.entries(mainContinuationFiles).map(([name, content]) => [name, hash(content)])),
+  }, null, 2));
+  await writeFile(path.join(parent, 'live-request.json'), JSON.stringify({
+    provider: 'deepseek', model: 'deepseek-v4-flash', stages: ['main-continuation'], deadlineMs: 300000,
+  }, null, 2));
+  console.log(`Workspace: ${workspace}`);
+}
+
 async function verify(workspaceArgument, stage) {
   if (!workspaceArgument || !['smoke', 'checkout', 'followup', 'undo'].includes(stage)) {
     throw new Error('Usage: node scripts/test/prepare-agent-diagnostic.mjs verify <workspace> <smoke|checkout|followup|undo>');
@@ -186,8 +251,10 @@ async function getSourceHashes(workspace) {
 try {
   if (process.argv[2] === 'verify') await verify(process.argv[3], process.argv[4]);
   else if (process.argv[2] === 'landing') await prepareLanding();
+  else if (process.argv[2] === 'correction-continuation') await prepareCorrectionContinuation();
+  else if (process.argv[2] === 'main-continuation') await prepareMainContinuation();
   else if (!process.argv[2]) await prepare();
-  else throw new Error('Use no arguments to prepare, or verify <workspace> <stage>.');
+  else throw new Error('Use no arguments to prepare, landing, correction-continuation, main-continuation, or verify <workspace> <stage>.');
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

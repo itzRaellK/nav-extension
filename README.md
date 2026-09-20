@@ -25,13 +25,22 @@ The [Aurora Coffee case study](docs/diagnostics/deepseek-2026-09-17.md#estudo-de
 ## Getting Started
 
 1. Run `Nav: Add Model` from the command palette.
-2. Choose a suggested NVIDIA model, an installed Ollama model, a custom model, or an OpenAI-compatible endpoint.
+2. Choose an installed Ollama model, a custom model, or an OpenAI-compatible endpoint such as the configured DeepSeek provider.
 3. For cloud providers, run `Nav: Set Provider API Key` before testing models.
    Provider keys are stored as `provider.<provider>.apiKey`, for example
-   `provider.nvidia.apiKey` or `provider.gemini.apiKey`. A model reuses the
+   `provider.deepseek.apiKey` or `provider.gemini.apiKey`. A model reuses the
    key that matches its `provider`, unless its profile sets `apiKeySecretKey`.
 4. For Ollama, keep Ollama running at `http://localhost:11434` or update the model endpoint.
 5. Open `Nav: Open Chat` and choose Auto, Chat or Agent mode.
+
+Use the pulse button on a model card to test only that profile. Connection
+tests preserve model configuration and Secret Storage keys even when a
+provider is unavailable, rate-limited or misconfigured.
+
+The Settings Hub model editor also supports optional child-agent limits per
+profile: context window, output tokens, steps and artifacts grouped into one
+subtask. Leave them blank to keep Nav's adaptive defaults. Explicit child limits
+are always capped by the executor model's own context and output limits.
 
 ## Useful Commands
 

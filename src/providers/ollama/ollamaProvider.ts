@@ -28,6 +28,8 @@ interface OllamaChatResponse {
   error?: string;
   done?: boolean;
   done_reason?: string;
+  prompt_eval_count?: number;
+  eval_count?: number;
 }
 
 type OllamaToolCall = NonNullable<
@@ -44,7 +46,7 @@ export class OllamaProvider implements AIProvider {
     nativeTools: true,
     streaming: false,
     structuredOutput: false,
-    usageMetrics: false,
+    usageMetrics: true,
     warmup: false,
     cancellation: true,
   } as const;
@@ -139,6 +141,7 @@ export class OllamaProvider implements AIProvider {
       if (!content && request.allowEmptyResponse && payload.done !== false) {
         return {
           content: "OK",
+          usage: normalizeOllamaUsage(payload),
         };
       }
 
@@ -154,6 +157,7 @@ export class OllamaProvider implements AIProvider {
       return {
         content: content ?? "",
         toolCalls: toolCalls.length ? toolCalls : undefined,
+        usage: normalizeOllamaUsage(payload),
       };
     } catch (error) {
       throw this.normalizeProviderError(error, timeoutMs, timedOut);
@@ -266,6 +270,34 @@ export class OllamaProvider implements AIProvider {
       cause: error,
     });
   }
+}
+
+function normalizeOllamaUsage(
+  payload: OllamaChatResponse,
+): AIChatResponse["usage"] {
+  const inputTokens = getPositiveOrZeroInteger(payload.prompt_eval_count);
+  const outputTokens = getPositiveOrZeroInteger(payload.eval_count);
+
+  if (inputTokens === undefined && outputTokens === undefined) {
+    return undefined;
+  }
+
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens: inputTokens !== undefined && outputTokens !== undefined
+      ? inputTokens + outputTokens
+      : undefined,
+  };
+}
+
+function getPositiveOrZeroInteger(value: unknown): number | undefined {
+  return typeof value === "number" &&
+      Number.isFinite(value) &&
+      Number.isInteger(value) &&
+      value >= 0
+    ? value
+    : undefined;
 }
 
 function getPositiveInteger(value: unknown): number | undefined {

@@ -62,6 +62,10 @@ export function renderSettingsPanelScript(): string {
             const modelEditorTimeout = document.getElementById('model-editor-timeout');
             const modelEditorContextWindow = document.getElementById('model-editor-context-window');
             const modelEditorMaxTokens = document.getElementById('model-editor-max-tokens');
+            const modelEditorSubtaskContextWindow = document.getElementById('model-editor-subtask-context-window');
+            const modelEditorSubtaskMaxOutput = document.getElementById('model-editor-subtask-max-output');
+            const modelEditorSubtaskMaxSteps = document.getElementById('model-editor-subtask-max-steps');
+            const modelEditorSubtaskMaxArtifacts = document.getElementById('model-editor-subtask-max-artifacts');
             const modelEditorRequestOptions = document.getElementById('model-editor-request-options');
 
             let activeSettingsSection = 'models';
@@ -225,6 +229,12 @@ export function renderSettingsPanelScript(): string {
                         model.endpoint,
                         model.contextWindow ? 'ctx ' + model.contextWindow : undefined,
                         model.maxTokens ? 'out ' + model.maxTokens : undefined,
+                        model.agentSubtaskBudget?.maxSteps
+                            ? 'child steps ' + model.agentSubtaskBudget.maxSteps
+                            : undefined,
+                        model.agentSubtaskBudget?.maxArtifactsPerTask
+                            ? 'child artifacts ' + model.agentSubtaskBudget.maxArtifactsPerTask
+                            : undefined,
                         model.hasApiKey ? 'key stored' : undefined,
                         !isEnabled ? 'skipped by routing' : undefined
                     ].filter(Boolean).join(' - ');
@@ -247,6 +257,15 @@ export function renderSettingsPanelScript(): string {
 
                     const actions = document.createElement('div');
                     actions.className = 'settings-card-actions';
+
+                    const testButton = document.createElement('button');
+                    testButton.type = 'button';
+                    testButton.title = 'Test model connection';
+                    testButton.setAttribute('aria-label', 'Test model connection');
+                    testButton.setAttribute('data-settings-action', 'testModels');
+                    testButton.setAttribute('data-model-id', model.id);
+                    testButton.setAttribute('data-model-provider', model.provider);
+                    testButton.innerHTML = '<span class="codicon codicon-pulse"></span>';
 
                     const editButton = document.createElement('button');
                     editButton.type = 'button';
@@ -280,7 +299,7 @@ export function renderSettingsPanelScript(): string {
                     removeButton.setAttribute('data-model-provider', model.provider);
                     removeButton.innerHTML = '<span class="codicon codicon-trash"></span>';
 
-                    actions.append(toggleButton, editButton, removeButton);
+                    actions.append(testButton, toggleButton, editButton, removeButton);
                     item.append(main, actions);
                     settingsModelList.append(item);
                 }
@@ -479,6 +498,22 @@ export function renderSettingsPanelScript(): string {
                 modelEditorMaxTokens.value = model?.maxTokens
                     ? String(model.maxTokens)
                     : '';
+                modelEditorSubtaskContextWindow.value =
+                    model?.agentSubtaskBudget?.contextWindow
+                        ? String(model.agentSubtaskBudget.contextWindow)
+                        : '';
+                modelEditorSubtaskMaxOutput.value =
+                    model?.agentSubtaskBudget?.maxOutputTokens
+                        ? String(model.agentSubtaskBudget.maxOutputTokens)
+                        : '';
+                modelEditorSubtaskMaxSteps.value =
+                    model?.agentSubtaskBudget?.maxSteps
+                        ? String(model.agentSubtaskBudget.maxSteps)
+                        : '';
+                modelEditorSubtaskMaxArtifacts.value =
+                    model?.agentSubtaskBudget?.maxArtifactsPerTask
+                        ? String(model.agentSubtaskBudget.maxArtifactsPerTask)
+                        : '';
                 modelEditorRequestOptions.value = model?.requestOptions
                     ? JSON.stringify(model.requestOptions, null, 2)
                     : '';
@@ -747,6 +782,18 @@ export function renderSettingsPanelScript(): string {
                             : undefined,
                         maxTokens: modelEditorMaxTokens.value
                             ? Number(modelEditorMaxTokens.value)
+                            : undefined,
+                        subtaskContextWindow: modelEditorSubtaskContextWindow.value
+                            ? Number(modelEditorSubtaskContextWindow.value)
+                            : undefined,
+                        subtaskMaxOutputTokens: modelEditorSubtaskMaxOutput.value
+                            ? Number(modelEditorSubtaskMaxOutput.value)
+                            : undefined,
+                        subtaskMaxSteps: modelEditorSubtaskMaxSteps.value
+                            ? Number(modelEditorSubtaskMaxSteps.value)
+                            : undefined,
+                        subtaskMaxArtifacts: modelEditorSubtaskMaxArtifacts.value
+                            ? Number(modelEditorSubtaskMaxArtifacts.value)
                             : undefined,
                         requestOptionsJson: modelEditorRequestOptions.value
                     }

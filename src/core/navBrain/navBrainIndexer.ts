@@ -3,12 +3,12 @@ import * as vscode from "vscode";
 import { buildTermFrequency } from "./navBrainText";
 import { NavBrainChunk, NavBrainIndex } from "./navBrainTypes";
 
-const MAX_FILE_BYTES = 256 * 1024;
-const MAX_FILES = 1200;
+export const NAV_BRAIN_MAX_FILE_BYTES = 256 * 1024;
+export const NAV_BRAIN_MAX_FILES = 1200;
 const CHUNK_MAX_LINES = 90;
 const CHUNK_OVERLAP_LINES = 12;
 
-const EXCLUDE_PATTERN =
+export const NAV_BRAIN_EXCLUDE_PATTERN =
   "**/{.git,.nav-agent-e2e,.tmp,.vscode,.vscode-test,node_modules,dist,out,build,coverage,.next}/**";
 const EXCLUDED_DIRECTORY_NAMES = new Set([
   ".git",
@@ -66,8 +66,8 @@ export class NavBrainIndexer {
     const workspaceName = workspaceFolders.map((folder) => folder.name).join(", ");
     const uris = (await vscode.workspace.findFiles(
       "**/*",
-      EXCLUDE_PATTERN,
-      MAX_FILES,
+      NAV_BRAIN_EXCLUDE_PATTERN,
+      NAV_BRAIN_MAX_FILES,
     )).filter((uri) => isNavBrainIndexablePath(uri.fsPath));
 
     const chunks: NavBrainChunk[] = [];
@@ -89,7 +89,7 @@ export class NavBrainIndexer {
   async indexFile(uri: vscode.Uri): Promise<NavBrainChunk[]> {
     const stat = await vscode.workspace.fs.stat(uri);
 
-    if (stat.size > MAX_FILE_BYTES) {
+    if (stat.size > NAV_BRAIN_MAX_FILE_BYTES) {
       return [];
     }
 
@@ -102,6 +102,16 @@ export class NavBrainIndexer {
     }
 
     const relativePath = vscode.workspace.asRelativePath(uri, false);
+    return indexNavBrainContent(uri.toString(), relativePath, content);
+  }
+}
+
+// Reconciliation hashes and chunks the same read, avoiding a second read race.
+export function indexNavBrainContent(
+  uri: string,
+  relativePath: string,
+  content: string,
+): NavBrainChunk[] {
     const lines = content.split(/\r?\n/);
     const chunks: NavBrainChunk[] = [];
 
@@ -122,7 +132,7 @@ export class NavBrainIndexer {
 
       chunks.push({
         id,
-        uri: uri.toString(),
+        uri,
         relativePath,
         startLine: start + 1,
         endLine: end,
@@ -136,7 +146,6 @@ export class NavBrainIndexer {
     }
 
     return chunks;
-  }
 }
 
 export function isNavBrainIndexablePath(candidatePath: string): boolean {

@@ -1,7 +1,7 @@
 # Subtask Orchestration
 
 Status: active
-Updated: 2026-09-18
+Updated: 2026-09-19
 
 ## Purpose
 
@@ -19,7 +19,9 @@ Child completion now requires a structured final decision with `unresolvedIssues
 
 Creation children can use `workspace.readFile` and `workspace.readRange` to inspect existing companion artifacts before writing their own target. Context packets list paths from completed receipts when the child has file-read tools, and instruct it to confirm current identifiers/interfaces through those reads. This is a reference handoff, not a complete semantic contract or inferred dependency graph. Mutation scope remains limited to the child's declared operations. Aggregating a later read preserves the earlier file mutation and refreshes its SHA so final verification still includes that file. The [September 18 diagnostic](../diagnostics/deepseek-2026-09-17.md#integracao-htmlcss-em-1809) records the reproduced gap, tests and live evidence.
 
-As of `b7b3873`, children receive 8 steps per round up to a 32K context window and 10 above 32K, with up to two automatic continuations after recoverable runtime limits. A declared single-artifact plan avoids unnecessary decomposition. Browser preview is deferred to final verification. Profile-specific user overrides and selection among multiple resumable graphs remain pending.
+Children receive 8 steps per round up to a 32K context window and 10 above 32K by default, with up to two automatic continuations after recoverable runtime limits. The selected executor profile can override child context, output, steps and artifacts per task through `agentSubtaskBudget`; omitted fields preserve the adaptive defaults. Context and output overrides are capped by the executor's own limits, and all fields retain hard safety ceilings. A declared single-artifact plan avoids unnecessary decomposition. Browser preview is deferred to final verification.
+
+Resume now considers every persisted incomplete graph rather than only the latest saved state. An explicit root run ID wins; otherwise selection uses exact artifact paths and meaningful goal terms, with recency only breaking a positive semantic tie. A sole incomplete graph remains directly resumable. When several candidates have no defensible match, Nav lists their run IDs and summaries and performs no child work until the user identifies one. The selected graph retains its original change set; the resume wording selects state but does not expand mutation scope.
 
 The 2026-08-25 model failures predate these changes. The current acceptance target is DeepSeek V4 Flash through the user's configured endpoint, with Luna unavailable. See [the test protocol](../diagnostics/agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17).
 
@@ -62,6 +64,7 @@ Progress checklist:
 - [x] Require focused verification evidence for `verify` subtasks.
 - [x] Store compact receipts with changed files, before/after SHA metadata, acceptance criteria and unresolved issues.
 - [x] Revalidate receipt SHA values before resume/skip.
+- [x] Select among multiple incomplete graphs by run ID, artifact/goal relevance and bounded recency tie-breaking.
 - [x] Return typed recoverable tool errors for unknown tools, invalid inputs, missing change sets, undeclared paths and already-applied duplicate mutations.
 - [x] Treat repeated confirmed workspace mutations as idempotent observations before declaring a loop failure.
 - [x] Update the landing live E2E to check safety/correctness invariants instead of an exact tool-call choreography.
@@ -360,10 +363,12 @@ The workspace remains the source of truth.
 
 ## Budgets
 
-Initial values should be conservative and configurable after measurement:
+Initial values are conservative and can be overridden per executor profile:
 
-- context window: inherit the executor profile;
-- output reserve: inherit the profile;
+- child context window: inherit the executor profile unless `agentSubtaskBudget.contextWindow` is lower;
+- child output reserve: inherit the profile unless `agentSubtaskBudget.maxOutputTokens` is lower;
+- child decisions: adaptive 8/10 unless `agentSubtaskBudget.maxSteps` is configured, with a hard ceiling of 64;
+- artifacts per task: adaptive 1/2/4 unless `agentSubtaskBudget.maxArtifactsPerTask` is configured, with a hard ceiling of 12;
 - small models: one primary artifact when practical, short dependency snippets, 4-6 child decisions;
 - medium models: small coherent groups, more dependency evidence, 6-8 child decisions;
 - large/cloud models: larger coherent groups when useful, more repository evidence, 8-12 child decisions;
@@ -383,6 +388,7 @@ Failure is local whenever dependencies allow it.
 - Applied child changes retain undo actions even when later work fails.
 - The aggregate result lists completed, failed, blocked and stale tasks.
 - Resume starts from receipts and current workspace state, then revalidates SHA values.
+- Resume never treats a generic continuation phrase as authority to choose among unrelated incomplete graphs.
 - The orchestrator retries only when new evidence or a corrected plan changes the next action.
 
 ## Permissions And Safety
@@ -488,10 +494,11 @@ Implemented in the first structure:
 19. Tool shape cards and input normalization reinforce valid tool contracts for small local models before a child fails.
 20. Receipts include explicit file SHA before/after metadata and structured acceptance criteria results.
 21. `verify` operations execute as bounded subtasks and require verification-tool evidence.
+22. Resume selection considers all incomplete persisted graphs, supports explicit run IDs and semantic artifact/goal matching, and stops safely on ambiguity.
+23. Graph construction, graph validation, child/result freshness verification and receipt materialization have dedicated modules. `agentSubtasks.ts` remains the contract plus graph state/scheduling boundary and keeps compatibility reexports for existing callers.
 
 Validation and tuning after implementation:
 
-1. Add configurable model profile settings for child context size, steps, artifacts per task and evidence limits.
+1. Add evidence-limit controls beyond the implemented per-profile child context, output, step and artifact-grouping settings.
 2. Add aggregate receipt-aware final response details beyond the existing aggregate verification/review path.
-3. Improve resume selection beyond latest incomplete graph when several partial runs exist.
-4. Enable comparative E2Es after implementation: direct loop versus orchestrated loop for small, medium and large models.
+3. Enable comparative E2Es after implementation: direct loop versus orchestrated loop for small, medium and large models.

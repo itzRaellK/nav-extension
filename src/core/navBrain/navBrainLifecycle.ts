@@ -1,23 +1,11 @@
 import * as vscode from "vscode";
-import {
-  NavBrainIndexer,
-  isNavBrainIndexablePath,
-} from "./navBrainIndexer";
-import {
-  applyNavBrainFileUpdates,
-  areNavBrainIndexesEquivalent,
-  NavBrainFileUpdate,
-} from "./navBrainIndexUpdates";
+import { isNavBrainIndexablePath } from './navBrainIndexer';
 import { NavBrainStore } from "./navBrainStore";
 import { getNavBrainWorkspaceStorage } from "./navBrainWorkspaceStorage";
 import { getNavBrainEmbeddingProfile } from "./navBrainEmbeddingProfiles";
-
-type PendingChangeKind = "upsert" | "delete";
-
-interface PendingChange {
-  kind: PendingChangeKind;
-  uri: vscode.Uri;
-}
+import { getNavBrainVectorIdentity } from "./navBrainVectorBuilder";
+import { reconcileNavBrainWorkspace } from './navBrainReconciler';
+import { NavBrainWorkspaceSources } from './navBrainWorkspaceSources';
 
 const DEFAULT_DEBOUNCE_MS = 750;
 const DEFAULT_AUTO_EMBEDDINGS_DEBOUNCE_MS = 30_000;
@@ -31,9 +19,9 @@ export function registerNavBrainLifecycle(
 }
 
 export class NavBrainLifecycle implements vscode.Disposable {
-  private readonly indexer = new NavBrainIndexer();
   private readonly watcher = vscode.workspace.createFileSystemWatcher("**/*");
-  private readonly pendingChanges = new Map<string, PendingChange>();
+  private pendingChanges = false;
+  private activeStore?: NavBrainStore;
   private readonly subscriptions: vscode.Disposable[] = [];
   private debounceTimer?: NodeJS.Timeout;
   private bootstrapTimer?: NodeJS.Timeout;
@@ -45,14 +33,21 @@ export class NavBrainLifecycle implements vscode.Disposable {
 
   constructor(private readonly globalStorageUri: vscode.Uri) {
     this.subscriptions.push(
-      this.watcher.onDidCreate((uri) => this.queueChange("upsert", uri)),
-      this.watcher.onDidChange((uri) => this.queueChange("upsert", uri)),
-      this.watcher.onDidDelete((uri) => this.queueChange("delete", uri)),
+      this.watcher.onDidCreate((uri) => this.queueChange(uri)),
+      this.watcher.onDidChange((uri) => this.queueChange(uri)),
+      this.watcher.onDidDelete((uri) => this.queueChange(uri)),
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
-        this.pendingChanges.clear();
+        this.activeStore?.reconciliation.reset();
+        this.activeStore = undefined;
+        this.pendingChanges = true;
         clearTimeout(this.debounceTimer);
         clearTimeout(this.embeddingTimer);
         this.scheduleBootstrap();
+      }),
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration('nav.navBrain')) {
+          this.scheduleBootstrap();
+        }
       }),
     );
 
@@ -64,23 +59,26 @@ export class NavBrainLifecycle implements vscode.Disposable {
     clearTimeout(this.debounceTimer);
     clearTimeout(this.bootstrapTimer);
     clearTimeout(this.embeddingTimer);
-    this.pendingChanges.clear();
+    this.pendingChanges = false;
+    this.activeStore?.reconciliation.reset();
     this.subscriptions.forEach((subscription) => subscription.dispose());
     this.watcher.dispose();
   }
 
-  private queueChange(kind: PendingChangeKind, uri: vscode.Uri): void {
+  private queueChange(uri: vscode.Uri): void {
     if (
       this.disposed ||
       isUriInside(uri, this.globalStorageUri) ||
-      !isNavBrainIndexablePath(uri.fsPath) ||
-      !getLifecycleOptions().enabled
+      !isNavBrainIndexablePath(uri.fsPath)
     ) {
       return;
     }
 
-    this.pendingChanges.set(uri.toString(), { kind, uri });
-    this.scheduleFlush();
+    this.getStore().reconciliation.markDirty();
+    this.pendingChanges = true;
+    if (getLifecycleOptions().enabled) {
+      this.scheduleFlush();
+    }
   }
 
   private scheduleFlush(): void {
@@ -92,96 +90,73 @@ export class NavBrainLifecycle implements vscode.Disposable {
   }
 
   private async flushPendingChanges(): Promise<void> {
-    if (this.isFlushing || this.disposed) {
-      if (this.pendingChanges.size) {
-        this.scheduleFlush();
-      }
-      return;
-    }
-
-    const changes = [...this.pendingChanges.values()];
-    this.pendingChanges.clear();
-
-    if (!changes.length) {
-      return;
-    }
-
-    this.isFlushing = true;
-
-    try {
-      const workspaceStorage = getNavBrainWorkspaceStorage(
-        this.globalStorageUri,
-      );
-      const store = new NavBrainStore(workspaceStorage.storageUri);
-      const index = await store.load();
-
-      if (!index) {
-        return;
-      }
-
-      const updates = await this.buildUpdates(changes);
-      const nextIndex = applyNavBrainFileUpdates(index, updates);
-
-      if (areNavBrainIndexesEquivalent(index, nextIndex)) {
-        return;
-      }
-
-      await store.save(nextIndex);
-      this.scheduleEmbeddingBuild();
-      console.log(
-        `NavBrain live index updated ${updates.length} file(s); semantic vectors invalidated.`,
-      );
-    } catch (error) {
-      console.warn(
-        `NavBrain live index update failed: ${
-          error instanceof Error ? error.message : "Unknown error."
-        }`,
-      );
-    } finally {
-      this.isFlushing = false;
-
-      if (this.pendingChanges.size && !this.disposed) {
-        this.scheduleFlush();
-      }
+    if (this.pendingChanges && getLifecycleOptions().enabled) {
+      await this.reconcileWorkspace(false);
     }
   }
 
   private async bootstrapWorkspace(): Promise<void> {
-    const options = getLifecycleOptions();
+    if (getLifecycleOptions().autoBootstrapEnabled) {
+      await this.reconcileWorkspace(true);
+    }
+  }
 
-    if (
-      this.disposed ||
-      !options.autoBootstrapEnabled ||
-      !vscode.workspace.workspaceFolders?.length
-    ) {
+  private getStore(): NavBrainStore {
+    if (!this.activeStore) {
+      this.activeStore = new NavBrainStore(
+        getNavBrainWorkspaceStorage(this.globalStorageUri).storageUri,
+      );
+      this.activeStore.reconciliation.reset();
+    }
+    return this.activeStore;
+  }
+
+  private async reconcileWorkspace(bootstrap: boolean): Promise<void> {
+    if (this.disposed || !vscode.workspace.workspaceFolders?.length) {
       return;
     }
-
+    if (this.isFlushing) {
+      this.pendingChanges = true;
+      return;
+    }
+    this.isFlushing = true;
+    this.pendingChanges = false;
+    const store = this.getStore();
     try {
-      const workspaceStorage = getNavBrainWorkspaceStorage(
-        this.globalStorageUri,
+      const embeddingProfile = getNavBrainEmbeddingProfile();
+      const result = await reconcileNavBrainWorkspace(
+        store, new NavBrainWorkspaceSources(),
+        () => {
+          if (!this.disposed && getLifecycleOptions().autoEmbeddingsEnabled) {
+            if (bootstrap) {
+              this.requestEmbeddingBuild(0);
+            } else {
+              this.scheduleEmbeddingBuild();
+            }
+          }
+        },
+        embeddingProfile ? getNavBrainVectorIdentity(embeddingProfile) : undefined,
       );
-      const store = new NavBrainStore(workspaceStorage.storageUri);
-      let index = await store.load();
-
-      if (!index) {
-        await vscode.commands.executeCommand("nav.navBrainIndex");
-        index = await store.load();
-      }
-
-      if (
-        index &&
-        options.autoEmbeddingsEnabled &&
-        (await store.getVectorState(index)) !== "readable"
-      ) {
-        this.requestEmbeddingBuild(0);
+      if (result.state.status === 'failed') {
+        console.warn(`NavBrain reconciliation failed: ${result.state.error}`);
+      } else if (result.state.status === 'dirty') {
+        this.pendingChanges = true;
       }
     } catch (error) {
-      console.warn(
-        `NavBrain automatic bootstrap failed: ${
-          error instanceof Error ? error.message : "Unknown error."
-        }`,
-      );
+      // Includes an unexpected storage error while checking vector availability.
+      store.reconciliation.fail(error);
+      console.warn(`NavBrain reconciliation failed: ${String(error)}`);
+    } finally {
+      this.isFlushing = false;
+      if (this.pendingChanges && !this.disposed) {
+        if (bootstrap && getLifecycleOptions().autoBootstrapEnabled) {
+          this.scheduleBootstrap();
+        } else if (getLifecycleOptions().enabled) {
+          this.scheduleFlush();
+        } else if (getLifecycleOptions().autoBootstrapEnabled) {
+          this.scheduleBootstrap();
+        }
+      }
     }
   }
 
@@ -216,6 +191,7 @@ export class NavBrainLifecycle implements vscode.Disposable {
     if (
       this.disposed ||
       this.embeddingBuildRunning ||
+      this.getStore().reconciliation.state.status !== 'reconciled' ||
       !getNavBrainEmbeddingProfile()
     ) {
       return;
@@ -241,35 +217,6 @@ export class NavBrainLifecycle implements vscode.Disposable {
     }
   }
 
-  private async buildUpdates(
-    changes: PendingChange[],
-  ): Promise<NavBrainFileUpdate[]> {
-    return Promise.all(
-      changes.map(async (change) => {
-        const relativePath = vscode.workspace.asRelativePath(change.uri, false);
-
-        if (change.kind === "delete") {
-          return {
-            uri: change.uri.toString(),
-            relativePath,
-          };
-        }
-
-        try {
-          return {
-            uri: change.uri.toString(),
-            relativePath,
-            chunks: await this.indexer.indexFile(change.uri),
-          };
-        } catch {
-          return {
-            uri: change.uri.toString(),
-            relativePath,
-          };
-        }
-      }),
-    );
-  }
 }
 
 function isUriInside(uri: vscode.Uri, parent: vscode.Uri): boolean {

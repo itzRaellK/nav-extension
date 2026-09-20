@@ -1,7 +1,7 @@
 # Nav Documentation
 
 Status: active
-Updated: 2026-09-18
+Updated: 2026-09-20
 
 ## Purpose
 
@@ -9,13 +9,17 @@ This folder is the project memory for Nav. It must explain the current system, r
 
 ## Current Handoff
 
-Historical code baseline: `b7b3873` (2026-08-27), with subsequent local changes used in the September diagnostics. That commit alone does not reproduce the latest tested code. The foundation checklist is complete; repeatable multi-file reliability and the interactive release smoke remain open.
+Historical code baseline: `b7b3873` (2026-08-27), with subsequent local changes used in the September diagnostics. That commit alone does not reproduce the latest tested code. The foundation checklist and private installed-VSIX smoke are complete. Broader reliability across task shapes remains ongoing; no public release is planned.
 
 The current test target is the user's enabled DeepSeek V4 Flash profile. Luna is unavailable due to lack of credit and must not be used as a fallback in this diagnostic. Start with the [DeepSeek diagnostic protocol](diagnostics/agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17) and the updated [subtask handoff](diagnostics/subtask-orchestration-pendencias.md).
 
+Per-model child budgets are now configurable in the Settings Hub and `nav.models`. Blank fields preserve adaptive sizing; configured child context and output remain bounded by the selected executor profile.
+
+Resume selection now considers all incomplete persisted graphs. Explicit run IDs and artifact/goal matches can select an older graph; generic ambiguous requests list safe choices without calling the provider, running tools or expanding the original change set. Graph building, graph validation, child verification and receipt materialization now live in dedicated modules, while `agentSubtasks.ts` retains contracts and graph state/scheduling. The current suite passes 387 tests, types, lint and build. Model connection tests preserve profiles and API keys, classify results and can target one model card. Ollama passed a real list/chat health check, and the operator confirmed the individual DeepSeek V4 Flash check in the updated UI. See the [private provider onboarding check](diagnostics/provider-onboarding-2026-09-19.md). NVIDIA is out of scope on this machine, and no public release is planned.
+
 The [September 17-18 live report](diagnostics/deepseek-2026-09-17.md#estudo-de-caso-aurora-coffee) connects reproduced failures to fixes, regression tests and live results. The latest [reread investigation](diagnostics/deepseek-2026-09-17.md#releitura-e-memoria-limitada-em-1809) removed a reference to earlier read contents that could already have left the model's context. Captured provider requests confirm that a fresh reread now restores the evidence. The rerun completed in about 1m57s; external checks confirmed styled cards and correct singular/plural counter text. Repeated reads, context retention and broader interaction coverage remain open. The original 50-minute stall is still not conclusively attributed.
 
-The next investigation follows observed failures. Selective context remains a proposed experiment, pending a repeatable reliability baseline; it is not an implemented capability or a measured cost improvement.
+The selective-context work has a bounded reliability reference, a [frozen A/B/C protocol](diagnostics/selective-context-experiment.md) and a dedicated [metrics catalog](diagnostics/selective-context-metrics.md). The paid v3 SC-1 calibration completed A → B → C with correct outputs, complete usage and no scope violation. Its autopsy found that B's focused packet represented only about 3.1% of accumulated request characters; native reasoning replay, multi-tool turn duplication and retention lifetime dominated the growth and exposed a mismatch between working-memory estimation and the effective prompt. The protocol remains frozen: the next paid gate is the balanced 27-cell v3 comparison under the current retention policy. Budget/replay correction, component-level telemetry and decision-scoped evidence lifetime belong to a separately calibrated v4 after that batch.
 
 The [19-read audit](diagnostics/deepseek-2026-09-17.md#classificacao-das-19-leituras-da-rodada-16-17-13) is complete: 12 reads recovered or extended missing context, 5 were initial access or post-write checks, and 2 probed absent files. It did not establish a new runtime defect or justify another production change. Raw reread counts alone are not a waste metric.
 
@@ -33,7 +37,13 @@ The [localized counter correction](diagnostics/deepseek-2026-09-17.md#correcao-l
 
 That investigation found an earlier [alternative-scope defect](diagnostics/deepseek-2026-09-17.md#arquivos-alternativos-nao-sao-mutacoes-obrigatorias-em-1809): fallback and coverage normalization converted `index.html e/ou src/app.js` into mandatory edits of both files. The fix preserves alternatives and passes **344 tests**, types, lint and build. The identical live scenario completed through the main runtime in 42.129 seconds with 3 tests and 29 browser checks passing. The model still chose an unnecessary JS mutation, introduced and then removed the duplicate without manual help; final JS differs only in formatting. Minimal edits, accurate attribution of self-introduced defects, and semantic pending issues at completion remain open. Review findings are still advisory; no general completion-quality fix is claimed.
 
-The latest [structured child-issue fix](diagnostics/deepseek-2026-09-17.md#pendencias-estruturadas-na-conclusao-de-subtarefas-em-1809) passed **352 tests**, types, lint and build. Child completion now requires an explicit issue report and routes missing/nonempty reports through the existing bounded correction. Controlled replay rejected the historical prose-only completion and the real model removed the duplicate, but then failed recovery after a scope violation. A separate autonomous counter run also failed on step limits despite producing correct HTML. Both final fixtures passed 3 public tests and 29 external checks; both runtime failures remain recorded. Next: isolate why correction continuation expanded beyond the child's scope. General reliability and the separate main-runtime exhaustion remain open; advisory review findings are unchanged.
+The [structured child-issue fix](diagnostics/deepseek-2026-09-17.md#pendencias-estruturadas-na-conclusao-de-subtarefas-em-1809) now includes deterministic and live coverage of the correction-continuation failure. A dedicated correction-continuation goal preserves the correction objective, declared issue and explicit `writeSet`, tells the model to abandon rejected out-of-scope work and allows a resolved correction to report completion. The live replay exposed and then closed a separate DeepSeek transport defect: `reasoning_content` was dropped between native tool rounds, including batched tool calls. The final isolated replay completed in **8.302 seconds**, with three real provider calls, `unresolvedIssues: []`, one contained scope violation, one expected recovery-budget stop and no change to `index.html`. The full **353-test** suite, types and lint pass; budgets and scope enforcement are unchanged. The separate main-runtime exhaustion remains open and must not be attributed to this fix.
+
+The [private installed-VSIX smoke](diagnostics/installed-vsix-smoke-2026-09-19.md) is complete on the home PC without relying on its older normal-profile installation. The freshly packaged `nav.nav@0.1.2` bundle was installed into isolated extension/user-data directories, configured interactively with local Ollama, completed a simple approved edit with independent test and ProjectMemory evidence, and restored the exact original SHA through `Nav: Undo Last Agent Run`. The receipt was inspected interactively but not captured visually. This closes the private deployment gate only; it does not imply public release.
+
+The distinct [main-runtime continuation](diagnostics/deepseek-2026-09-17.md#checkpoint-de-conclusao-na-continuacao-do-runtime-principal-em-1909) is also closed for its focused failure path. Merged rounds now retain the accepted change set and receive pending-operation plus completion evidence. A deterministic regression crosses two continuations; the live fixture crossed the real 28-step cloud boundary and completed in 6.400 seconds with two DeepSeek calls, only `index.html` changed and the protected companion unchanged. The focused change originally passed **354 tests**, types and lint. This is focused evidence, not a general reliability claim.
+
+The separate NavBrain foundation work now implements both the [bootstrap reconciliation contract](architecture/context-pipeline.md#navbrain--bootstrap-reconciliation-contract) and [incremental vector reuse](architecture/context-pipeline.md#incremental-vector-reuse--2026-09-20), following the [scoped implementation sequence](arquitetura-e-evolucao.md#maturidade-e-próximo-incremento-do-navbrain). Persisted state is verified against the observed indexable workspace revision; stale rows are retained only as rebuild cache and exact embedding inputs are reused under the same provider/model/endpoint/template identity. The preflight passed 458 tests with types, lint and build. The installed `nav.nav@0.1.5` smoke sent 3 local embedding inputs initially, exactly 1 after an offline single-file edit and 0 on the unchanged reopen, with no final artifact rewrites. This does not change A/B/C or replace its reliability follow-up; versioned source-change events are the next NavBrain increment.
 
 ## Documentation Standard
 
@@ -82,7 +92,8 @@ Rules:
 
 - [`architecture/overview.md`](architecture/overview.md): extension structure and high-level architecture.
 - [`architecture/agent-runtime.md`](architecture/agent-runtime.md): agent runtime, bounded working memory, tools, permissions, verifier and bounded continuations.
-- [`architecture/context-pipeline.md`](architecture/context-pipeline.md): conversation context, condenser, NavBrain integration and continuity notes.
+- [`architecture/context-pipeline.md`](architecture/context-pipeline.md): conversation context, condenser, NavBrain bootstrap reconciliation contract and its implementation/validation boundaries.
+- [`architecture/epistemic-memory.md`](architecture/epistemic-memory.md): official conceptual contract for NavNeuron, EpistemicGraph, WorkingSet, PromptProjection, provenance, validity and evidence lifetime; explicitly not implemented yet.
 - [`architecture/subtask-orchestration.md`](architecture/subtask-orchestration.md): implemented task graph, bounded child contexts, receipts, recovery and remaining validation.
 
 ### Product
@@ -96,11 +107,14 @@ Rules:
 ### Diagnostics
 
 - [`diagnostics/deepseek-2026-09-17.md`](diagnostics/deepseek-2026-09-17.md): September 17-18 live results and the Aurora Coffee case study, including causes, fixes, regression coverage and limitations.
+- [`diagnostics/installed-vsix-smoke-2026-09-19.md`](diagnostics/installed-vsix-smoke-2026-09-19.md): isolated private installation, local-provider edit, ProjectMemory, exact undo and NavBrain bootstrap reopening/idempotence evidence.
 - [`diagnostics/agent-model-matrix.md`](diagnostics/agent-model-matrix.md): local/cloud model behavior in agent loops.
 - [`diagnostics/subtask-orchestration-pendencias.md`](diagnostics/subtask-orchestration-pendencias.md): current handoff, remaining work and historical failures.
 - [`diagnostics/llm-para-testar.md`](diagnostics/llm-para-testar.md): model candidates, research notes and recommended tutor/coder trials.
 - [`diagnostics/context-pipeline.md`](diagnostics/context-pipeline.md): context pipeline latency and recommendations.
 - [`diagnostics/performance-quality.md`](diagnostics/performance-quality.md): evaluation protocol, validation layers, performance metrics and observability plan.
+- [`diagnostics/selective-context-metrics.md`](diagnostics/selective-context-metrics.md): metric catalog, formulas, availability and aggregation for the A/B/C experiment.
+- [`diagnostics/selective-context-experiment.md`](diagnostics/selective-context-experiment.md): frozen A/B/C tasks, repetitions, isolation, acceptance gates, stop rules and decision policy.
 
 ### Archive
 
@@ -110,6 +124,8 @@ Rules:
 ## Source Of Truth
 
 - Runtime architecture: `architecture/agent-runtime.md`
+- NavBrain bootstrap reconciliation contract: `architecture/context-pipeline.md#navbrain--bootstrap-reconciliation-contract`
+- Epistemic memory direction: `architecture/epistemic-memory.md`
 - Multi-file task orchestration: `architecture/subtask-orchestration.md`
 - Overall extension architecture: `architecture/overview.md`
 - Final agent foundation plan: `product/roadmap-to-codex-like.md`

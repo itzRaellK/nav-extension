@@ -13,6 +13,13 @@ export type ModelCapability =
 export type ModelStatus = "available" | "deprecated" | "unavailable";
 export type ModelProvider = "nvidia" | "ollama" | (string & {});
 
+export interface ModelAgentSubtaskBudget {
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  maxSteps?: number;
+  maxArtifactsPerTask?: number;
+}
+
 export interface ModelProfile {
   id: string;
   label: string;
@@ -24,6 +31,7 @@ export interface ModelProfile {
   status?: ModelStatus;
   notes?: string;
   requestOptions?: Record<string, unknown>;
+  agentSubtaskBudget?: ModelAgentSubtaskBudget;
   endpoint?: string;
   apiKeySecretKey?: string;
 }

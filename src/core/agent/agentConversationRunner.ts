@@ -25,7 +25,12 @@ import {
 } from "./agentRunHistory";
 import { AgentRuntime } from "./agentRuntime";
 import { maybeRunSubtaskOrchestration } from "./agentSubtaskOrchestrator";
-import { AgentSubtaskStateStore } from "./agentSubtaskStore";
+import {
+  AgentSubtaskResumeSelection,
+  hasAgentSubtaskResumeSignal,
+  selectAgentSubtaskResumeState,
+} from "./agentSubtaskResumeSelection";
+import { AgentSubtaskStateRepository } from "./agentSubtaskStore";
 import { AgentTaskGraphState } from "./agentSubtasks";
 import {
   formatAgentTaskContinuationState,
@@ -54,6 +59,7 @@ import { getCurrentDatePrompt } from "./agentPromptTime";
 import { getResponseLanguageInstruction } from "../responseLanguage";
 import { createAgentExploration } from "./agentExplorer";
 import { AgentPromptBudgetOptions } from "./agentWorkingMemory";
+import { ModelAgentSubtaskBudget } from "../modelRegistry";
 
 const MAX_AGENT_CORRECTION_ATTEMPTS = 1;
 const MAX_AGENT_CONTINUATION_ATTEMPTS = 3;
@@ -65,6 +71,7 @@ export interface AgentConversationRunRequest {
   plannerProvider?: AIProvider;
   reviewerProvider?: AIProvider;
   promptBudget?: AgentPromptBudgetOptions;
+  subtaskBudget?: ModelAgentSubtaskBudget;
   roleLabels?: {
     executor?: string;
     planner?: string;
@@ -99,7 +106,7 @@ export interface AgentConversationRunRequest {
   ): Promise<AgentApprovalDecision>;
   publishPlan?(plan: AgentPlan): void | Promise<void>;
   enableReadOnlyExploration?: boolean;
-  subtaskStateStore?: AgentSubtaskStateStore;
+  subtaskStateStore?: AgentSubtaskStateRepository;
 }
 
 export interface AgentConversationRunResult {
@@ -133,15 +140,20 @@ export class AgentConversationRunner {
       ...request,
       tools: selectAgentToolsForGoal(request.tools, request.goal),
     };
-    const explorationContext = await this.prepareReadOnlyExploration(
+    const resumeSelection = await this.prepareSubtaskResumeSelection(
       effectiveRequest,
     );
+    const explorationContext = resumeSelection?.kind === "ambiguous"
+      ? undefined
+      : await this.prepareReadOnlyExploration(effectiveRequest);
     const modelContext = [
       effectiveRequest.modelContext,
       explorationContext,
     ].filter((value): value is string => Boolean(value)).join("\n\n") ||
       undefined;
-    const plan = shouldCreateStructuredAgentPlan(effectiveRequest.autonomy)
+    const plan = shouldCreateStructuredAgentPlan(effectiveRequest.autonomy) &&
+        resumeSelection?.kind !== "selected" &&
+        resumeSelection?.kind !== "ambiguous"
       ? await this.prepareStructuredAgentPlan(effectiveRequest, modelContext)
       : undefined;
     throwIfCanceled(effectiveRequest.signal);
@@ -184,8 +196,10 @@ export class AgentConversationRunner {
           autonomy: effectiveRequest.autonomy,
           signal: effectiveRequest.signal,
           promptBudget: effectiveRequest.promptBudget,
+          subtaskBudget: effectiveRequest.subtaskBudget,
           verifierPolicy: effectiveRequest.verifierPolicy,
           subtaskStateStore: effectiveRequest.subtaskStateStore,
+          resumeSelection,
           plan,
           onActivity: effectiveRequest.onActivity,
           requestApproval: effectiveRequest.requestApproval,
@@ -303,6 +317,22 @@ export class AgentConversationRunner {
       metrics: result.metrics,
       status: result.status,
     };
+  }
+
+  private async prepareSubtaskResumeSelection(
+    request: AgentConversationRunRequest,
+  ): Promise<AgentSubtaskResumeSelection | undefined> {
+    if (
+      !request.subtaskStateStore ||
+      !hasAgentSubtaskResumeSignal(request.goal)
+    ) {
+      return undefined;
+    }
+
+    return selectAgentSubtaskResumeState(
+      await request.subtaskStateStore.loadResumableStates(),
+      request.goal,
+    );
   }
 
   private async prepareReadOnlyExploration(
@@ -685,7 +715,7 @@ function buildAgentContinuationGoal(options: {
   result: AgentRunResult;
 }): string {
   return [
-    "Continue the same user task after the previous agent run reached its per-round step budget.",
+    "Continue the same user task after the previous agent run reached a recoverable stop.",
     `Continuation ${options.attempt} of ${options.maxAttempts}.`,
     "",
     "Original user goal:",
@@ -694,7 +724,9 @@ function buildAgentContinuationGoal(options: {
     "Previous run status:",
     `${options.result.status}: ${options.result.content}`,
     "",
-    "Work in small localized blocks. Do not restart completed setup or recreate files that already exist. If the previous observation contains an error, inspect the affected file or command output, apply the smallest focused fix, and validate before moving on. If the task is now complete, produce the final answer.",
+    "Use the Automatic continuation state as the source of truth for accepted changes and pending workspace operations. Do not restart completed setup, repeat accepted mutations, recreate existing files, or resume broad exploration.",
+    "If the previous observation contains an error, distinguish an actual code defect from a rejected or unavailable verification command. Apply the smallest focused fix only for a concrete defect. For rejected verification, use at most one useful available alternative; if none is available, report that limitation honestly instead of starting new searches.",
+    "If no concrete work remains, return the final answer now.",
   ].join("\n");
 }
 

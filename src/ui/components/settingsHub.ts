@@ -671,6 +671,54 @@ export function renderSettingsHub(): string {
                     </label>
 
                     <label>
+                      Child context window
+                      <input
+                        id="model-editor-subtask-context-window"
+                        name="subtaskContextWindow"
+                        type="number"
+                        min="2048"
+                        max="1048576"
+                        placeholder="Adaptive"
+                      />
+                    </label>
+
+                    <label>
+                      Child max output tokens
+                      <input
+                        id="model-editor-subtask-max-output"
+                        name="subtaskMaxOutputTokens"
+                        type="number"
+                        min="256"
+                        max="65536"
+                        placeholder="Adaptive"
+                      />
+                    </label>
+
+                    <label>
+                      Child max steps
+                      <input
+                        id="model-editor-subtask-max-steps"
+                        name="subtaskMaxSteps"
+                        type="number"
+                        min="1"
+                        max="64"
+                        placeholder="Adaptive"
+                      />
+                    </label>
+
+                    <label>
+                      Artifacts per child
+                      <input
+                        id="model-editor-subtask-max-artifacts"
+                        name="subtaskMaxArtifacts"
+                        type="number"
+                        min="1"
+                        max="12"
+                        placeholder="Adaptive"
+                      />
+                    </label>
+
+                    <label>
                       Request options JSON
                       <textarea
                         id="model-editor-request-options"

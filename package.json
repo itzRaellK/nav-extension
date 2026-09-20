@@ -2,7 +2,7 @@
   "name": "nav",
   "displayName": "Nav",
   "description": "AI-powered coding assistant for Visual Studio Code with support for local and cloud models.",
-  "version": "0.1.2",
+  "version": "0.1.6",
   "publisher": "nav",
   "license": "UNLICENSED",
   "repository": {
@@ -195,6 +195,33 @@
                 "type": "number",
                 "description": "Maximum output tokens for this model."
               },
+              "agentSubtaskBudget": {
+                "type": "object",
+                "description": "Optional per-model overrides for child-agent context, output, step, and artifact-grouping budgets. Omitted fields keep adaptive defaults.",
+                "properties": {
+                  "contextWindow": {
+                    "type": "integer",
+                    "minimum": 2048,
+                    "maximum": 1048576
+                  },
+                  "maxOutputTokens": {
+                    "type": "integer",
+                    "minimum": 256,
+                    "maximum": 65536
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 64
+                  },
+                  "maxArtifactsPerTask": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 12
+                  }
+                },
+                "additionalProperties": false
+              },
               "timeoutMs": {
                 "type": "number",
                 "description": "Request timeout in milliseconds for this model."
@@ -384,7 +411,7 @@
           "type": "number",
           "default": 600000,
           "minimum": 1000,
-          "markdownDescription": "Idle lifetime in milliseconds for the in-memory NavBrain index and vector cache. Reindexing invalidates derived vectors immediately."
+          "markdownDescription": "Idle lifetime in milliseconds for the in-memory NavBrain index and vector cache. Reindexing marks prior vectors stale; compatible embedding inputs may be reused during the next build."
         },
         "nav.navBrain.liveIndexing.enabled": {
           "type": "boolean",
@@ -526,6 +553,8 @@
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vscode-test",
+    "test:selective-context:fixtures": "node scripts/test/prepare-selective-context-experiment.mjs validate-fixtures",
+    "test:navbrain:installed-smoke": "node scripts/test/run-navbrain-installed-smoke.mjs",
     "test:agent:e2e": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs",
     "test:agent:smoke": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-smoke.mjs",
     "test:agent:e2e:cloud": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs"

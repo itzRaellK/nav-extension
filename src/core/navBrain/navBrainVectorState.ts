@@ -1,17 +1,36 @@
 import { NavBrainIndex, NavBrainVectorIndex } from "./navBrainTypes";
 
+export interface NavBrainVectorIdentity {
+  embeddingProvider: string;
+  embeddingModel: string;
+  endpoint?: string;
+  embeddingTemplateVersion?: string;
+}
+
 export function isNavBrainVectorIndexCurrent(
   index: NavBrainIndex,
   vectorIndex: NavBrainVectorIndex,
+  identity?: NavBrainVectorIdentity,
 ): boolean {
-  if (vectorIndex.manifest.sourceIndexIndexedAt) {
-    return vectorIndex.manifest.sourceIndexIndexedAt === index.indexedAt;
-  }
+  const manifest = vectorIndex.manifest;
 
-  if (vectorIndex.manifest.chunkIds.length !== index.chunks.length) {
+  if (identity && (
+    manifest.embeddingProvider !== identity.embeddingProvider ||
+    manifest.embeddingModel !== identity.embeddingModel ||
+    manifest.endpoint !== identity.endpoint ||
+    (manifest.schemaVersion === 2 &&
+      identity.embeddingTemplateVersion !== undefined &&
+      manifest.embeddingTemplateVersion !== identity.embeddingTemplateVersion)
+  )) {
     return false;
   }
 
-  const indexedChunkIds = new Set(index.chunks.map((chunk) => chunk.id));
-  return vectorIndex.manifest.chunkIds.every((id) => indexedChunkIds.has(id));
+  if (manifest.sourceIndexIndexedAt) {
+    return manifest.sourceIndexIndexedAt === index.indexedAt;
+  }
+
+  // A legacy manifest without a source revision cannot prove that rows still
+  // represent the current chunk contents. Matching chunk ids is insufficient
+  // because an in-place edit can keep every id unchanged.
+  return false;
 }

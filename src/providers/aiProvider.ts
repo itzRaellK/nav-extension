@@ -17,6 +17,7 @@ export interface AIToolCall {
 export interface AIMessage {
   role: AIMessageRole;
   content: string;
+  reasoningContent?: string;
   name?: string;
   toolCallId?: string;
   toolCalls?: AIToolCall[];
@@ -34,7 +35,18 @@ export interface AIChatRequest {
 
 export interface AIChatResponse {
   content: string;
+  reasoningContent?: string;
   toolCalls?: AIToolCall[];
+  usage?: AIChatUsage;
+}
+
+export interface AIChatUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cachedInputTokens?: number;
+  cacheMissInputTokens?: number;
+  reasoningTokens?: number;
 }
 
 export interface AIProviderCapabilities {
@@ -86,6 +98,7 @@ export interface AIProviderErrorOptions {
   model?: string;
   statusCode?: number;
   retryAfterMs?: number;
+  usage?: AIChatUsage;
   cause?: unknown;
 }
 
@@ -95,6 +108,7 @@ export class AIProviderError extends Error {
   readonly model?: string;
   readonly statusCode?: number;
   readonly retryAfterMs?: number;
+  readonly usage?: AIChatUsage;
 
   constructor(options: AIProviderErrorOptions) {
     super(options.message);
@@ -104,6 +118,7 @@ export class AIProviderError extends Error {
     this.model = options.model;
     this.statusCode = options.statusCode;
     this.retryAfterMs = options.retryAfterMs;
+    this.usage = options.usage ? { ...options.usage } : undefined;
     this.cause = options.cause;
   }
 }

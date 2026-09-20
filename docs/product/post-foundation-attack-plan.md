@@ -1,7 +1,7 @@
 # Post-Foundation Attack Plan
 
 Status: active
-Updated: 2026-09-17
+Updated: 2026-09-19
 
 ## Purpose
 
@@ -19,7 +19,7 @@ Provider errors now have a shared `AIProviderError` shape with categories for ra
 
 Agent UX now exposes the main runtime evidence without forcing users into raw logs. Plan cards are split into steps, risks and verification. Approval cards show risk, affected file count and a compact diff preview. Activity receipts show status, duration, changed files, commands, verifier/reviewer outcomes, provider failure category and undo availability. Long tool histories collapse to the latest entries, and provider/rate-limit failures have distinct visual states.
 
-Editing quality has historical live coverage and deterministic regression tests. The runtime queues multiple native or textual tool calls one per step, rejects incomplete change-set completion and keeps bounded working memory. Broad task orchestration is implemented with dependency-aware child runs, scoped writes, persisted receipts and SHA-checked resume. The latest commit also adds bounded continuations after recoverable runtime stops; live validation of this revision remains open.
+Editing quality has historical live coverage and deterministic regression tests. The runtime queues multiple native or textual tool calls one per step, rejects incomplete change-set completion and keeps bounded working memory. Broad task orchestration is implemented with dependency-aware child runs, scoped writes, persisted receipts and SHA-checked resume. Bounded continuations after recoverable runtime stops now preserve the accepted change set across merged rounds, expose pending workspace operations and carry an explicit completion checkpoint. Focused live replays cover both the child-correction continuation and the distinct main-runtime continuation without increasing budgets.
 
 The 2026-09-17 restart prioritizes the user's reported provider timeouts and unfinished tasks. Test the configured DeepSeek V4 Flash only; Luna has no credit and is unavailable. Distinguish provider timeout, runtime budget exhaustion, failed verification and false completion using actual file/test evidence. The [diagnostic protocol](../diagnostics/agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17) owns the reproducible test.
 
@@ -85,10 +85,7 @@ Goal: make the agent reliable on larger real tasks.
 
 Tasks:
 
-- Add configurable model-profile settings for child context, step and artifact grouping budgets.
-- Improve resume selection beyond the latest incomplete graph when several partial runs exist.
-- Finish separation of graph building/validation, child verification and receipt responsibilities.
-- Validate the current runtime live; compare against historical failures without treating old test results as current approval.
+- None open.
 
 Completed:
 
@@ -115,6 +112,10 @@ Completed:
 - Add stale SHA guidance that asks the model to reread before patching.
 - Add package install policy path so installs are blocked unless approved explicitly.
 - Queue multiple native tool calls one per runtime step instead of failing large local-model turns.
+- Validate correction and main-runtime continuations against focused DeepSeek V4 Flash replays. The main-runtime replay crossed the 28-step boundary with an accepted edit and rejected command verification, then completed in one continuation with two real provider calls, exact file-scope checks and unchanged budgets.
+- Add optional per-model child context, output, step and artifact-grouping budgets in the Settings Hub and `nav.models`, while preserving adaptive defaults and capping child limits to the selected executor profile.
+- Select resumable work across all persisted incomplete graphs by explicit run ID, artifact paths and meaningful goal terms. Use recency only for a positive semantic tie, preserve the original graph scope and request clarification without executing children when a generic resume remains ambiguous.
+- Separate task-graph construction, graph validation, child verification and receipt materialization into `agentTaskGraphBuilder.ts`, `agentTaskGraphValidator.ts`, `agentSubtaskVerifier.ts` and `agentSubtaskReceipts.ts`. Keep `agentSubtasks.ts` focused on contracts and graph state/scheduling, with compatibility reexports for existing consumers.
 
 Done when:
 
@@ -151,9 +152,7 @@ Goal: prepare the extension for installation and daily use.
 
 Tasks:
 
-- Verify onboarding for NVIDIA key, Ollama endpoint and custom models.
-- Run an interactive fresh-profile smoke test with a real configured model.
-- Confirm `Nav: Open Chat`, simple agent edit, receipt, ProjectMemory inspection and undo in the installed VSIX.
+- None open.
 
 Completed:
 
@@ -165,7 +164,10 @@ Completed:
 - Add `.vscodeignore` so the VSIX contains only runtime bundle, metadata and resources.
 - Package the extension with production build.
 - Install the packaged VSIX into a fresh isolated VS Code profile.
-- Confirm the packaged extension installs as `nav.nav@0.0.1`.
+- Confirm the current packaged extension installs as `nav.nav@0.1.2` with a bundle hash matching the checkout.
+- Run the interactive fresh-profile smoke with local Ollama in the installed VSIX.
+- Confirm `Nav: Open Chat`, a simple approved agent edit, receipt, ProjectMemory persistence and exact undo.
+- Validate private provider onboarding for local Ollama and the configured DeepSeek OpenAI-compatible profile. Model tests are non-destructive and can target one profile; NVIDIA and other unavailable providers are out of scope for this machine.
 
 Done when:
 
@@ -180,7 +182,4 @@ Done when:
 
 ## Open Work
 
-| Priority | Track | Next Task | Completion Criteria |
-| ---: | --- | --- | --- |
-| 1 | Editing quality | Run DeepSeek diagnostic on current code | Simple edit, multi-file checkout, follow-up and undo have independent file/test evidence plus runtime duration/status; record timeout, continuation and cancellation separately. |
-| 2 | Release | Interactive installed-VSIX smoke test | Fresh profile can configure provider, complete a simple agent edit, inspect receipt/memory and undo. |
+The private-deployment gate, configurable child-budget item, multi-graph resume selection, orchestration responsibility split and private Ollama/DeepSeek onboarding check are complete. All tracks in this attack plan now have no open implementation task. NVIDIA and other unavailable providers are out of scope rather than blockers; no public release is implied or planned.

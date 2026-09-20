@@ -113,7 +113,7 @@ suite("NavBrain live lifecycle", () => {
     assert.strictEqual(areNavBrainIndexesEquivalent(left, right), true);
   });
 
-  test("caches snapshots with TTL and invalidates derived vectors", async () => {
+  test("caches snapshots with TTL and retains stale vectors for incremental reuse", async () => {
     const storageUri = vscode.Uri.file(
       path.join(
         os.tmpdir(),
@@ -129,6 +129,7 @@ suite("NavBrain live lifecycle", () => {
       manifest: {
         schemaVersion: 1,
         indexedAt: new Date().toISOString(),
+        sourceIndexIndexedAt: index.indexedAt,
         embeddingProvider: "ollama",
         embeddingModel: "test-embedding",
         endpoint: "http://localhost:11434",
@@ -143,8 +144,11 @@ suite("NavBrain live lifecycle", () => {
       await store.saveVectors(vectorIndex);
       assert.strictEqual(await store.getVectorState(), "readable");
 
-      await store.save(index);
-      assert.strictEqual(await store.getVectorState(), "missing");
+      const changedIndex = { ...index, indexedAt: index.indexedAt + "-changed" };
+      await store.save(changedIndex);
+      assert.strictEqual(await store.getVectorState(changedIndex), "stale");
+      assert.strictEqual(await store.hasVectorFiles(), true);
+      assert.ok(await store.loadVectors());
 
       await store.saveVectors({
         ...vectorIndex,
@@ -155,6 +159,7 @@ suite("NavBrain live lifecycle", () => {
       });
       assert.strictEqual(await store.getVectorState(index), "stale");
       await store.invalidateVectors();
+      assert.strictEqual(await store.getVectorState(changedIndex), "missing");
 
       await vscode.workspace.fs.delete(
         vscode.Uri.joinPath(storageUri, "navbrain-index.json"),
@@ -190,6 +195,7 @@ suite("NavBrain live lifecycle", () => {
       manifest: {
         schemaVersion: 1,
         indexedAt: new Date().toISOString(),
+        sourceIndexIndexedAt: index.indexedAt,
         embeddingProvider: "ollama",
         embeddingModel: "test-embedding",
         endpoint: "http://localhost:11434",

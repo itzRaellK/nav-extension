@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.1.6 - 2026-09-20
+
+- Expose versioned NavBrain source-change events only after a reconciliation is successfully committed for the observed workspace revision.
+- Publish deterministic `added`, `updated` and `removed` deltas with source versions, scope/current revision metadata and no file contents; rename remains remove plus add.
+- Emit no event for unchanged, failed, dirty or superseded attempts, and isolate listener/publisher failures from the committed reconciliation.
+- Export the event through the versioned extension API for future consumers without implementing NavNeuron or epistemic invalidation.
+- Validate the implementation with 465 passing tests, type checks, lint and the production build.
+
+## 0.1.5 - 2026-09-20
+
+- Reuse compatible NavBrain vectors by the SHA-256 of the exact embedding input and generate only missing or changed rows.
+- Persist a versioned vector manifest with aligned input hashes and an explicit embedding-template version, while keeping legacy manifests readable for one-time migration.
+- Treat provider, model, endpoint, template and source-index identity as part of vector currentness; stale vectors remain cacheable but cannot be used for semantic retrieval.
+- Rebuild provisional cache hits safely if a provider changes vector dimensions under the same configured identity.
+- Extend the installed-extension smoke to count embedding inputs, verify the v2 manifest and prove one-input regeneration after an offline single-file edit.
+- Validate the deterministic implementation with 458 passing tests, type checks, lint and the production build.
+
+## 0.1.4 — 2026-09-20
+
+- Show a live task timer in the activity header, including while waiting for a model, tool or approval.
+- Format task durations as minutes and seconds (and hours when needed), preserving millisecond metrics internally.
+- Freeze the duration in the final receipt on completion, failure or cancellation; stop timers when the conversation is replaced.
+- Add deterministic timing and webview lifecycle tests, including the minified production script. Provider streaming behavior is unchanged.
+- Validate with 443 passing tests (25 new), type checks, lint and the production build.
+
+## 0.1.3 — 2026-09-20
+
+- Package the current private checkout with per-model connection checks and updated model/provider settings.
+- Include the current subtask completion, receipts, resume selection and native reasoning replay improvements.
+- Reconcile persisted NavBrain indexes against versioned workspace sources on bootstrap and live changes, with explicit validity states and concurrency guards.
+- Preserve compatible NavBrain vectors on unchanged reopening; incremental embedding generation remains future work.
+- Validate the reconciliation increment with 26 new deterministic cases and 418 passing tests in the full suite.
+
 ## 0.1.2
 
 - Retry malformed native tool arguments once with corrective feedback, activity reporting and cancellation support.

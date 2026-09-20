@@ -1,6 +1,10 @@
 import { mergeAgentRunResults } from "./agentCorrection";
-import { AgentRuntime } from "./agentRuntime";
 import {
+  AgentRuntime,
+  getPendingWorkspaceChangeSetOperations,
+} from "./agentRuntime";
+import {
+  AgentChangeSetOperation,
   AgentRunRequest,
   AgentRunResult,
   AgentStep,
@@ -116,10 +120,78 @@ export function formatAgentTaskContinuationState(
   const maxObservationChars = options.maxObservationChars ?? 700;
 
   return [
+    formatContinuationChangeSet(result),
+    formatContinuationCheckpoint(result),
     formatContinuationFiles(result.workingSet.files, maxFiles),
     formatContinuationCommands(result.workingSet.commands, maxCommands),
     formatContinuationSteps(result.steps, maxSteps, maxObservationChars),
   ].join("\n\n");
+}
+
+function formatContinuationChangeSet(result: AgentRunResult): string {
+  const changeSet = result.changeSet ?? result.workingSet.changeSet;
+
+  if (!changeSet) {
+    return [
+      "Accepted change set:",
+      "- No formal change set was recorded.",
+      "Pending workspace operations:",
+      "- Unknown; use the recorded mutations and recent observations below.",
+    ].join("\n");
+  }
+
+  const pending = getPendingWorkspaceChangeSetOperations(result.steps);
+  const operations = changeSet.operations.length
+    ? changeSet.operations.map((operation) =>
+      `- ${formatChangeSetOperation(operation)}`
+    )
+    : ["- No operations declared."];
+
+  return [
+    "Accepted change set:",
+    `Summary: ${changeSet.summary}`,
+    ...operations,
+    "Pending workspace operations:",
+    ...(pending.length
+      ? pending.map((operation) => `- ${formatChangeSetOperation(operation)}`)
+      : ["- None."]),
+  ].join("\n");
+}
+
+function formatContinuationCheckpoint(result: AgentRunResult): string {
+  const changedFiles = result.workingSet.files.filter(
+    (file) => file.operation !== "read",
+  );
+  const successfulCommands = result.workingSet.commands.filter(
+    (command) => command.exitCode === 0 && !command.timedOut,
+  );
+  const failedCommands = result.workingSet.commands.filter(
+    (command) => (
+      command.exitCode !== undefined &&
+      command.exitCode !== 0
+    ) || command.timedOut,
+  );
+
+  return [
+    "Completion checkpoint:",
+    `- Accepted workspace mutations: ${changedFiles.length}.`,
+    `- Successful command/verifier runs: ${successfulCommands.length}.`,
+    `- Failed or timed-out command/verifier runs: ${failedCommands.length}.`,
+    "- A rejected verification command does not invalidate an accepted workspace mutation.",
+  ].join("\n");
+}
+
+function formatChangeSetOperation(operation: AgentChangeSetOperation): string {
+  switch (operation.kind) {
+    case "rename":
+      return `rename ${operation.from ?? "?"} -> ${operation.to ?? "?"}`;
+    case "command":
+      return `command ${operation.command ?? "?"}`;
+    case "verify":
+      return `verify ${operation.command ?? operation.path ?? "?"}`;
+    default:
+      return `${operation.kind} ${operation.path ?? "?"}`;
+  }
 }
 
 function formatContinuationFiles(

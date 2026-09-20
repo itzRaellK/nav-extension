@@ -1,4 +1,63 @@
 import { AgentPromptBudgetOptions } from "./agentWorkingMemory";
+import { ModelAgentSubtaskBudget } from "../modelRegistry";
+
+export interface ResolvedAgentSubtaskBudget {
+  contextBudget: AgentPromptBudgetOptions;
+  maxSteps: number;
+  maxArtifactsPerTask: number;
+}
+
+const MIN_CHILD_CONTEXT_WINDOW = 2_048;
+const MAX_CHILD_CONTEXT_WINDOW = 1_048_576;
+const MIN_CHILD_OUTPUT_TOKENS = 256;
+const MAX_CHILD_OUTPUT_TOKENS = 65_536;
+const MAX_CHILD_STEPS = 64;
+const MAX_ARTIFACTS_PER_TASK = 12;
+
+export function resolveAgentSubtaskBudget(
+  budget: AgentPromptBudgetOptions | undefined,
+  settings: ModelAgentSubtaskBudget | undefined,
+): ResolvedAgentSubtaskBudget {
+  const parentContextWindow = getPositiveInteger(budget?.contextWindow);
+  const configuredContextWindow = getBoundedInteger(
+    settings?.contextWindow,
+    MIN_CHILD_CONTEXT_WINDOW,
+    Math.min(
+      parentContextWindow ?? MAX_CHILD_CONTEXT_WINDOW,
+      MAX_CHILD_CONTEXT_WINDOW,
+    ),
+  );
+  const effectiveContextWindow = configuredContextWindow ??
+    parentContextWindow;
+  const parentOutputTokens = getPositiveInteger(budget?.maxOutputTokens);
+  const configuredOutputTokens = getBoundedInteger(
+    settings?.maxOutputTokens,
+    MIN_CHILD_OUTPUT_TOKENS,
+    Math.min(
+      parentOutputTokens ?? MAX_CHILD_OUTPUT_TOKENS,
+      effectiveContextWindow
+        ? Math.max(MIN_CHILD_OUTPUT_TOKENS, Math.floor(effectiveContextWindow / 2))
+        : MAX_CHILD_OUTPUT_TOKENS,
+    ),
+  );
+  const effectiveBudget = {
+    ...budget,
+    contextWindow: effectiveContextWindow,
+    maxOutputTokens: configuredOutputTokens ?? parentOutputTokens,
+  };
+  const contextBudget = getAdaptiveChildContextBudget(effectiveBudget);
+
+  return {
+    contextBudget,
+    maxSteps: getBoundedInteger(settings?.maxSteps, 1, MAX_CHILD_STEPS) ??
+      getAdaptiveChildStepBudget(contextBudget),
+    maxArtifactsPerTask: getBoundedInteger(
+      settings?.maxArtifactsPerTask,
+      1,
+      MAX_ARTIFACTS_PER_TASK,
+    ) ?? getAdaptiveArtifactsPerTask(contextBudget),
+  };
+}
 
 export function getAdaptiveChildContextBudget(
   budget: AgentPromptBudgetOptions | undefined,
@@ -63,4 +122,26 @@ export function getAdaptiveArtifactsPerTask(
   }
 
   return 4;
+}
+
+function getPositiveInteger(value: number | undefined): number | undefined {
+  return typeof value === "number" &&
+      Number.isFinite(value) &&
+      value > 0
+    ? Math.floor(value)
+    : undefined;
+}
+
+function getBoundedInteger(
+  value: number | undefined,
+  minimum: number,
+  maximum: number,
+): number | undefined {
+  const integer = getPositiveInteger(value);
+
+  if (integer === undefined || integer < minimum) {
+    return undefined;
+  }
+
+  return Math.min(integer, maximum);
 }

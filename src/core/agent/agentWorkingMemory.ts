@@ -117,12 +117,17 @@ export function selectAgentWorkingMemory(
 }
 
 export function estimateAgentPromptChars(
-  messages: Array<{ content: string; toolCalls?: unknown }>,
+  messages: Array<{
+    content: string;
+    reasoningContent?: string;
+    toolCalls?: unknown;
+  }>,
   tools: unknown[] = [],
 ): number {
   return messages.reduce(
     (total, message) =>
       total + message.content.length +
+      (message.reasoningContent?.length ?? 0) +
       (message.toolCalls ? JSON.stringify(message.toolCalls).length : 0),
     JSON.stringify(tools).length,
   );

@@ -16,18 +16,29 @@ import {
   recordAgentSubtaskReceipt,
 } from "./agentSubtasks";
 import {
-  getAdaptiveArtifactsPerTask,
-  getAdaptiveChildContextBudget,
-  getAdaptiveChildStepBudget,
+  resolveAgentSubtaskBudget,
 } from "./agentSubtaskBudget";
 import {
   assessAgentSubtaskCompletion,
-  buildAgentSubtaskReceipt,
 } from "./agentSubtaskCompletion";
+import {
+  buildAgentSubtaskReceipt,
+  buildBlockedAgentSubtaskReceipt,
+  refreshAgentSubtaskResultFileShas,
+} from "./agentSubtaskReceipts";
 import { buildRootPlanningContext } from "./agentSubtaskPrompts";
 import { markReceiptAndDependentsStale } from "./agentSubtaskResume";
+import {
+  AgentSubtaskResumeSelection,
+  hasAgentSubtaskResumeSignal,
+  selectAgentSubtaskResumeState,
+} from "./agentSubtaskResumeSelection";
 import { runChildTaskWithVerification } from "./agentSubtaskRunner";
-import { AgentSubtaskStateStore } from "./agentSubtaskStore";
+import {
+  validateCompletedReceiptFreshness,
+  validateDependencyReceipts,
+} from "./agentSubtaskVerifier";
+import { AgentSubtaskStateRepository } from "./agentSubtaskStore";
 import { AgentToolRegistry } from "./agentToolRegistry";
 import {
   AgentActivity,
@@ -43,6 +54,7 @@ import {
   AgentVerifierOptions,
 } from "./agentVerifier";
 import { AgentPromptBudgetOptions } from "./agentWorkingMemory";
+import { ModelAgentSubtaskBudget } from "../modelRegistry";
 import { createAgentTurnDriver } from "./nativeAgentTurnDriver";
 
 export interface AgentSubtaskOrchestratorRequest {
@@ -55,6 +67,7 @@ export interface AgentSubtaskOrchestratorRequest {
   autonomy: AgentAutonomyPreset;
   signal: AbortSignal;
   promptBudget?: AgentPromptBudgetOptions;
+  subtaskBudget?: ModelAgentSubtaskBudget;
   verifierPolicy?: Pick<
     AgentVerifierOptions,
     | "includeGitDiff"
@@ -64,7 +77,8 @@ export interface AgentSubtaskOrchestratorRequest {
     | "packagePath"
     | "testScript"
   >;
-  subtaskStateStore?: AgentSubtaskStateStore;
+  subtaskStateStore?: AgentSubtaskStateRepository;
+  resumeSelection?: AgentSubtaskResumeSelection;
   plan?: AgentPlan;
   onActivity(activity: AgentActivity): void | Promise<void>;
   requestApproval(request: AgentApprovalRequest): Promise<AgentApprovalDecision>;
@@ -72,7 +86,7 @@ export interface AgentSubtaskOrchestratorRequest {
 
 export interface AgentSubtaskOrchestrationResult {
   result: AgentRunResult;
-  state: AgentTaskGraphState;
+  state?: AgentTaskGraphState;
 }
 
 const ROOT_PLAN_MAX_STEPS = 6;
@@ -85,7 +99,20 @@ export async function maybeRunSubtaskOrchestration(
     return undefined;
   }
 
-  const resumedState = await tryLoadResumableState(request);
+  const resumeSelection = await trySelectResumableState(request);
+
+  if (resumeSelection.kind === "ambiguous") {
+    return {
+      result: buildResumeSelectionRequiredResult(
+        request,
+        resumeSelection.candidates,
+      ),
+    };
+  }
+
+  const resumedState = resumeSelection.kind === "selected"
+    ? resumeSelection.state
+    : undefined;
   const rootPlanResult = resumedState
     ? undefined
     : await tryRunRootPlanningPass(request);
@@ -100,9 +127,8 @@ export async function maybeRunSubtaskOrchestration(
 
   const rootChangeSet = rootPlanResult?.changeSet ??
     rootPlanResult?.workingSet.changeSet;
-  const changeSet = resumedState?.graph.changeSet
-    ? normalizeChangeSetFromGoal(resumedState.graph.changeSet, request.goal)
-    : chooseExecutableRootChangeSet(
+  const changeSet = resumedState?.graph.changeSet ??
+    chooseExecutableRootChangeSet(
       request.goal,
       rootChangeSet,
       deterministicChangeSet,
@@ -112,13 +138,17 @@ export async function maybeRunSubtaskOrchestration(
     return undefined;
   }
 
+  const resolvedSubtaskBudget = resolveAgentSubtaskBudget(
+    request.promptBudget,
+    request.subtaskBudget,
+  );
   const graph = resumedState?.graph ?? buildAgentTaskGraphFromChangeSet(changeSet, {
     rootRunId: request.runId,
     rootGoal: request.goal,
-    contextBudget: getAdaptiveChildContextBudget(request.promptBudget),
+    contextBudget: resolvedSubtaskBudget.contextBudget,
     maxRootSteps: ROOT_PLAN_MAX_STEPS,
-    maxChildSteps: getAdaptiveChildStepBudget(request.promptBudget),
-    maxArtifactsPerTask: getAdaptiveArtifactsPerTask(request.promptBudget),
+    maxChildSteps: resolvedSubtaskBudget.maxSteps,
+    maxArtifactsPerTask: resolvedSubtaskBudget.maxArtifactsPerTask,
   });
   const operationsById = new Map(
     graph.operations.map((operation) => [operation.id, operation]),
@@ -160,7 +190,10 @@ export async function maybeRunSubtaskOrchestration(
     );
 
     if (dependencyInvalidation) {
-      const receipt = buildBlockedReceipt(task, dependencyInvalidation);
+      const receipt = buildBlockedAgentSubtaskReceipt(
+        task,
+        dependencyInvalidation,
+      );
       state = recordAgentSubtaskReceipt(state, receipt);
       await saveSubtaskState(request, state);
       const failureResult = buildOrchestrationFailureResult(
@@ -261,12 +294,15 @@ function shouldAttemptSubtaskOrchestration(
     return false;
   }
 
-  if (!hasResumeSignal(request.goal) && hasSingleArtifactPlanSignal(request.plan)) {
+  if (
+    !hasAgentSubtaskResumeSignal(request.goal) &&
+    hasSingleArtifactPlanSignal(request.plan)
+  ) {
     return false;
   }
 
   if (
-    !hasResumeSignal(request.goal) &&
+    !hasAgentSubtaskResumeSignal(request.goal) &&
     !hasBroadTaskSignal(request.goal) &&
     !hasBroadPlanSignal(request.plan)
   ) {
@@ -280,11 +316,6 @@ function shouldAttemptSubtaskOrchestration(
       toolNames.has("workspace.createFile") ||
       toolNames.has("workspace.renameFile") ||
       toolNames.has("workspace.deleteFile"));
-}
-
-function hasResumeSignal(goal: string): boolean {
-  return /\b(resume|continue|retomar|continuar|onde paramos|where were we)\b/i
-    .test(goal);
 }
 
 export function hasBroadTaskSignal(goal: string): boolean {
@@ -720,117 +751,6 @@ function getCompletedReceipt(
   );
 }
 
-async function validateCompletedReceiptFreshness(
-  request: AgentSubtaskOrchestratorRequest,
-  receipt: AgentSubtaskReceipt,
-): Promise<string[]> {
-  const issues: string[] = [];
-
-  for (const [path, expectedSha] of Object.entries(getReceiptAfterShas(receipt))) {
-    const currentSha = await readCurrentSha(request, path);
-
-    if (!currentSha) {
-      issues.push(`Could not revalidate completed receipt for ${path}.`);
-    } else if (currentSha !== expectedSha) {
-      issues.push(
-        `${path} changed after ${receipt.taskId}; expected ${expectedSha}, found ${currentSha}.`,
-      );
-    }
-  }
-
-  return issues;
-}
-
-async function validateDependencyReceipts(
-  request: AgentSubtaskOrchestratorRequest,
-  task: AgentSubtask,
-  receipts: AgentSubtaskReceipt[],
-): Promise<
-  | {
-      status: "blocked" | "stale";
-      issues: string[];
-    }
-  | undefined
-> {
-  const issues: string[] = [];
-
-  for (const dependencyId of task.dependencyIds) {
-    const receipt = receipts.find((item) => item.taskId === dependencyId);
-
-    if (!receipt) {
-      issues.push(`Missing dependency receipt: ${dependencyId}.`);
-      continue;
-    }
-
-    if (receipt.status !== "completed") {
-      issues.push(`Dependency ${dependencyId} is ${receipt.status}.`);
-      continue;
-    }
-
-    for (const [path, expectedSha] of Object.entries(getReceiptAfterShas(receipt))) {
-      const currentSha = await readCurrentSha(request, path);
-
-      if (!currentSha) {
-        issues.push(`Could not revalidate ${path} for ${dependencyId}.`);
-      } else if (currentSha !== expectedSha) {
-        return {
-          status: "stale",
-          issues: [
-            `${path} changed after ${dependencyId}; expected ${expectedSha}, found ${currentSha}.`,
-          ],
-        };
-      }
-    }
-  }
-
-  return issues.length
-    ? {
-        status: "blocked",
-        issues,
-      }
-    : undefined;
-}
-
-async function readCurrentSha(
-  request: AgentSubtaskOrchestratorRequest,
-  path: string,
-): Promise<string | undefined> {
-  if (!request.tools.get("workspace.readFile")) {
-    return undefined;
-  }
-
-  try {
-    const result = await request.tools.execute(
-      "workspace.readFile",
-      {
-        path,
-        maxChars: 1_000,
-      },
-      {
-        runId: request.runId,
-        signal: request.signal,
-      },
-    );
-
-    return getString(result.metadata?.sha256);
-  } catch {
-    return undefined;
-  }
-}
-
-function getReceiptAfterShas(
-  receipt: AgentSubtaskReceipt,
-): Record<string, string> {
-  const afterShas = Object.fromEntries(
-    Object.entries(receipt.fileShas)
-      .flatMap(([path, sha]) => sha.after ? [[path, sha.after]] : []),
-  );
-
-  return Object.keys(afterShas).length
-    ? afterShas
-    : receipt.resultingSha256;
-}
-
 function mergeSubtaskResult(
   previous: AgentRunResult,
   next: AgentRunResult,
@@ -860,32 +780,6 @@ function withAggregateContent(
   return {
     ...result,
     content,
-  };
-}
-
-function buildBlockedReceipt(
-  task: AgentSubtask,
-  invalidation: {
-    status: "blocked" | "stale";
-    issues: string[];
-  },
-): AgentSubtaskReceipt {
-  return {
-    taskId: task.id,
-    status: invalidation.status,
-    summary: invalidation.issues.join(" "),
-    changedFiles: [],
-    fileShas: {},
-    resultingSha256: {},
-    exportedContracts: [],
-    acceptance: invalidation.issues.map((issue) => ({
-      criterion: "Dependency readiness",
-      status: "failed",
-      evidence: issue,
-    })),
-    unresolvedIssues: invalidation.issues,
-    undoActions: [],
-    completedAt: new Date().toISOString(),
   };
 }
 
@@ -941,7 +835,10 @@ async function buildReceipt(
   operationsById: Map<string, PlannedOperation>,
   verification?: AgentVerificationReport,
 ): Promise<AgentSubtaskReceipt> {
-  const resultWithCurrentSha = await refreshChangedFileSha(request, result);
+  const resultWithCurrentSha = await refreshAgentSubtaskResultFileShas(
+    request,
+    result,
+  );
   const assessment = assessAgentSubtaskCompletion({
     task,
     operationsById,
@@ -955,34 +852,6 @@ async function buildReceipt(
     assessment,
     verification,
   });
-}
-
-async function refreshChangedFileSha(
-  request: AgentSubtaskOrchestratorRequest,
-  result: AgentRunResult,
-): Promise<AgentRunResult> {
-  if (!request.tools.get("workspace.readFile")) {
-    return result;
-  }
-
-  const files = await Promise.all(
-    result.workingSet.files.map(async (file) => {
-      if (file.operation === "read" || file.operation === "deleted") {
-        return file;
-      }
-
-      const sha256 = await readCurrentSha(request, file.path);
-      return sha256 ? { ...file, sha256 } : file;
-    }),
-  );
-
-  return {
-    ...result,
-    workingSet: {
-      ...result.workingSet,
-      files,
-    },
-  };
 }
 
 function formatAggregateFailureFromReceipt(
@@ -1021,9 +890,6 @@ function getObject(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function getString(value: unknown): string | undefined {
-  return typeof value === "string" && value ? value : undefined;
-}
 
 function throwIfCanceled(signal: AbortSignal): void {
   if (signal.aborted) {
@@ -1052,31 +918,61 @@ async function publishSubtaskActivity(
   });
 }
 
-async function tryLoadResumableState(
+async function trySelectResumableState(
   request: AgentSubtaskOrchestratorRequest,
-): Promise<AgentTaskGraphState | undefined> {
-  if (!request.subtaskStateStore || !hasResumeSignal(request.goal)) {
-    return undefined;
+): Promise<AgentSubtaskResumeSelection> {
+  if (
+    !request.subtaskStateStore ||
+    !hasAgentSubtaskResumeSignal(request.goal)
+  ) {
+    return {
+      kind: "none",
+      candidates: [],
+    };
   }
 
-  const state = await request.subtaskStateStore.loadLatest();
+  const selection = request.resumeSelection ??
+    selectAgentSubtaskResumeState(
+      await request.subtaskStateStore.loadResumableStates(),
+      request.goal,
+    );
 
-  if (!state || state.status === "completed") {
-    return undefined;
+  if (selection.kind === "ambiguous") {
+    const now = new Date().toISOString();
+    await request.onActivity({
+      id: `${request.runId}-subtask-resume-selection`,
+      runId: request.runId,
+      kind: "planning",
+      status: "completed",
+      label: "Retomada precisa de sele\u00e7\u00e3o",
+      detail: `${selection.candidates.length} grafos incompletos correspondem ao pedido`,
+      startedAt: now,
+      completedAt: now,
+    });
+    return selection;
   }
 
+  if (selection.kind === "none") {
+    return selection;
+  }
+
+  const state = selection.state;
   await request.onActivity({
     id: `${request.runId}-subtask-resume`,
     runId: request.runId,
     kind: "planning",
     status: "completed",
     label: "Retomando grafo de subtarefas",
-    detail: `${state.receipts.length} receipt(s) carregado(s)`,
+    detail: [
+      `${state.receipts.length} receipt(s) carregado(s)`,
+      state.graph.rootGoalSummary,
+      state.graph.rootRunId,
+    ].join(" - "),
     startedAt: new Date().toISOString(),
     completedAt: new Date().toISOString(),
   });
 
-  return state;
+  return selection;
 }
 
 async function saveSubtaskState(
@@ -1111,5 +1007,46 @@ function buildResumeBaseResult(
     },
     undoPlan: state.receipts.flatMap((receipt) => receipt.undoActions),
     changeSet: state.graph.changeSet,
+  };
+}
+
+function buildResumeSelectionRequiredResult(
+  request: AgentSubtaskOrchestratorRequest,
+  candidates: AgentTaskGraphState[],
+): AgentRunResult {
+  const visibleCandidates = candidates.slice(0, 5);
+  const content = [
+    "Encontrei mais de um trabalho de subtarefas incompleto e n\u00e3o h\u00e1 evid\u00eancia suficiente para escolher com seguran\u00e7a.",
+    ...visibleCandidates.map((state) => {
+      const completed = state.receipts.filter(
+        (receipt) => receipt.status === "completed",
+      ).length;
+      return `- ${state.graph.rootRunId}: ${state.graph.rootGoalSummary} (${completed}/${state.graph.tasks.length} subtarefas conclu\u00eddas; atualizado em ${state.updatedAt})`;
+    }),
+    candidates.length > visibleCandidates.length
+      ? `- ... e mais ${candidates.length - visibleCandidates.length} candidato(s).`
+      : undefined,
+    "Para retomar, informe o runId ou cite um arquivo/objetivo espec\u00edfico desse trabalho.",
+  ].filter((value): value is string => Boolean(value)).join("\n");
+
+  return {
+    runId: request.runId,
+    status: "completed",
+    content,
+    steps: [],
+    workingSet: {
+      files: [],
+      navBrainQueries: [],
+      git: {
+        statusRead: false,
+        diffRead: false,
+      },
+      diagnostics: {
+        read: false,
+        count: 0,
+      },
+      commands: [],
+    },
+    undoPlan: [],
   };
 }

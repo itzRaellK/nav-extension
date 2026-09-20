@@ -31,6 +31,7 @@ import { buildToolShapeCardsForDescriptors } from "./agentToolShapeCards";
 export class NativeAgentTurnDriver implements AgentTurnDriver {
   private fallbackOnly = false;
   private readonly pendingDecisions: AgentDecision[] = [];
+  private readonly reasoningContentByCallId = new Map<string, string>();
   private readonly fallback: AgentTurnDriver;
 
   constructor(
@@ -59,7 +60,11 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
 
     try {
       const response = await this.provider.chat({
-        messages: buildNativeAgentMessages(request, this.promptBudgetOptions),
+        messages: buildNativeAgentMessages(
+          request,
+          this.promptBudgetOptions,
+          this.reasoningContentByCallId,
+        ),
         tools: request.tools.map((tool) => ({
           name: tool.name,
           description: tool.description,
@@ -70,7 +75,22 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
         signal: request.signal,
       });
 
+      if (response.reasoningContent !== undefined) {
+        for (const toolCall of response.toolCalls ?? []) {
+          this.reasoningContentByCallId.set(
+            getReasoningContentKey(request.runId, toolCall.id),
+            response.reasoningContent,
+          );
+        }
+      }
+
       const interpreted = interpretNativeAgentResponse(response, request.tools);
+      if (response.toolCalls?.length) {
+        preserveNativeReplay(interpreted.decision, response);
+        for (const pendingDecision of interpreted.pendingDecisions) {
+          preserveNativeReplay(pendingDecision, response);
+        }
+      }
       this.pendingDecisions.push(...interpreted.pendingDecisions);
       return interpreted.decision;
     } catch (error) {
@@ -88,6 +108,38 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
   }
 }
 
+interface NativeReplayMetadata {
+  assistantContent: string;
+  reasoningContent?: string;
+}
+
+const nativeReplayMetadata = Symbol("nav.nativeReplayMetadata");
+
+type NativeReplayDecision = Extract<AgentDecision, { type: "tool" }> & {
+  [nativeReplayMetadata]?: NativeReplayMetadata;
+};
+
+function preserveNativeReplay(
+  decision: AgentDecision,
+  response: { content: string; reasoningContent?: string },
+): void {
+  if (decision.type !== "tool") {
+    return;
+  }
+
+  Object.defineProperty(decision, nativeReplayMetadata, {
+    configurable: false,
+    enumerable: false,
+    writable: false,
+    value: {
+      assistantContent: response.content,
+      ...(response.reasoningContent !== undefined
+        ? { reasoningContent: response.reasoningContent }
+        : {}),
+    },
+  });
+}
+
 export function createAgentTurnDriver(
   provider: AIProvider,
   promptBudgetOptions: AgentPromptBudgetOptions = {},
@@ -100,6 +152,7 @@ export function createAgentTurnDriver(
 export function buildNativeAgentMessages(
   request: AgentTurnRequest,
   promptBudgetOptions: AgentPromptBudgetOptions = {},
+  reasoningContentByCallId: ReadonlyMap<string, string> = new Map(),
 ): AIMessage[] {
   const budget = createAgentPromptBudget(promptBudgetOptions);
   const hasWriteTool = request.tools.some((tool) => tool.risk === "write");
@@ -157,7 +210,12 @@ export function buildNativeAgentMessages(
   }
 
   for (const step of memory.recentSteps) {
-    appendNativeStep(messages, request.runId, step);
+    appendNativeStep(
+      messages,
+      request.runId,
+      step,
+      reasoningContentByCallId,
+    );
   }
 
   console.info(
@@ -171,6 +229,7 @@ function appendNativeStep(
   messages: AIMessage[],
   runId: string,
   step: AgentStep,
+  reasoningContentByCallId: ReadonlyMap<string, string>,
 ): void {
   if (step.decision.type !== "tool") {
     return;
@@ -183,9 +242,12 @@ function appendNativeStep(
     name: step.decision.name,
     input,
   };
+  const replay = (step.decision as NativeReplayDecision)[nativeReplayMetadata];
   messages.push({
     role: "assistant",
-    content: "",
+    content: replay?.assistantContent ?? "",
+    reasoningContent: replay?.reasoningContent ??
+      reasoningContentByCallId.get(getReasoningContentKey(runId, callId)),
     toolCalls: [toolCall],
   });
 
@@ -204,6 +266,10 @@ function appendNativeStep(
       ),
     });
   }
+}
+
+function getReasoningContentKey(runId: string, callId: string): string {
+  return `${runId}:${callId}`;
 }
 
 function getObjectInput(input: unknown): Record<string, unknown> {

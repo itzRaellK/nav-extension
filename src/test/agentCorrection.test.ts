@@ -28,6 +28,17 @@ suite("Agent correction", () => {
     const original = createRunResult("run-1", "Original done.", [
       "src/app.ts",
     ]);
+    original.changeSet = {
+      id: "cs-original",
+      summary: "Update the app.",
+      operations: [{
+        kind: "edit",
+        path: "src/app.ts",
+        reason: "Implement the requested change.",
+      }],
+      verification: [],
+    };
+    original.workingSet.changeSet = original.changeSet;
     const correction = createRunResult("run-1-correction-1", "Fixed.", [
       "src/app.ts",
       "src/extra.ts",
@@ -57,6 +68,8 @@ suite("Agent correction", () => {
       merged.workingSet.files.map((file) => file.path).sort(),
       ["src/app.ts", "src/extra.ts"],
     );
+    assert.strictEqual(merged.changeSet?.id, "cs-original");
+    assert.strictEqual(merged.workingSet.changeSet?.id, "cs-original");
   });
 
   test("merging a companion read preserves the earlier mutation and refreshes its SHA", () => {

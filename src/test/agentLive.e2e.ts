@@ -303,6 +303,7 @@ suite("Live agent loop", () => {
             contextWindow: liveProfile.contextWindow,
             maxOutputTokens: liveProfile.maxTokens,
           },
+          subtaskBudget: liveProfile.agentSubtaskBudget,
           verifierPolicy: {
             includeGitDiff: true,
             includeDiagnostics: true,
@@ -475,6 +476,7 @@ suite("Live agent loop", () => {
             contextWindow: liveProfile.contextWindow,
             maxOutputTokens: liveProfile.maxTokens,
           },
+          subtaskBudget: liveProfile.agentSubtaskBudget,
           verifierPolicy: {
             includeGitDiff: true,
             includeDiagnostics: true,

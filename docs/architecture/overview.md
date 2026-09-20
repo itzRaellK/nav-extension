@@ -1,7 +1,7 @@
 # Nav Architecture
 
 Status: active
-Updated: 2026-09-17
+Updated: 2026-09-19
 
 ## Purpose
 
@@ -148,6 +148,7 @@ Model profiles remain provider-agnostic. A profile may point to a local Ollama m
 - `contextWindow`: Nav's prompt and working-memory budget for the model.
 - `maxTokens`: output token limit sent to the provider.
 - `timeoutMs`: request timeout, edited in the UI as seconds.
+- `agentSubtaskBudget`: optional child-agent overrides for context, output, steps and artifacts per task; omitted fields keep adaptive defaults and cannot exceed the executor profile.
 - `requestOptions`: raw JSON merged into provider-specific request options, such as Ollama `num_ctx`/`keep_alive`/`think` or OpenAI-compatible `temperature`/`top_p`.
 
 This keeps Bring Your Own Key cloud providers such as DeepSeek, Qwen/DashScope and OpenAI-compatible gateways on the same route as other model resources. Secrets stay in VS Code Secret Storage; endpoint and routing metadata stay in `nav.models`.
@@ -157,6 +158,7 @@ This keeps Bring Your Own Key cloud providers such as DeepSeek, Qwen/DashScope a
 - [`agent-runtime.md`](agent-runtime.md): concrete agent loop, tools, safety and validation.
 - [`subtask-orchestration.md`](subtask-orchestration.md): graph decomposition, child execution, receipt aggregation and pending validation.
 - [`context-pipeline.md`](context-pipeline.md): context condensation, NavBrain references and continuity.
+- [`epistemic-memory.md`](epistemic-memory.md): accepted conceptual architecture for NavNeuron, provenance, validity, evidence lifetime, WorkingSet and PromptProjection; not yet implemented.
 - [`../product/vision.md`](../product/vision.md): product direction.
 - [`../product/decisions.md`](../product/decisions.md): durable decisions.
 - [`../product/roadmap-to-codex-like.md`](../product/roadmap-to-codex-like.md): closed checklist to finish the foundation.
@@ -167,6 +169,7 @@ This keeps Bring Your Own Key cloud providers such as DeepSeek, Qwen/DashScope a
 - Intent is resolved before routing.
 - Tools are registered and executed inside the Extension Host, never directly by the model.
 - NavBrain provides verifiable workspace references, not universal truth.
+- NavNeuron is the accepted future activation/validity/lifetime boundary inside the NavBrain subsystem; it is not an oracle, executor or implemented capability yet.
 - Context condensation is optional, role-based and skipped when it has no value.
 - Agent validation is a runtime concern, not a prompt convention.
 - Broad work is decomposed by Nav; compact models are not expected to plan, retain and execute an entire repository change in one inference loop.

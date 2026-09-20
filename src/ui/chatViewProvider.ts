@@ -4,6 +4,7 @@ import { renderChatInput } from "./components/chatInput";
 import { renderChatActivityDock } from "./components/chatActivityDock";
 import { renderSettingsHub } from "./components/settingsHub";
 import { renderChatInputScript } from "./scripts/chatInputScript";
+import { formatDurationMs } from "./scripts/activityTiming";
 import { SecretStorage } from "../core/secretStorage";
 import { AIMessage, isAIProviderError } from "../providers/aiProvider";
 import {
@@ -1370,6 +1371,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             contextWindow: route.profile.contextWindow,
             maxOutputTokens: route.profile.maxTokens,
           },
+          subtaskBudget: route.profile.agentSubtaskBudget,
           roleLabels: {
             executor: route.profile.label,
             planner: options.plannerRoute?.profile.label,
@@ -2091,12 +2093,4 @@ function formatShadowResponse(
     "Abri o codigo em aba Shadow read-only. Nada foi aplicado no workspace.",
     files ? `Arquivos shadow:\n${files}` : undefined,
   ].filter((value): value is string => Boolean(value)).join("\n\n");
-}
-
-function formatDurationMs(durationMs: number): string {
-  if (durationMs < 1_000) {
-    return `${durationMs}ms`;
-  }
-
-  return `${(durationMs / 1_000).toFixed(1)}s`;
 }

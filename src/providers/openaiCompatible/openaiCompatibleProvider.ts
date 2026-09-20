@@ -23,7 +23,7 @@ export class OpenAICompatibleProvider implements AIProvider {
     nativeTools: true,
     streaming: false,
     structuredOutput: false,
-    usageMetrics: false,
+    usageMetrics: true,
     warmup: false,
     cancellation: true,
   } as const;
@@ -93,6 +93,7 @@ export class OpenAICompatibleProvider implements AIProvider {
       request.allowEmptyResponse
     ) {
       return {
+        ...response,
         content: "OK",
       };
     }

@@ -1073,6 +1073,7 @@ suite("Agent runtime", () => {
     const provider = new NativeQueuedProvider([
       {
         content: "",
+        reasoningContent: "transport-only reasoning",
         toolCalls: [
           {
             id: "call-read-router",
@@ -1113,10 +1114,56 @@ suite("Agent runtime", () => {
       "call-read-router",
     );
     assert.strictEqual(
+      provider.requests[1].messages[2].reasoningContent,
+      "transport-only reasoning",
+    );
+    assert.strictEqual(
       provider.requests[1].messages[3].toolCallId,
       "call-read-router",
     );
     assert.match(provider.requests[1].messages[3].content, /Observed/);
+  });
+
+  test("preserves native reasoning when a provider tool call omits its id", async () => {
+    const provider = new NativeQueuedProvider([
+      {
+        content: "I will inspect the workspace.",
+        reasoningContent: "transport reasoning without a stable call id",
+        toolCalls: [
+          {
+            id: undefined as unknown as string,
+            name: "workspace.echo",
+            input: { path: "src/router.ts" },
+          },
+        ],
+      },
+      {
+        content: "The workspace was inspected.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      createAgentTurnDriver(provider),
+      new AgentToolRegistry([createEchoTool([])]),
+    );
+
+    const result = await runtime.run({
+      runId: "native-missing-call-id",
+      goal: "Inspect the workspace",
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(
+      provider.requests[1].messages[2].reasoningContent,
+      "transport reasoning without a stable call id",
+    );
+    assert.strictEqual(
+      provider.requests[1].messages[2].content,
+      "I will inspect the workspace.",
+    );
+    assert.strictEqual(
+      provider.requests[1].messages[2].toolCalls?.[0].id,
+      "native-missing-call-id-tool-0",
+    );
   });
 
   test("queues multiple native tool calls and executes them one per step", async () => {
@@ -1124,6 +1171,7 @@ suite("Agent runtime", () => {
     const provider = new NativeQueuedProvider([
       {
         content: "",
+        reasoningContent: "shared batch reasoning",
         toolCalls: [
           {
             id: "call-first",
@@ -1167,6 +1215,14 @@ suite("Agent runtime", () => {
     assert.deepStrictEqual(
       provider.requests[1].messages.map((message) => message.role),
       ["system", "user", "assistant", "tool", "assistant", "tool"],
+    );
+    assert.strictEqual(
+      provider.requests[1].messages[2].reasoningContent,
+      "shared batch reasoning",
+    );
+    assert.strictEqual(
+      provider.requests[1].messages[4].reasoningContent,
+      "shared batch reasoning",
     );
   });
 

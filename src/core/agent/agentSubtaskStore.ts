@@ -16,6 +16,13 @@ export interface AgentSubtaskStateHost {
   createDirectory(uri: vscode.Uri): Promise<void>;
 }
 
+export interface AgentSubtaskStateRepository {
+  loadLatest(): Promise<AgentTaskGraphState | undefined>;
+  loadRun(runId: string): Promise<AgentTaskGraphState | undefined>;
+  loadResumableStates(): Promise<AgentTaskGraphState[]>;
+  saveState(state: AgentTaskGraphState): Promise<void>;
+}
+
 export class AgentSubtaskStateStore {
   constructor(
     private readonly storageUri: vscode.Uri,
@@ -34,6 +41,16 @@ export class AgentSubtaskStateStore {
     const snapshot = await this.load();
 
     return snapshot.states.find((state) => state.graph.rootRunId === runId);
+  }
+
+  async loadResumableStates(): Promise<AgentTaskGraphState[]> {
+    const snapshot = await this.load();
+
+    return snapshot.states
+      .filter((state) => state.status !== "completed")
+      .sort((left, right) =>
+        toTimestamp(right.updatedAt) - toTimestamp(left.updatedAt)
+      );
   }
 
   async saveState(state: AgentTaskGraphState): Promise<void> {
@@ -116,4 +133,10 @@ function isAgentTaskGraphState(value: unknown): value is AgentTaskGraphState {
     Boolean((value as AgentTaskGraphState).graph) &&
     Array.isArray((value as AgentTaskGraphState).receipts) &&
     typeof (value as AgentTaskGraphState).updatedAt === "string";
+}
+
+function toTimestamp(value: string): number {
+  const timestamp = Date.parse(value);
+
+  return Number.isFinite(timestamp) ? timestamp : 0;
 }

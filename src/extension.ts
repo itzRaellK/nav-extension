@@ -18,8 +18,20 @@ import { AIChatRequest } from "./providers/aiProvider";
 import { resolveProviderApiKey } from "./core/providerApiKeys";
 import { ShadowDocumentProvider } from "./core/shadow/shadowDocumentProvider";
 import { getConfiguredModelProfiles } from "./core/userModelSettings";
+import {
+  disposeNavBrainSourceChangeEvents,
+  NavBrainSourceChangeEvent,
+  onDidReconcileNavBrainSources,
+} from "./core/navBrain/navBrainSourceEvents";
 
-export function activate(context: vscode.ExtensionContext) {
+export interface NavExtensionApi {
+  schemaVersion: 1;
+  navBrain: {
+    onDidReconcileSources: vscode.Event<NavBrainSourceChangeEvent>;
+  };
+}
+
+export function activate(context: vscode.ExtensionContext): NavExtensionApi {
   console.log("Nav is now active!");
 
   const secretStorage = new SecretStorage(context.secrets);
@@ -62,6 +74,9 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push({
     dispose: () => NavBrainStore.clearMemoryCache(),
   });
+  context.subscriptions.push({
+    dispose: disposeNavBrainSourceChangeEvents,
+  });
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
@@ -69,6 +84,13 @@ export function activate(context: vscode.ExtensionContext) {
       chatViewProvider,
     ),
   );
+
+  return {
+    schemaVersion: 1,
+    navBrain: {
+      onDidReconcileSources: onDidReconcileNavBrainSources,
+    },
+  };
 }
 
 export function deactivate() {}

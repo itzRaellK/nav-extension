@@ -1,14 +1,21 @@
 import * as vscode from "vscode";
+import { randomUUID } from 'crypto';
 import {
   NavBrainIndex,
   NavBrainVectorIndex,
   NavBrainVectorManifest,
+  NavBrainSourceManifest,
 } from "./navBrainTypes";
-import { isNavBrainVectorIndexCurrent } from "./navBrainVectorState";
+import {
+  isNavBrainVectorIndexCurrent,
+  NavBrainVectorIdentity,
+} from "./navBrainVectorState";
+import { getNavBrainReconciliationTracker } from './navBrainReconciliationState';
 
 const INDEX_FILE_NAME = "navbrain-index.json";
 const VECTOR_MANIFEST_FILE_NAME = "navbrain-vectors.json";
 const VECTOR_FILE_NAME = "navbrain-vectors.bin";
+const SOURCE_MANIFEST_FILE_NAME = 'navbrain-sources.json';
 export const NAV_BRAIN_CACHE_TTL_MS = 10 * 60 * 1_000;
 
 interface NavBrainMemoryCacheEntry {
@@ -22,6 +29,7 @@ interface NavBrainMemoryCacheEntry {
 }
 
 export class NavBrainStore {
+  private static readonly mutationQueues = new Map<string, Promise<void>>();
   private static readonly memoryCache = new Map<
     string,
     NavBrainMemoryCacheEntry
@@ -31,6 +39,60 @@ export class NavBrainStore {
     private readonly storageUri: vscode.Uri,
     private readonly cacheTtlMs = getNavBrainCacheTtlMs(),
   ) {}
+
+  get reconciliation() {
+    return getNavBrainReconciliationTracker(this.storageUri.toString());
+  }
+
+  // Unlike retrieval's best-effort load, verification must not hide read/parse errors.
+  async loadForReconciliation(): Promise<NavBrainIndex | undefined> {
+    const index = await this.readJson<NavBrainIndex>(this.getIndexUri());
+    if (index !== undefined && (!index || index.schemaVersion !== 1 || !Array.isArray(index.chunks) ||
+      typeof index.workspaceName !== 'string' || typeof index.indexedAt !== 'string')) {
+      throw new Error('Invalid NavBrain index; reconciliation was not completed.');
+    }
+    return index;
+  }
+
+  async loadSourceManifest(): Promise<NavBrainSourceManifest | undefined> {
+    const manifest = await this.readJson<NavBrainSourceManifest>(
+      vscode.Uri.joinPath(this.storageUri, SOURCE_MANIFEST_FILE_NAME),
+    );
+    if (manifest !== undefined && (!manifest || manifest.schemaVersion !== 1 ||
+      typeof manifest.scopeVersion !== 'string' ||
+      typeof manifest.sourceSetFingerprint !== 'string' ||
+      typeof manifest.indexFingerprint !== 'string' || !Array.isArray(manifest.sources) ||
+      !manifest.sources.every((source) => typeof source.uri === 'string' &&
+        typeof source.relativePath === 'string' && typeof source.sourceVersion === 'string'))) {
+      throw new Error('Invalid NavBrain source manifest; reconciliation was not completed.');
+    }
+    return manifest;
+  }
+
+  async commitReconciliation(
+    generation: number,
+    index: NavBrainIndex | undefined,
+    manifest: NavBrainSourceManifest,
+  ): Promise<boolean> {
+    return this.withMutation(async () => {
+      if (this.reconciliation.generation !== generation) {
+        return false;
+      }
+      if (index) {
+        await this.writeIndex(index);
+      }
+      if (this.reconciliation.generation !== generation) {
+        return false;
+      }
+      const previous = await this.loadSourceManifest();
+      if (JSON.stringify(previous) !== JSON.stringify(manifest)) {
+        await this.writeJsonAtomically(
+          vscode.Uri.joinPath(this.storageUri, SOURCE_MANIFEST_FILE_NAME), manifest,
+        );
+      }
+      return this.reconciliation.generation === generation;
+    });
+  }
 
   async load(): Promise<NavBrainIndex | undefined> {
     const cache = this.getCacheEntry();
@@ -63,26 +125,8 @@ export class NavBrainStore {
   }
 
   async save(index: NavBrainIndex): Promise<void> {
-    await vscode.workspace.fs.createDirectory(this.storageUri);
-    const cache = this.getCacheEntry();
-    cache.indexRevision += 1;
-    cache.index = index;
-    cache.indexLoaded = true;
-    this.touchCache(cache);
-
-    try {
-      await vscode.workspace.fs.writeFile(
-        this.getIndexUri(),
-        Buffer.from(JSON.stringify(index, null, 2), "utf8"),
-      );
-    } catch (error) {
-      cache.indexRevision += 1;
-      cache.index = undefined;
-      cache.indexLoaded = false;
-      throw error;
-    }
-
-    await this.invalidateVectors();
+    this.reconciliation.markDirty();
+    await this.withMutation(() => this.writeIndex(index));
   }
 
   async loadVectors(): Promise<NavBrainVectorIndex | undefined> {
@@ -106,6 +150,9 @@ export class NavBrainStore {
       const manifest = JSON.parse(
         Buffer.from(manifestContent).toString("utf8"),
       ) as NavBrainVectorManifest;
+      if (!isValidVectorManifest(manifest)) {
+        throw new Error("Invalid NavBrain vector manifest.");
+      }
       const expectedLength = manifest.chunkIds.length * manifest.dimension;
 
       if (vectorContent.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0) {
@@ -183,24 +230,22 @@ export class NavBrainStore {
   }
 
   async clear(): Promise<void> {
-    NavBrainStore.clearMemoryCache(this.storageUri);
-
-    try {
-      await vscode.workspace.fs.delete(this.storageUri, {
-        recursive: true,
-        useTrash: false,
-      });
-    } catch (error) {
-      if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") {
-        return;
+    this.reconciliation.markDirty();
+    await this.withMutation(async () => {
+      NavBrainStore.clearMemoryCache(this.storageUri);
+      try {
+        await vscode.workspace.fs.delete(this.storageUri, { recursive: true, useTrash: false });
+      } catch (error) {
+        if (!(error instanceof vscode.FileSystemError && error.code === 'FileNotFound')) {
+          throw error;
+        }
       }
-
-      throw error;
-    }
+    });
   }
 
   async getVectorState(
     index?: NavBrainIndex,
+    identity?: NavBrainVectorIdentity,
   ): Promise<"missing" | "readable" | "stale" | "unreadable"> {
     const hasFiles = await this.hasVectorFiles();
 
@@ -214,7 +259,7 @@ export class NavBrainStore {
       return "unreadable";
     }
 
-    return index && !isNavBrainVectorIndexCurrent(index, vectorIndex)
+    return index && !isNavBrainVectorIndexCurrent(index, vectorIndex, identity)
       ? "stale"
       : "readable";
   }
@@ -286,6 +331,55 @@ export class NavBrainStore {
     }
   }
 
+  private async withMutation<T>(operation: () => Promise<T>): Promise<T> {
+    const key = this.storageUri.toString();
+    const previous = NavBrainStore.mutationQueues.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => { release = resolve; });
+    NavBrainStore.mutationQueues.set(key, current);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (NavBrainStore.mutationQueues.get(key) === current) {
+        NavBrainStore.mutationQueues.delete(key);
+      }
+    }
+  }
+
+  private async writeIndex(index: NavBrainIndex): Promise<void> {
+    await this.writeJsonAtomically(this.getIndexUri(), index);
+    const cache = this.getCacheEntry();
+    cache.indexRevision += 1;
+    cache.index = index;
+    cache.indexLoaded = true;
+    this.touchCache(cache);
+  }
+
+  protected async writeJsonAtomically(uri: vscode.Uri, value: unknown): Promise<void> {
+    await vscode.workspace.fs.createDirectory(this.storageUri);
+    const temporary = uri.with({ path: `${uri.path}.${randomUUID()}.tmp` });
+    try {
+      await vscode.workspace.fs.writeFile(temporary, Buffer.from(JSON.stringify(value, null, 2), 'utf8'));
+      await vscode.workspace.fs.rename(temporary, uri, { overwrite: true });
+    } finally {
+      await this.deleteIfExists(temporary);
+    }
+  }
+
+  private async readJson<T>(uri: vscode.Uri): Promise<T | undefined> {
+    try {
+      const bytes = await vscode.workspace.fs.readFile(uri);
+      return JSON.parse(Buffer.from(bytes).toString('utf8')) as T;
+    } catch (error) {
+      if (error instanceof vscode.FileSystemError && error.code === 'FileNotFound') {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
   private getIndexUri(): vscode.Uri {
     return vscode.Uri.joinPath(this.storageUri, INDEX_FILE_NAME);
   }
@@ -297,6 +391,35 @@ export class NavBrainStore {
   private getVectorUri(): vscode.Uri {
     return vscode.Uri.joinPath(this.storageUri, VECTOR_FILE_NAME);
   }
+}
+
+function isValidVectorManifest(value: unknown): value is NavBrainVectorManifest {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const manifest = value as Record<string, unknown>;
+  const chunkIds = manifest.chunkIds;
+  const commonValid =
+    (manifest.schemaVersion === 1 || manifest.schemaVersion === 2) &&
+    typeof manifest.indexedAt === "string" &&
+    typeof manifest.embeddingProvider === "string" &&
+    typeof manifest.embeddingModel === "string" &&
+    typeof manifest.dimension === "number" &&
+    Number.isInteger(manifest.dimension) &&
+    manifest.dimension > 0 &&
+    Array.isArray(chunkIds) &&
+    chunkIds.every((id) => typeof id === "string");
+  if (!commonValid) {
+    return false;
+  }
+  if (manifest.schemaVersion === 1) {
+    return true;
+  }
+  const inputHashes = manifest.embeddingInputHashes;
+  return typeof manifest.embeddingTemplateVersion === "string" &&
+    Array.isArray(inputHashes) &&
+    inputHashes.length === chunkIds.length &&
+    inputHashes.every((hash) => typeof hash === "string");
 }
 
 function getNavBrainCacheTtlMs(): number {

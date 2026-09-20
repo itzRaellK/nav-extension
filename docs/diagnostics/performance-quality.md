@@ -1,7 +1,7 @@
 # Performance And Quality Diagnostic
 
 Status: diagnostic
-Updated: 2026-09-18
+Updated: 2026-09-19
 
 ## Purpose
 
@@ -19,7 +19,7 @@ Keep the performance and quality principles for Nav without duplicating the prod
 
 ## Evaluation Protocol
 
-Current priority: reproduce an observed failure, identify the first deviation supported by evidence, add regression coverage, fix that cause and repeat the scenario. Selective-context experiments remain a [future proposal](../arquitetura-e-evolucao.md); one successful run is not a stable reliability baseline.
+Observed failures were reproduced, corrected and repeated until a bounded [formal reliability reference](#formal-reliability-reference) could be recorded. The [selective-context protocol](selective-context-experiment.md) now fixes tasks, repetitions, acceptance limits and stop rules. Provider-call and read telemetry required before the variants is implemented; the current priority is to version fixtures and implement A/B/C only in the experimental runner. No comparison has started.
 
 Keep evaluation methods here and results in the existing diagnostic reports. For each investigation, record problem, evidence, cause, correction, regression coverage, rerun result and remaining limitations. Distinguish these validation layers:
 
@@ -41,6 +41,19 @@ Raw artifacts under `artifacts/` are local and ignored by Git. A documented path
 Current examples: [Aurora Coffee](deepseek-2026-09-17.md#estudo-de-caso-aurora-coffee) records reproduced failures, fixes and validation limits. The [three-run contract migration batch](deepseek-2026-09-17.md#tres-repeticoes-na-mesma-revisao-em-1809) predeclared its repetitions and acceptance criteria, checked source/build and fixture identity, and reported task acceptance separately from reviewer findings. It provides an initial repeated reference for one scenario, not general reliability, token/cost comparisons or a full interactive evaluation.
 
 The [counter correction batch and follow-up](deepseek-2026-09-17.md#correcao-localizada-do-contador-em-1809) add a localized UI defect, browser checks and positive/negative controls for the evaluator. Three attempts passed functional acceptance while exposing an operation-classification defect; after its fix, a separate rerun passed acceptance but introduced redundant code flagged by review. Preserve both outcomes: functional checks do not establish minimal mutations or absence of quality defects, and external browser validation does not prove that the agent verified the rendered UI itself.
+
+## Formal Reliability Reference
+
+Established on **2026-09-19** as the entry gate for designing the selective-context experiment:
+
+- the current checkout passes 380 deterministic tests, types, lint and build;
+- the fixed-revision four-file contract batch completed 3/3 attempts with 6/6 tests and 9/9 external checks in each;
+- the localized counter batch completed 3/3 functional attempts through two child runs, with 3/3 tests and 29/29 external browser checks in each;
+- the isolated installed-VSIX smoke completed an approved Ollama edit, receipt inspection, ProjectMemory persistence and exact undo.
+
+This reference accepts only predeclared attempts, unchanged fixture/configuration within a batch, no manual repair, preserved failures and independent acceptance evidence. It deliberately retains the counter batch's non-minimal mutations and review limitations.
+
+It does **not** establish general reliability, context-policy efficiency, token or cost improvement, DeepSeek/Ollama equivalence or an A/B/C result. The historic live batches and current checkout are different revisions. The future experiment must therefore measure Variant A again beside B and C under one fixed revision and common tasks. The detailed boundary is recorded in the [architecture and evolution plan](../arquitetura-e-evolucao.md#referência-formal-de-confiabilidade).
 
 ## Target Flows
 

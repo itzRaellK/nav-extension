@@ -1,7 +1,7 @@
 # Product Vision
 
 Status: active
-Updated: 2026-08-22
+Updated: 2026-09-19
 
 ## Purpose
 
@@ -39,7 +39,11 @@ Nav already has the core shape of this vision: provider abstraction, intent orch
 - Tool calls must be observable, cancelable and bounded.
 - Writes must be reversible.
 - Validation must become part of the agent loop, not an optional afterthought.
+- Context should be activated for the current decision, not dumped wholesale into every prompt.
+- Remembering means preserving trustworthy relationships and recoverable references; it does not require keeping the full retrieval path in working memory.
 - Documentation must support execution, not become a dumping ground.
+
+The accepted conceptual contract for these memory principles is [`../architecture/epistemic-memory.md`](../architecture/epistemic-memory.md). It is product direction, not a claim that NavNeuron or an epistemic graph is already implemented.
 
 ## Non-Goals
 

@@ -1,4 +1,5 @@
 import { extractWorkspaceDropValues } from "./workspaceDrop";
+import { createActivityTimer, formatDurationMs } from "./activityTiming";
 
 export function renderChatInputScript(): string {
   return `
@@ -564,6 +565,13 @@ export function renderChatInputScript(): string {
                 summary.textContent = 'Iniciando…';
                 heading.append(title, summary);
 
+                const duration = document.createElement('span');
+                duration.className = 'chat-activity__duration';
+                duration.setAttribute('role', 'timer');
+                duration.setAttribute('aria-live', 'off');
+                duration.title = 'Tempo total decorrido, incluindo esperas';
+                heading.append(duration);
+
                 const chevron = document.createElement('span');
                 chevron.className = 'codicon codicon-chevron-up chat-activity__chevron';
                 header.append(headerIcon, heading, chevron);
@@ -599,7 +607,15 @@ export function renderChatInputScript(): string {
                     history: undefined,
                     historyCard: undefined,
                     status: 'running',
-                    startedAt: performance.now()
+                    previousMessage: messagesContainer.lastElementChild,
+                    timer: createActivityTimer(
+                        (elapsedMs) => { duration.textContent = formatDurationMs(elapsedMs); },
+                        {
+                            now: () => performance.now(),
+                            setInterval: (callback, ms) => window.setInterval(callback, ms),
+                            clearInterval: (id) => window.clearInterval(id)
+                        }
+                    )
                 };
                 activityRuns.set(runId, run);
                 hideBootScreen();
@@ -761,15 +777,9 @@ export function renderChatInputScript(): string {
                 }
             }
 
-            function formatDurationMs(value) {
-                if (typeof value !== 'number' || !Number.isFinite(value)) {
-                    return 'n/a';
-                }
+            const formatDurationMs = ${formatDurationMs.toString()};
 
-                return value < 1000
-                    ? Math.round(value) + ' ms'
-                    : (value / 1000).toFixed(1).replace('.0', '') + ' s';
-            }
+            const createActivityTimer = ${createActivityTimer.toString()};
 
             function getStatusLabel(status) {
                 return {
@@ -1293,15 +1303,18 @@ export function renderChatInputScript(): string {
             }
 
             function appendActivityReceipt(run, durationMs) {
-                const assistantMessages = messagesContainer.querySelectorAll(
-                    '.chat-message--assistant'
-                );
-                const assistantMessage = assistantMessages.item(
-                    assistantMessages.length - 1
-                );
-
-                if (!assistantMessage) {
-                    return;
+                let assistantMessage = messagesContainer.lastElementChild;
+                if (
+                    !assistantMessage ||
+                    assistantMessage === run.previousMessage ||
+                    !assistantMessage.classList.contains('chat-message--assistant')
+                ) {
+                    // Cancellation/failure may not produce a model response. Keep
+                    // this receipt with its own task, never a previous answer.
+                    assistantMessage = document.createElement('article');
+                    assistantMessage.className = 'chat-message chat-message--assistant';
+                    messagesContainer.append(assistantMessage);
+                    updateEmptyState();
                 }
 
                 const receipt = document.createElement('div');
@@ -1317,7 +1330,7 @@ export function renderChatInputScript(): string {
                 trigger.setAttribute('aria-expanded', 'false');
 
                 const icon = document.createElement('span');
-                icon.className = 'codicon codicon-check';
+                icon.className = 'codicon ' + getActivityRunIcon(run.status);
 
                 const label = document.createElement('span');
                 const durationLabel = formatDurationMs(durationMs);
@@ -1387,12 +1400,14 @@ export function renderChatInputScript(): string {
 
                 settleOpenActivitySteps(run, status);
                 run.status = status;
+                const durationMs = run.timer.stop();
                 run.item.className = 'chat-activity chat-activity--' + status;
                 applyRunHistoryState(run);
                 run.headerIcon.className = 'codicon chat-activity__header-icon ' +
                     getActivityRunIcon(status);
                 run.title.textContent = getActivityRunTitle(status);
                 run.summary.textContent = run.steps.size + ' etapa(s)';
+                appendActivityReceipt(run, durationMs);
 
                 for (const card of approvalCards.values()) {
                     if (card.runId === runId && !card.resolved) {
@@ -1402,10 +1417,6 @@ export function renderChatInputScript(): string {
                 }
 
                 if (status === 'completed') {
-                    const durationMs = Math.max(0, performance.now() - run.startedAt);
-                    const durationLabel = formatDurationMs(durationMs);
-                    run.summary.textContent = run.steps.size + ' etapas · ' + durationLabel;
-                    appendActivityReceipt(run, durationMs);
                     run.header.setAttribute('aria-expanded', 'false');
                     run.body.hidden = true;
                     run.item.classList.add('chat-activity--collapsed');
@@ -1646,6 +1657,9 @@ export function renderChatInputScript(): string {
 
             function replaceMessages(messages) {
                 clearTransientStatus();
+                for (const run of activityRuns.values()) {
+                    run.timer.stop();
+                }
                 messagesContainer.replaceChildren();
                 activityDock.replaceChildren();
                 activityDock.hidden = true;
@@ -1917,6 +1931,15 @@ export function renderChatInputScript(): string {
                     const actions = document.createElement('div');
                     actions.className = 'settings-card-actions';
 
+                    const testButton = document.createElement('button');
+                    testButton.type = 'button';
+                    testButton.title = 'Test model connection';
+                    testButton.setAttribute('aria-label', 'Test model connection');
+                    testButton.setAttribute('data-settings-action', 'testModels');
+                    testButton.setAttribute('data-model-id', model.id);
+                    testButton.setAttribute('data-model-provider', model.provider);
+                    testButton.innerHTML = '<span class="codicon codicon-pulse"></span>';
+
                     const editButton = document.createElement('button');
                     editButton.type = 'button';
                     editButton.title = 'Edit model';
@@ -1949,7 +1972,7 @@ export function renderChatInputScript(): string {
                     removeButton.setAttribute('data-model-provider', model.provider);
                     removeButton.innerHTML = '<span class="codicon codicon-trash"></span>';
 
-                    actions.append(toggleButton, editButton, removeButton);
+                    actions.append(testButton, toggleButton, editButton, removeButton);
                     item.append(header, meta, capabilities, actions);
                     settingsModelList.append(item);
                 }

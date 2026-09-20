@@ -11,17 +11,18 @@ import { getNavBrainWorkspaceStorage } from "../core/navBrain/navBrainWorkspaceS
 import {
   NavBrainIndex,
   NavBrainSearchResult,
-  NavBrainVectorIndex,
 } from "../core/navBrain/navBrainTypes";
 import { areNavBrainIndexesEquivalent } from "../core/navBrain/navBrainIndexUpdates";
+import {
+  buildIncrementalNavBrainVectorIndex,
+  getNavBrainVectorIdentity,
+} from "../core/navBrain/navBrainVectorBuilder";
 import {
   createNavBrainEmbeddingProvider,
   formatNavBrainEmbeddingProfile,
   getMissingEmbeddingProfileMessage,
   getNavBrainEmbeddingProfile,
-  getNavBrainEmbeddingProfileForManifest,
 } from "../core/navBrain/navBrainEmbeddingProfiles";
-import { getConfiguredModelProfiles } from "../core/userModelSettings";
 
 const EMBEDDING_BATCH_SIZE = 8;
 
@@ -128,6 +129,28 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
           return;
         }
 
+        const embeddingProfile = getNavBrainEmbeddingProfile();
+
+        if (!embeddingProfile) {
+          vscode.window.showWarningMessage(getMissingEmbeddingProfileMessage());
+          return;
+        }
+
+        if (await store.getVectorState(
+          index,
+          getNavBrainVectorIdentity(embeddingProfile),
+        ) !== "readable") {
+          const action = await vscode.window.showWarningMessage(
+            "NavBrain embeddings are stale or were built with a different embedding profile.",
+            "Build Embeddings",
+          );
+
+          if (action === "Build Embeddings") {
+            await vscode.commands.executeCommand("nav.navBrainBuildEmbeddings");
+          }
+          return;
+        }
+
         const query = await vscode.window.showInputBox({
           prompt: "Semantic Search NavBrain",
           placeHolder: "Where is provider selection handled?",
@@ -135,18 +158,6 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
         });
 
         if (!query?.trim()) {
-          return;
-        }
-
-        const embeddingProfile = getNavBrainEmbeddingProfileForManifest(
-          getConfiguredModelProfiles(),
-          vectorIndex.manifest,
-        );
-
-        if (!embeddingProfile) {
-          vscode.window.showWarningMessage(
-            "NavBrain embeddings were built with a model that is no longer configured. Add that embedding model again or rebuild embeddings with the current embedding profile.",
-          );
           return;
         }
 
@@ -178,11 +189,18 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
       const store = new NavBrainStore(workspaceStorage.storageUri);
       const index = await store.load();
       const vectorIndex = await store.loadVectors();
-      const vectorState = await store.getVectorState(index);
       const embeddingProfile = getNavBrainEmbeddingProfile();
+      const vectorState = await store.getVectorState(
+        index,
+        embeddingProfile ? getNavBrainVectorIdentity(embeddingProfile) : undefined,
+      );
+      const reconciliation = store.reconciliation.state;
+      const reconciliationLabel = reconciliation.status === 'reconciled' && reconciliation.revision
+        ? `reconciled @ ${reconciliation.revision.sourceSetFingerprint.slice(0, 12)} (scope ${reconciliation.revision.scopeVersion.slice(0, 8)}), observed ${reconciliation.revision.observedAt}`
+        : `${reconciliation.status}${reconciliation.error ? `: ${reconciliation.error}` : ''}`;
 
       if (!index) {
-        vscode.window.showInformationMessage("NavBrain has no index yet.");
+        vscode.window.showInformationMessage(`NavBrain has no index yet. Reconciliation: ${reconciliationLabel}.`);
         return;
       }
 
@@ -200,7 +218,7 @@ export function registerNavBrainCommands(context: vscode.ExtensionContext) {
             : vectorState === "unreadable"
               ? "files found but unreadable"
               : "not built"
-        }. Embedding profile: ${formatNavBrainEmbeddingProfile(embeddingProfile)}.`,
+        }. Reconciliation: ${reconciliationLabel}. Embedding profile: ${formatNavBrainEmbeddingProfile(embeddingProfile)}.`,
       );
     }),
     vscode.commands.registerCommand("nav.navBrainClearStorage", async () => {
@@ -286,68 +304,36 @@ async function buildEmbeddings(
   }
 
   const provider = createNavBrainEmbeddingProvider(embeddingProfile);
-  const vectors: number[][] = [];
+  const existingVectorIndex = await store.loadVectors();
+  let lastCompleted = 0;
 
-  await vscode.window.withProgress(
+  const build = await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
       title: "NavBrain: building embeddings...",
       cancellable: false,
     },
-    async (progress) => {
-      for (
-        let start = 0;
-        start < index.chunks.length;
-        start += EMBEDDING_BATCH_SIZE
-      ) {
-        const batch = index.chunks.slice(start, start + EMBEDDING_BATCH_SIZE);
-        const embeddings = await provider.embed(
-          batch.map(
-            (chunk) => `${chunk.relativePath}\n${getSnippet(chunk.text, 1800)}`,
-          ),
-        );
-
-        vectors.push(...embeddings);
+    async (progress) => buildIncrementalNavBrainVectorIndex({
+      index,
+      profile: embeddingProfile,
+      existing: existingVectorIndex,
+      batchSize: EMBEDDING_BATCH_SIZE,
+      embed: (inputs) => provider.embed(inputs),
+      onProgress: (state) => {
+        const newlyCompleted = Math.max(0, state.completed - lastCompleted);
+        lastCompleted = Math.max(lastCompleted, state.completed);
         progress.report({
-          message: `${Math.min(start + batch.length, index.chunkCount)}/${index.chunkCount}`,
-          increment: (batch.length / Math.max(index.chunkCount, 1)) * 100,
+          message: `${state.completed}/${state.total}; ${state.generated} generated, ${state.reused} reused`,
+          increment: (newlyCompleted / Math.max(state.total, 1)) * 100,
         });
-      }
-    },
+      },
+    }),
   );
 
-  if (!vectors.length) {
+  if (!build.vectorIndex) {
     vscode.window.showWarningMessage("NavBrain produced no embeddings.");
     return;
   }
-
-  const dimension = vectors[0].length;
-
-  if (vectors.some((vector) => vector.length !== dimension)) {
-    throw new Error(
-      "NavBrain received inconsistent embedding dimensions from the embedding provider.",
-    );
-  }
-
-  const flatVectors = new Float32Array(vectors.length * dimension);
-
-  vectors.forEach((vector, row) => {
-    flatVectors.set(vector, row * dimension);
-  });
-
-  const vectorIndex: NavBrainVectorIndex = {
-    manifest: {
-      schemaVersion: 1,
-      indexedAt: new Date().toISOString(),
-      sourceIndexIndexedAt: index.indexedAt,
-      embeddingProvider: embeddingProfile.provider,
-      embeddingModel: embeddingProfile.id,
-      endpoint: embeddingProfile.endpoint,
-      dimension,
-      chunkIds: index.chunks.map((chunk) => chunk.id),
-    },
-    vectors: flatVectors,
-  };
 
   const currentIndex = await store.load();
 
@@ -357,9 +343,9 @@ async function buildEmbeddings(
     );
   }
 
-  vectorIndex.manifest.sourceIndexIndexedAt = currentIndex.indexedAt;
+  build.vectorIndex.manifest.sourceIndexIndexedAt = currentIndex.indexedAt;
 
-  await store.saveVectors(vectorIndex);
+  await store.saveVectors(build.vectorIndex);
   const savedVectorIndex = await store.loadVectors();
 
   if (!savedVectorIndex) {
@@ -369,7 +355,7 @@ async function buildEmbeddings(
   }
 
   vscode.window.showInformationMessage(
-    `NavBrain embedded ${vectors.length} chunk(s) with ${formatNavBrainEmbeddingProfile(embeddingProfile)}.`,
+    `NavBrain embeddings ready: ${build.generatedCount} generated, ${build.reusedCount} reused with ${formatNavBrainEmbeddingProfile(embeddingProfile)}.`,
   );
 }
 

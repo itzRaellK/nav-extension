@@ -1,0 +1,10 @@
+{
+  "name": "navbrain-installed-smoke-driver",
+  "displayName": "NavBrain Installed Smoke Driver",
+  "version": "0.0.1",
+  "publisher": "nav-smoke",
+  "private": true,
+  "engines": { "vscode": "^1.125.0" },
+  "main": "./extension.js",
+  "activationEvents": []
+}

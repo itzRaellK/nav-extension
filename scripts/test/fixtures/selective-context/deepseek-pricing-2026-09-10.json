@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "provider": "deepseek",
+  "endpoint": "https://api.deepseek.com",
+  "requestedModel": "deepseek-v4-flash",
+  "billedModel": "deepseek-flash",
+  "modelVersion": "DeepSeek-V4.1-Flash",
+  "currency": "USD",
+  "unitTokens": 1000000,
+  "effectiveAt": "2026-09-10T04:00:00Z",
+  "retrievedAt": "2026-09-19T17:38:54Z",
+  "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+  "peakSchedule": {
+    "timezone": "UTC",
+    "weekdays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+    "intervals": [["01:00", "04:00"], ["06:00", "10:00"]]
+  },
+  "ratesPerMillionTokens": {
+    "offPeak": {
+      "cachedInput": 0.003,
+      "cacheMissInput": 0.15,
+      "output": 0.6
+    },
+    "peak": {
+      "cachedInput": 0.006,
+      "cacheMissInput": 0.3,
+      "output": 1.2
+    }
+  }
+}

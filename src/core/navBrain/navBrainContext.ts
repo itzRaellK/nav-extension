@@ -6,10 +6,11 @@ import { isNavBrainVectorIndexCurrent } from "./navBrainVectorState";
 import { expandNavBrainQueryForCodeSearch, getSnippet } from "./navBrainText";
 import {
   createNavBrainEmbeddingProvider,
-  getNavBrainEmbeddingProfileForManifest,
+  getNavBrainEmbeddingProfile,
   getNavBrainEmbeddingSelection,
   NavBrainEmbeddingModelSelection,
 } from "./navBrainEmbeddingProfiles";
+import { getNavBrainVectorIdentity } from "./navBrainVectorBuilder";
 import { getConfiguredModelProfiles } from "../userModelSettings";
 
 export interface NavBrainContextOptions {
@@ -46,20 +47,17 @@ export class NavBrainContextProvider {
       expandedQuery,
       options.maxChunks,
     );
+    const embeddingProfile = getNavBrainEmbeddingProfile(
+      getConfiguredModelProfiles(),
+      options.embeddingProfile,
+    );
 
-    if (vectorIndex && isNavBrainVectorIndexCurrent(index, vectorIndex)) {
+    if (vectorIndex && embeddingProfile && isNavBrainVectorIndexCurrent(
+      index,
+      vectorIndex,
+      getNavBrainVectorIdentity(embeddingProfile),
+    )) {
       try {
-        const embeddingProfile = getNavBrainEmbeddingProfileForManifest(
-          getConfiguredModelProfiles(),
-          vectorIndex.manifest,
-        );
-
-        if (!embeddingProfile) {
-          throw new Error(
-            `Embedding profile ${vectorIndex.manifest.embeddingProvider}/${vectorIndex.manifest.embeddingModel} is not configured.`,
-          );
-        }
-
         const provider = createNavBrainEmbeddingProvider(embeddingProfile);
         const [queryVector] = await provider.embed(
           [expandedQuery],

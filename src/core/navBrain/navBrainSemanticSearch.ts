@@ -4,6 +4,7 @@ import {
   NavBrainVectorIndex,
 } from "./navBrainTypes";
 import { tokenizeForNavBrain } from "./navBrainText";
+import { isNavBrainVectorIndexCurrent } from "./navBrainVectorState";
 
 export class NavBrainSemanticSearch {
   search(
@@ -13,6 +14,10 @@ export class NavBrainSemanticSearch {
     limit = 8,
     query = "",
   ): NavBrainSearchResult[] {
+    if (!isNavBrainVectorIndexCurrent(index, vectorIndex)) {
+      return [];
+    }
+
     const chunksById = new Map(index.chunks.map((chunk) => [chunk.id, chunk]));
     const results: NavBrainSearchResult[] = [];
     const { dimension, chunkIds } = vectorIndex.manifest;

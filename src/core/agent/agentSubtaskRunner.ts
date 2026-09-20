@@ -21,6 +21,7 @@ import {
   AgentTaskGraph,
   PlannedOperation,
 } from "./agentSubtasks";
+import { verifyAgentSubtaskResult } from "./agentSubtaskVerifier";
 import {
   formatAgentTaskContinuationState,
   runAgentTaskWithContinuations,
@@ -35,7 +36,6 @@ import {
 } from "./agentTypes";
 import {
   AgentVerificationReport,
-  AgentVerifier,
   AgentVerifierOptions,
 } from "./agentVerifier";
 import { createAgentTurnDriver } from "./nativeAgentTurnDriver";
@@ -79,7 +79,7 @@ export async function runChildTaskWithVerification(
   verification?: AgentVerificationReport;
 }> {
   let result = await runChildTask(options);
-  let verification = await verifyChildResult(options.request, result);
+  let verification = await verifyAgentSubtaskResult(options.request, result);
   const assessment = assessAgentSubtaskCompletion({
     task: options.task,
     operationsById: options.operationsById,
@@ -256,8 +256,9 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
       maxContinuationAttempts: 1,
       continuationRunIdPrefix: correctionRunRequest.runId,
       buildContinuationGoal: ({ attempt: continuationAttempt, maxAttempts, result }) =>
-        buildChildContinuationGoal({
+        buildChildCorrectionContinuationGoal({
           task: options.task,
+          correctionGoal,
           attempt: continuationAttempt,
           maxAttempts,
           result,
@@ -283,7 +284,7 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
     });
 
     currentResult = mergeAgentRunResults(currentResult, correctionResult);
-    const toolVerification = await verifyChildResult(
+    const toolVerification = await verifyAgentSubtaskResult(
       options.request,
       currentResult,
     );
@@ -312,38 +313,6 @@ async function runChildCorrection(options: AgentSubtaskRunOptions & {
       };
 }
 
-async function verifyChildResult(
-  request: AgentSubtaskRunnerRequest,
-  result: AgentRunResult,
-): Promise<AgentVerificationReport | undefined> {
-  if (!result.workingSet.files.some((file) => file.operation !== "read")) {
-    return undefined;
-  }
-
-  const policy = request.verifierPolicy;
-
-  if (
-    policy &&
-    !policy.includeGitDiff &&
-    !policy.includeDiagnostics &&
-    !policy.includePreview &&
-    !policy.includeTests
-  ) {
-    return undefined;
-  }
-
-  return new AgentVerifier(request.tools).verify(result, {
-    scope: "subtask",
-    includeGitDiff: false,
-    includeDiagnostics: policy?.includeDiagnostics ?? true,
-    includePreview: false,
-    includeTests: false,
-    includeProjectStructure: false,
-    signal: request.signal,
-    requestApproval: request.requestApproval,
-  });
-}
-
 function buildChildContinuationGoal(options: {
   task: AgentSubtask;
   attempt: number;
@@ -361,6 +330,33 @@ function buildChildContinuationGoal(options: {
     `${options.result.status}: ${options.result.content}`,
     "",
     "Stay inside this subtask scope. Do not restart completed work. If the last observation contains an error, inspect only the affected file or command output, apply the smallest focused fix, and validate locally. If the subtask write is already complete, return the receipt-style final answer.",
+  ].join("\n");
+}
+
+function buildChildCorrectionContinuationGoal(options: {
+  task: AgentSubtask;
+  correctionGoal: string;
+  attempt: number;
+  maxAttempts: number;
+  result: AgentRunResult;
+}): string {
+  return [
+    "Continue the same bounded subtask correction after the previous correction block reached a recoverable runtime limit.",
+    SUBTASK_FINAL_REPORT_INSTRUCTION,
+    `Correction continuation ${options.attempt} of ${options.maxAttempts}.`,
+    "",
+    "Correction objective:",
+    options.correctionGoal,
+    "",
+    "Allowed mutation path(s):",
+    ...options.task.writeSet.map((path) => `- ${path}`),
+    "",
+    "Do not add, plan, or mutate any other path. Abandon any earlier request for an out-of-scope path; it was rejected and is not part of this correction.",
+    "",
+    "Previous correction block result:",
+    `${options.result.status}: ${options.result.content}`,
+    "",
+    "Do not restart completed work. The prior block may already have applied the required fix. Inspect only an allowed target when needed, perform the smallest remaining in-scope action, and return the required final issue report as soon as the correction is resolved.",
   ].join("\n");
 }
 

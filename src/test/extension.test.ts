@@ -1,5 +1,6 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
+import type { NavExtensionApi } from "../extension";
 
 suite("Extension activation", () => {
   test("contributes the production Nav command surface", async () => {
@@ -8,7 +9,10 @@ suite("Extension activation", () => {
     );
 
     assert.ok(extension, "Nav extension should be available in the test host");
-    await extension.activate();
+    const api = await extension.activate() as NavExtensionApi;
+
+    assert.strictEqual(api.schemaVersion, 1);
+    assert.strictEqual(typeof api.navBrain.onDidReconcileSources, "function");
 
     const commands = await vscode.commands.getCommands(true);
 

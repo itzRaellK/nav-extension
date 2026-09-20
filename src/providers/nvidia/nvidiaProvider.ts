@@ -20,7 +20,7 @@ export class NvidiaProvider implements AIProvider {
     nativeTools: true,
     streaming: false,
     structuredOutput: false,
-    usageMetrics: false,
+    usageMetrics: true,
     warmup: false,
     cancellation: true,
   } as const;

@@ -1941,7 +1941,7 @@ function getUnappliedPlanOnlyChangeSet(
     : undefined;
 }
 
-function getPendingWorkspaceChangeSetOperations(
+export function getPendingWorkspaceChangeSetOperations(
   steps: AgentStep[],
 ): AgentChangeSetOperation[] {
   let active: AgentChangeSet | undefined;

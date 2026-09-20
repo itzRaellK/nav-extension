@@ -200,6 +200,109 @@ suite("Agent conversation runner", () => {
     assert.deepStrictEqual(executions, Array.from({ length: 21 }, (_, index) => index));
   });
 
+  test("carries the accepted change set and completion checkpoint into continuations", async () => {
+    const changeSet = {
+      id: "cs-continuation",
+      summary: "Update the requested file.",
+      operations: [{
+        kind: "edit",
+        path: "index.html",
+        reason: "Apply the requested text update.",
+      }],
+      verification: [],
+    };
+    const provider = new QueueProvider([
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.planChanges",
+          input: changeSet,
+        }),
+      },
+      {
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.applyPatch",
+          input: { changes: [{ path: "index.html" }] },
+        }),
+      },
+      ...Array.from({ length: 38 }, (_, index) => ({
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.probe",
+          input: { index },
+        }),
+      })),
+      createFinalDecision("The requested change is complete."),
+      {
+        content: JSON.stringify({
+          summary: "No concrete issues found.",
+          findings: [],
+        }),
+      },
+    ]);
+    const executions: number[] = [];
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-continuation-checkpoint",
+      goal: "Update the requested text in index.html.",
+      provider,
+      tools: new AgentToolRegistry([
+        planChangesTool,
+        applyPatchTool,
+        createProbeTool(executions),
+      ]),
+      recentMessages: [{
+        role: "user",
+        content: "Update the requested text in index.html.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-continuation-checkpoint",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    const continuationMessage = provider.requests[40]?.messages.find(
+      (message) => message.role === "user",
+    )?.content ?? "";
+    const continuationRequest = JSON.parse(
+      continuationMessage.slice(continuationMessage.indexOf("{")),
+    ) as {
+      context?: string;
+    };
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.result.changeSet?.id, "cs-continuation");
+    assert.strictEqual(
+      result.result.workingSet.changeSet?.id,
+      "cs-continuation",
+    );
+    assert.match(continuationRequest.context ?? "", /Accepted change set:/);
+    assert.match(
+      continuationRequest.context ?? "",
+      /Pending workspace operations:\n- None\./,
+    );
+    assert.match(
+      continuationMessage,
+      /If no concrete work remains, return the final answer now/,
+    );
+    assert.deepStrictEqual(executions, Array.from({ length: 38 }, (_, index) => index));
+  });
+
   test("continues conversation agent runs after recoverable repeated-tool stops", async () => {
     const repeatedProbe = {
       content: JSON.stringify({
@@ -602,6 +705,12 @@ suite("Agent conversation runner", () => {
         contextWindow: 8_192,
         maxOutputTokens: 2_048,
       },
+      subtaskBudget: {
+        contextWindow: 4_096,
+        maxOutputTokens: 1_024,
+        maxSteps: 11,
+        maxArtifactsPerTask: 3,
+      },
       verifierPolicy: {
         includeGitDiff: false,
         includeDiagnostics: false,
@@ -616,6 +725,17 @@ suite("Agent conversation runner", () => {
 
     assert.strictEqual(result.status, "completed");
     assert.match(result.responseContent, /Completed 3 bounded subtask/);
+    assert.deepStrictEqual(result.subtasks?.graph.budget.contextBudget, {
+      contextWindow: 4_096,
+      maxOutputTokens: 1_024,
+    });
+    assert.strictEqual(result.subtasks?.graph.budget.maxChildSteps, 11);
+    assert.strictEqual(result.subtasks?.graph.budget.maxArtifactsPerTask, 3);
+    assert.ok(result.subtasks?.graph.tasks.every((task) =>
+      task.maxSteps === 11 &&
+      task.contextBudget.contextWindow === 4_096 &&
+      task.contextBudget.maxOutputTokens === 1_024
+    ));
     assert.deepStrictEqual(
       result.result.workingSet.changeSet?.operations.map((operation) =>
         operation.path
@@ -1209,6 +1329,7 @@ suite("Agent conversation runner", () => {
       });
 
       assert.ok(result, "An affirmative edit request still supports fallback");
+      assert.ok(result.state, "An executed subtask graph must return its state");
       assert.deepStrictEqual(
         result.state.graph.changeSet.operations.map(({ kind, path }) => ({ kind, path })),
         paths.map((path) => ({ kind: "edit", path })),
@@ -1277,6 +1398,7 @@ suite("Agent conversation runner", () => {
       onActivity: async () => undefined,
       requestApproval: async () => "approved",
     });
+    assert.ok(result?.state, "An executed subtask graph must return its state");
     assert.strictEqual(result?.state.status, "completed");
     assert.deepStrictEqual(result.state.graph.changeSet.operations.map(({ kind, path }) => ({ kind, path })), [
       { kind: "edit", path: "index.html" }, { kind: "edit", path: "src/app.js" },
@@ -1313,6 +1435,7 @@ suite("Agent conversation runner", () => {
         onActivity: async activity => { activities.push(activity.label); }, requestApproval: async () => "approved",
       });
       assert.ok(result);
+      assert.ok(result.state, "An executed subtask graph must return its state");
       assert.strictEqual(activities.filter(label => label.startsWith("Corrigindo")).length, 1);
       const correctionRequest = provider.requests.find(request => request.messages.some(message => message.content.includes("Correction attempt 1 of 1.")));
       assert.ok(correctionRequest);
@@ -1332,6 +1455,60 @@ suite("Agent conversation runner", () => {
       }
     });
   }
+
+  test("keeps the correction objective and mutation scope in subtask continuations", async () => {
+    const issue = "Remove the duplicate textContent assignment.";
+    const provider = new QueueProvider([
+      { content: JSON.stringify({ type: "tool", name: "workspace.planChanges", input: {
+        summary: "Edit the counter and stylesheet.",
+        operations: [
+          { kind: "edit", path: "src/app.js", reason: "Fix counter logic." },
+          { kind: "edit", path: "styles.css", reason: "Style the counter." },
+        ],
+      } }) },
+      createFinalDecision("Root plan ready."),
+      createPlanChangeDecision("src/app.js"), createPatchDecision("src/app.js"),
+      createFinalDecision("The edit duplicated textContent.", [issue]),
+      createPlanChangeDecision("src/app.js"), createPatchDecision("src/app.js"),
+      createPlanChangeDecision("index.html"),
+      createPlanChangeDecision("src/app.js"),
+      createFinalDecision("Duplicate removed after the bounded correction continuation."),
+      createPlanChangeDecision("styles.css"), createPatchDecision("styles.css"),
+      createFinalDecision("Styles updated."),
+    ]);
+
+    const result = await maybeRunSubtaskOrchestration({
+      runId: "declared-issues-continuation",
+      goal: "Edit src/app.js and styles.css.",
+      provider,
+      tools: new AgentToolRegistry([planChangesTool, applyPatchTool]),
+      recentMessages: [],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    assert.ok(result);
+    assert.ok(result.state, "An executed subtask graph must return its state");
+    assert.strictEqual(result.state.status, "completed");
+    const continuationRequest = provider.requests.find(request =>
+      request.messages.some(message =>
+        message.content.includes("Automatic subtask correction continuation state:")
+      )
+    );
+    assert.ok(continuationRequest, "The scope violation must enter the bounded correction continuation");
+    const continuationPrompt = continuationRequest.messages.map(message => message.content).join("\n");
+    assert.match(continuationPrompt, /Correction attempt 1 of 1\./);
+    assert.ok(continuationPrompt.includes(issue));
+    assert.ok(continuationPrompt.includes("Allowed mutation path(s):\\n- src/app.js\\n\\n"));
+  });
 
   test("does not invent mutation subtasks from prohibitions alone", async () => {
     const provider = new QueueProvider([createFinalDecision("No changes requested.")]);

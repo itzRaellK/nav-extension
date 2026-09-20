@@ -24,6 +24,13 @@ import {
   getFastProviderRequestDefaults,
   mergeRequestOptionDefaults,
 } from "../core/modelRequestPolicy";
+import {
+  formatModelHealthResult,
+  ModelHealthResult,
+  runModelHealthChecks,
+  selectModelHealthProfiles,
+  summarizeModelHealthResults,
+} from "../core/modelHealth";
 
 const MODEL_CAPABILITIES: ModelCapability[] = [
   "chat",
@@ -63,8 +70,8 @@ export function registerModelCommands(
       (target?: ModelCommandTarget) => toggleModelStatus(target),
     ),
     vscode.commands.registerCommand("nav.testOllama", testOllamaConnection),
-    vscode.commands.registerCommand("nav.testModels", () =>
-      testConfiguredModels(secretStorage),
+    vscode.commands.registerCommand("nav.testModels", (target?: ModelCommandTarget) =>
+      testConfiguredModels(secretStorage, target),
     ),
   );
 }
@@ -875,21 +882,28 @@ async function toggleModelStatus(target?: ModelCommandTarget): Promise<void> {
 
 async function testConfiguredModels(
   secretStorage: SecretStorage,
+  target?: ModelCommandTarget,
 ): Promise<void> {
-  const profiles = getConfiguredModelProfiles().filter(
-    (profile) => (profile.status ?? "available") === "available",
+  const profiles = selectModelHealthProfiles(
+    getConfiguredModelProfiles(),
+    target?.id && target.provider
+      ? {
+          id: target.id,
+          provider: target.provider,
+        }
+      : undefined,
   );
 
   if (!profiles.length) {
     vscode.window.showWarningMessage(
-      "No available Nav models configured. Run Nav: Add Model.",
+      target
+        ? "The selected Nav model is no longer configured."
+        : "No available Nav models configured. Run Nav: Add Model.",
     );
     return;
   }
 
-  const failedProfiles: UserModelProfile[] = [];
-  const failedMessages: string[] = [];
-  const skippedMessages: string[] = [];
+  let results: ModelHealthResult[] = [];
 
   await vscode.window.withProgress(
     {
@@ -898,57 +912,30 @@ async function testConfiguredModels(
       cancellable: false,
     },
     async (progress) => {
-      for (const profile of profiles) {
-        progress.report({ message: profile.label });
-
-        try {
-          await testSingleModel(secretStorage, profile);
-        } catch (error) {
-          const message =
-            error instanceof Error ? error.message : "Unknown error.";
-
-          if (isProviderSetupError(message)) {
-            skippedMessages.push(`${profile.label}: ${message}`);
-            continue;
-          }
-
-          failedProfiles.push(profile);
-          failedMessages.push(`${profile.label}: ${message}`);
-        }
-      }
+      results = await runModelHealthChecks(profiles, {
+        onStart: (profile) => progress.report({ message: profile.label }),
+        test: (profile) => testSingleModel(secretStorage, profile),
+      });
     },
   );
 
-  if (!failedProfiles.length) {
-    const suffix = skippedMessages.length
-      ? ` ${skippedMessages.length} model(s) were skipped because their provider is not ready.`
-      : "";
+  const summary = summarizeModelHealthResults(results);
 
+  if (!summary.setupRequired && !summary.failed) {
     vscode.window.showInformationMessage(
-      `Nav: ${profiles.length - skippedMessages.length} model(s) available.${suffix}`,
+      `Nav model test: ${summary.message}.`,
     );
-
-    if (skippedMessages.length) {
-      await showModelTestDetails(skippedMessages);
-    }
-
     return;
   }
 
-  for (const profile of failedProfiles) {
-    await removeConfiguredModelAndSecret(secretStorage, profile);
-  }
-
   const action = await vscode.window.showWarningMessage(
-    `Nav removed ${failedProfiles.length} unavailable model(s): ${failedProfiles
-      .map((profile) => profile.label)
-      .join(", ")}.`,
+    `Nav model test: ${summary.message}. Configurations and API keys were preserved.`,
     "Show Details",
     "Open Settings",
   );
 
   if (action === "Show Details") {
-    await showModelTestDetails([...failedMessages, ...skippedMessages]);
+    await showModelTestDetails(results.map(formatModelHealthResult));
     return;
   }
 
@@ -958,14 +945,6 @@ async function testConfiguredModels(
       "nav.models",
     );
   }
-}
-
-function isProviderSetupError(message: string): boolean {
-  return (
-    message.includes("NVIDIA API key not found") ||
-    message.includes("API key not found") ||
-    message.includes("Ollama is not reachable")
-  );
 }
 
 function isValidHttpUrl(value: string): boolean {

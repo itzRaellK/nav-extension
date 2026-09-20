@@ -466,6 +466,13 @@ export function renderChatStyles(): string {
                 transition: transform 120ms ease;
             }
 
+            .chat-activity__duration {
+                margin-top: 2px;
+                font-size: 11px;
+                font-variant-numeric: tabular-nums;
+                color: var(--vscode-descriptionForeground);
+            }
+
             .chat-activity--collapsed .chat-activity__chevron {
                 transform: rotate(180deg);
             }

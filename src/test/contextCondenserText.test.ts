@@ -456,8 +456,23 @@ suite("Context condenser text", () => {
     assert.match(script, /toggleModelStatus/);
     assert.match(script, /skipped by routing/);
     assert.match(script, /modelEditorEnabled\.checked/);
+    assert.match(script, /Test model connection/);
     assert.match(chatScript, /toggleModelStatus/);
     assert.match(chatScript, /settings-model--disabled/);
+    assert.match(chatScript, /Test model connection/);
+  });
+
+  test("renders per-model child budget controls in settings", () => {
+    const html = renderSettingsHub();
+    const script = renderSettingsPanelScript();
+
+    assert.match(html, /id="model-editor-subtask-context-window"/);
+    assert.match(html, /id="model-editor-subtask-max-output"/);
+    assert.match(html, /id="model-editor-subtask-max-steps"/);
+    assert.match(html, /id="model-editor-subtask-max-artifacts"/);
+    assert.match(script, /modelEditorSubtaskContextWindow\.value/);
+    assert.match(script, /subtaskMaxArtifacts:/);
+    assert.match(script, /agentSubtaskBudget\?\.maxSteps/);
   });
 
   test("renders the dedicated agent controls", () => {
