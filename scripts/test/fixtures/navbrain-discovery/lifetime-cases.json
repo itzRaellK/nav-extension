@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "protocolVersion": "navbrain-evidence-lifetime-v2",
+  "evaluatorRevision": 2,
   "evidenceRegime": "dense",
   "branchOrders": [
     ["raw-replay", "checkpoint"],
@@ -40,7 +41,7 @@
           },
           {
             "id": "branch-stop",
-            "patterns": ["return", "onAuthenticated", "(?:not|does not|isn't|is not)"]
+            "patterns": ["return", "onAuthenticated", "(?:not|does not|isn't|is not|neither[^.]{0,180}nor)"]
           }
         ]
       }

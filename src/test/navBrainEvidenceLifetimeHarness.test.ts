@@ -35,6 +35,7 @@ suite("NavBrain evidence lifetime experiment", () => {
       "navbrain-evidence-lifetime-v2",
     );
     assert.strictEqual(lifetimeFixture.evidenceRegime, "dense");
+    assert.strictEqual(lifetimeFixture.evaluatorRevision, 2);
     assert.deepStrictEqual(lifetimeFixture.branchOrders, [
       ["raw-replay", "checkpoint"],
       ["checkpoint", "raw-replay"],
@@ -55,6 +56,22 @@ suite("NavBrain evidence lifetime experiment", () => {
       assert.ok(item.followUp.requiredPaths.every((requiredPath) =>
         acquisition.requiredPaths.includes(requiredPath)
       ));
+    }
+  });
+
+  test("accepts an explicit neither-nor branch-stop explanation", () => {
+    const login = lifetimeFixture.cases.find((item) =>
+      item.caseId === "login-mfa-consumer"
+    );
+    assert.ok(login);
+    const answer = [
+      "The callback onMfaRequired receives challengeId and the handler executes return,",
+      "so neither the onAuthenticated branch nor the rejected branch continues.",
+    ].join(" ");
+    for (const assertion of login.followUp.answerAssertions) {
+      for (const pattern of assertion.patterns) {
+        assert.match(answer, new RegExp(pattern, "i"));
+      }
     }
   });
 
@@ -619,6 +636,7 @@ function loadFixture(): {
 interface LifetimeFixture {
   schemaVersion: 1;
   protocolVersion: "navbrain-evidence-lifetime-v2";
+  evaluatorRevision: 2;
   evidenceRegime: "dense";
   branchOrders: Array<["raw-replay" | "checkpoint", "raw-replay" | "checkpoint"]>;
   cases: Array<{

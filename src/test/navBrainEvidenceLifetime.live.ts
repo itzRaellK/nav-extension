@@ -44,6 +44,7 @@ type LifetimeTelemetryPhase =
 interface LifetimeExperimentManifest {
   schemaVersion: 1;
   protocolVersion: string;
+  evaluatorRevision: number;
   batchId: string;
   targetId: string;
   attemptId: string;
@@ -76,6 +77,7 @@ interface LifetimeExperimentManifest {
     maxBranchCalls: number;
     maxCandidateReads: number;
     maxCharsPerSnippet: number;
+    evaluatorRevision: number;
   };
   evaluatorManifestFile: string;
 }
@@ -83,6 +85,7 @@ interface LifetimeExperimentManifest {
 interface LifetimeEvaluatorManifest {
   schemaVersion: 1;
   protocolVersion: string;
+  evaluatorRevision: number;
   caseId: string;
   acquisition: {
     requiredPaths: string[];
@@ -130,8 +133,16 @@ export async function run(): Promise<void> {
     NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
   );
   assert.strictEqual(manifest.protocolVersion, manifest.runtime.version);
+  assert.strictEqual(
+    manifest.evaluatorRevision,
+    manifest.runtime.evaluatorRevision,
+  );
   assert.strictEqual(manifest.targetId, manifest.runtime.targetId);
   assert.strictEqual(evaluator.protocolVersion, manifest.protocolVersion);
+  assert.strictEqual(
+    evaluator.evaluatorRevision,
+    manifest.evaluatorRevision,
+  );
   assert.strictEqual(evaluator.caseId, manifest.case.id);
 
   const initialContext = await fs.readFile(

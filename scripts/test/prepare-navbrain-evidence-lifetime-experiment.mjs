@@ -35,6 +35,7 @@ const artifactRoot = path.join(
 );
 const protocolBase = Object.freeze({
   version: "navbrain-evidence-lifetime-v2",
+  evaluatorRevision: 2,
   evidenceRegime: "dense",
   maxOutputTokens: 2_048,
   callTimeoutMs: 120_000,
@@ -214,6 +215,7 @@ async function prepareAttempt(options) {
   const manifest = {
     schemaVersion: 1,
     protocolVersion: runtime.version,
+    evaluatorRevision: runtime.evaluatorRevision,
     targetId,
     batchId,
     attemptId,
@@ -254,6 +256,7 @@ async function prepareAttempt(options) {
   const evaluatorManifest = {
     schemaVersion: 1,
     protocolVersion: runtime.version,
+    evaluatorRevision: runtime.evaluatorRevision,
     caseId: prepared.caseId,
     acquisition: {
       requiredPaths: prepared.requiredPaths,
@@ -507,7 +510,8 @@ async function validatePrepared(argument) {
   }
   if (
     evaluator.caseId !== manifest.case.id ||
-    evaluator.protocolVersion !== manifest.protocolVersion
+    evaluator.protocolVersion !== manifest.protocolVersion ||
+    evaluator.evaluatorRevision !== manifest.evaluatorRevision
   ) {
     throw new Error("Evaluator manifest belongs to another lifetime case.");
   }
@@ -536,6 +540,7 @@ function assertLifetimeFixture(definition, lifetime) {
   if (
     lifetime.schemaVersion !== 1 ||
     lifetime.protocolVersion !== protocolBase.version ||
+    lifetime.evaluatorRevision !== protocolBase.evaluatorRevision ||
     lifetime.evidenceRegime !== protocolBase.evidenceRegime ||
     lifetime.branchOrders.length !== 3
   ) {
