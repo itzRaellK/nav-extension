@@ -1,6 +1,6 @@
 # Epistemic Memory Architecture
 
-Status: accepted conceptual architecture; not implemented
+Status: accepted conceptual architecture; experimental lifetime checkpoint implemented, production NavNeuron not implemented
 Updated: 2026-09-20
 
 ## Purpose
@@ -230,6 +230,22 @@ located
 Lifetime should be tied to open uncertainty and decisions, not recency alone. Exact code can remain active through mutation and immediate verification. Exploratory output can collapse into a locator or supported claim after selecting authoritative evidence. A receipt can survive longer because another subtask still depends on it.
 
 The runtime should measure at least node age, active turns, projection count, unique versus replayed characters, last consumer and retention reason before any automatic expiry policy is trusted.
+
+### Experimental decision checkpoint slice -- 2026-09-21
+
+The first isolated Evidence Lifetime/Replay v2 slice now implements a test-only decision checkpoint. It begins only after the existing locator acquisition evaluator accepts the answer, required-source acquisition and exact source-version provenance. The accepted acquisition is then forked into two next-decision branches:
+
+```text
+accepted locator acquisition
+  |- raw replay: original locator + assistant/tool turn + literal observation + answer
+  `- checkpoint: supported claim + versioned recovery references + uncertainties
+```
+
+The checkpoint retains no source contents, tool-call transcript or provider reasoning. Each consumed observation keeps only path, range, `sourceVersion`, validity and a recovery identity. A source-version mismatch marks the observation `stale`, propagates `needs_revalidation` to the supported claim and prevents that claim from entering a new PromptProjection. Failed or unacquired evidence decisions cannot create a checkpoint.
+
+The harness also reports selectivity independently from retention: candidate count, acquired count, avoided count and acquisition ratio are separate from raw-replay versus checkpoint serialized characters. This permits later dense and sparse evidence regimes without treating a replay improvement as a retrieval improvement.
+
+This is not a production NavNeuron, automatic expiry policy or live token result. The transient native continuation exists only in memory long enough to construct the raw control branch and is never included in the returned result. Deterministic coverage passes as part of the 481-test suite; the four-task live protocol, recovery-on-demand branch and paid calibration remain pending.
 
 ## Responsibility Boundaries
 

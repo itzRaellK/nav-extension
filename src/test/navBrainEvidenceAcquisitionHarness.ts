@@ -192,6 +192,8 @@ export async function runNavBrainEvidenceSession(options: {
   maxProviderCalls?: number;
   maxCandidateReads?: number;
   signal?: AbortSignal;
+  /** Ephemeral native history; may contain provider reasoning and must never be persisted. */
+  captureTransientContinuation?: (messages: readonly AIMessage[]) => void;
 }): Promise<NavBrainEvidenceRunResult> {
   const maxProviderCalls = options.maxProviderCalls ?? 5;
   const maxCandidateReads = options.maxCandidateReads ?? 5;
@@ -265,19 +267,9 @@ export async function runNavBrainEvidenceSession(options: {
     }
 
     const elapsedMs = Math.max(0, Date.now() - startedAt);
+    let answer: NavBrainEvidenceAnswer;
     try {
-      const answer = parseNavBrainEvidenceAnswer(response.content);
-      return buildRunResult({
-        status: "completed",
-        answer,
-        prepared: options.prepared,
-        providerCalls,
-        firstEvidenceAt,
-        callsToFirstEvidence,
-        elapsedMs,
-        startedAt,
-        reads,
-      });
+      answer = parseNavBrainEvidenceAnswer(response.content);
     } catch (error) {
       return buildRunResult({
         status: "invalid_answer",
@@ -291,6 +283,26 @@ export async function runNavBrainEvidenceSession(options: {
         reads,
       });
     }
+    const result = buildRunResult({
+      status: "completed",
+      answer,
+      prepared: options.prepared,
+      providerCalls,
+      firstEvidenceAt,
+      callsToFirstEvidence,
+      elapsedMs,
+      startedAt,
+      reads,
+    });
+    if (options.captureTransientContinuation) {
+      messages.push({
+        role: "assistant",
+        content: response.content,
+        reasoningContent: response.reasoningContent,
+      });
+      options.captureTransientContinuation(cloneMessages(messages));
+    }
+    return result;
   }
 
   return buildRunResult({
@@ -531,7 +543,9 @@ function getRequestedRanks(call: AIToolCall): number[] {
   ))].slice(0, 3);
 }
 
-function parseNavBrainEvidenceAnswer(content: string): NavBrainEvidenceAnswer {
+export function parseNavBrainEvidenceAnswer(
+  content: string,
+): NavBrainEvidenceAnswer {
   const trimmed = content.trim();
   const withoutFence = trimmed
     .replace(/^```(?:json)?\s*/i, "")
@@ -588,6 +602,16 @@ function parseNavBrainEvidenceAnswer(content: string): NavBrainEvidenceAnswer {
     evidence,
     uncertainties,
   };
+}
+
+function cloneMessages(messages: readonly AIMessage[]): AIMessage[] {
+  return messages.map((message) => ({
+    ...message,
+    toolCalls: message.toolCalls?.map((toolCall) => ({
+      ...toolCall,
+      input: { ...toolCall.input },
+    })),
+  }));
 }
 
 function buildRunResult(options: {

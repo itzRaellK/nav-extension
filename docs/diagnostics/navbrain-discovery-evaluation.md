@@ -249,6 +249,16 @@ The DeepSeek decision status is **failed** solely because `netInputTokenReductio
 
 The cross-model result identifies the next bounded question rather than authorizing production integration: can the system discard acquired literal evidence and obsolete round history from active attention after a decision closes, while retaining a versioned recovery path and the same verification quality? That is the Evidence Lifetime/Replay v2 experiment; it must not reuse these v1 attempts as repetitions.
 
+### Evidence Lifetime/Replay v2 deterministic checkpoint -- 2026-09-21
+
+The first test-only v2 slice is implemented without production integration or provider calls. One locator acquisition must first pass the existing answer, acquisition and provenance evaluator. The harness captures its native continuation transiently in memory, creates a compact checkpoint, then forks the same accepted state into a raw-replay control and a fresh checkpoint projection for the next decision. Branch order is explicit and can be counterbalanced.
+
+The checkpoint contains one supported claim, uncertainties and consumed observation references with path, range, exact `sourceVersion` and validity. It omits the original locator packet, literal source observations, tool request/response and provider reasoning. A failed/unacquired decision cannot be promoted. A changed or missing source version marks its observation stale, marks the claim `needs_revalidation` and blocks projection until refreshed.
+
+Six deterministic lifetime tests now cover checkpoint promotion, omission of raw/reasoning state, next-decision fork equivalence, stale propagation, projection blocking and independent dense/sparse selectivity metrics. The synthetic fork requires more than 40% reduction in serialized message characters while both branches satisfy the same deterministic follow-up assertions and exact citations. This is an offline structural gate, not a provider-token result.
+
+The next protocol step is to freeze follow-up decisions for all four evidence tasks, add bounded literal recovery when a checkpoint is insufficient, and prepare a target-specific live matrix. Dense evidence and sparse evidence must be reported separately: replay/lifetime savings cannot be credited to candidate selectivity, and vice versa.
+
 No model, embedding provider or paid API was called while implementing and deterministically validating Experiment E. The later live calibration used the two explicitly authorized configured cloud targets and is reported separately above.
 
 The complete deterministic suite passes 475 tests with type checking, lint and the production build.
