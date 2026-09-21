@@ -65,6 +65,9 @@ console.log(JSON.stringify({
   callCap,
 }, null, 2));
 
+await access(extensionTestsPath);
+const codeLauncher = await resolveCodeLauncher();
+verifyCodeLauncher(codeLauncher);
 if (listOnly) {
   for (const { manifest } of attempts) {
     console.log(
@@ -74,9 +77,6 @@ if (listOnly) {
   }
   process.exit(0);
 }
-
-await access(extensionTestsPath);
-const codeCli = await resolveCodeCli();
 let observedProviderCalls = 0;
 let completedCells = 0;
 
@@ -113,7 +113,7 @@ for (const [index, attempt] of attempts.entries()) {
     attemptId: attempt.manifest.attemptId,
     port,
   }));
-  launchCode(codeCli, attempt, port);
+  launchCode(codeLauncher, attempt, port);
   const inspector = await waitForInspector(port, 45_000);
   await resumeInspector(inspector.webSocketDebuggerUrl);
   const summary = await waitForSummary(
@@ -209,26 +209,79 @@ function validatePrepared(parent) {
   }
 }
 
-async function resolveCodeCli() {
-  if (process.env.NAV_VSCODE_CLI) {
-    await access(process.env.NAV_VSCODE_CLI);
-    return process.env.NAV_VSCODE_CLI;
-  }
+async function resolveCodeLauncher() {
+  const configuredCli = process.env.NAV_VSCODE_CLI;
   if (process.platform !== "win32" || !process.env.LOCALAPPDATA) {
-    throw new Error("Set NAV_VSCODE_CLI to the VS Code CLI for this profile.");
+    if (!configuredCli) {
+      throw new Error("Set NAV_VSCODE_CLI to the VS Code CLI for this profile.");
+    }
+    return {
+      executable: configuredCli,
+      prefixArguments: [],
+      environment: process.env,
+    };
   }
-  const candidate = path.join(
+  const codeCli = configuredCli ?? path.join(
     process.env.LOCALAPPDATA,
     "Programs",
     "Microsoft VS Code",
     "bin",
     "code.cmd",
   );
-  await access(candidate);
-  return candidate;
+  await access(codeCli);
+  const commandFile = await readFile(codeCli, "utf8");
+  const versionDirectory = commandFile.match(
+    /%~dp0\.\.\\([^\\"]+)\\resources\\app\\out\\cli\.js/i,
+  )?.[1];
+  if (!versionDirectory) {
+    throw new Error(`Cannot resolve the VS Code CLI module from ${codeCli}.`);
+  }
+  const installRoot = path.resolve(path.dirname(codeCli), "..");
+  const executable = path.join(installRoot, "Code.exe");
+  const cliModule = path.join(
+    installRoot,
+    versionDirectory,
+    "resources",
+    "app",
+    "out",
+    "cli.js",
+  );
+  await Promise.all([access(executable), access(cliModule)]);
+  return {
+    executable,
+    prefixArguments: [cliModule],
+    environment: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: "1",
+      VSCODE_DEV: "",
+    },
+  };
 }
 
-function launchCode(codeCli, attempt, port) {
+function verifyCodeLauncher(launcher) {
+  const check = spawnSync(
+    launcher.executable,
+    [...launcher.prefixArguments, "--version"],
+    {
+      cwd: repository,
+      encoding: "utf8",
+      windowsHide: true,
+      env: launcher.environment,
+    },
+  );
+  if (check.status !== 0) {
+    throw new Error(
+      `VS Code CLI validation failed with exit ${check.status}.\n` +
+        `${check.stdout ?? ""}${check.stderr ?? ""}`,
+    );
+  }
+  console.log(JSON.stringify({
+    event: "vscode.cli-ready",
+    version: check.stdout.trim().split(/\r?\n/, 1)[0] ?? "unknown",
+  }));
+}
+
+function launchCode(launcher, attempt, port) {
   const args = [
     `--debugId=nav-evidence-${attempt.manifest.attemptId}`,
     `--inspect-brk-extensions=${port}`,
@@ -239,29 +292,22 @@ function launchCode(codeCli, attempt, port) {
     `--extensionTestsPath=${extensionTestsPath}`,
     path.join(attempt.parent, "workspace"),
   ];
-  const launch = process.platform === "win32"
-    ? spawnSync(
-        process.env.ComSpec ?? "cmd.exe",
-        ["/d", "/s", "/c", commandLine([codeCli, ...args])],
-        { cwd: repository, encoding: "utf8", windowsHide: true },
-      )
-    : spawnSync(codeCli, args, {
-        cwd: repository,
-        encoding: "utf8",
-        windowsHide: true,
-      });
+  const launch = spawnSync(
+    launcher.executable,
+    [...launcher.prefixArguments, ...args],
+    {
+      cwd: repository,
+      encoding: "utf8",
+      windowsHide: true,
+      env: launcher.environment,
+    },
+  );
   if (launch.status !== 0) {
     throw new Error(
       `VS Code CLI failed with exit ${launch.status}.\n` +
         `${launch.stdout ?? ""}${launch.stderr ?? ""}`,
     );
   }
-}
-
-function commandLine(parts) {
-  return parts
-    .map((part) => `"${String(part).replaceAll('"', '""')}"`)
-    .join(" ");
 }
 
 async function assertInspectorUnused(port) {
