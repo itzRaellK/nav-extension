@@ -1,0 +1,404 @@
+import { spawnSync } from "node:child_process";
+import { access, readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
+const repository = path.resolve(scriptDirectory, "..", "..");
+const artifactRoot = path.join(
+  repository,
+  "artifacts",
+  "navbrain-discovery",
+  "evidence-v1",
+);
+const preparer = path.join(
+  repository,
+  "scripts",
+  "test",
+  "prepare-navbrain-evidence-experiment.mjs",
+);
+const extensionTestsPath = path.join(
+  repository,
+  "out",
+  "test",
+  "navBrainEvidenceAcquisition.live.js",
+);
+
+const batchId = normalizeBatchId(process.argv[2]);
+const listOnly = process.argv.includes("--list");
+const startPort = integerOption("--start-port", 9_340);
+const explicitCallCap = integerOption("--max-provider-calls", undefined);
+
+if (!batchId) {
+  throw new Error(
+    "Usage: run-navbrain-evidence-batch <batch-id> [--list] " +
+      "[--start-port=9340] [--max-provider-calls=72]",
+  );
+}
+
+const attempts = await discoverAttempts(batchId);
+if (attempts.length !== 24) {
+  throw new Error(
+    `Batch ${batchId} has ${attempts.length} prepared cells; expected 24.`,
+  );
+}
+const targets = [...new Set(attempts.map(({ manifest }) => manifest.targetId))];
+if (targets.length !== 1) {
+  throw new Error("A live batch must contain exactly one target.");
+}
+const frozenCallCap = attempts.reduce(
+  (total, { manifest }) => total + manifest.runtime.maxProviderCalls,
+  0,
+);
+const callCap = explicitCallCap ?? frozenCallCap;
+if (callCap > frozenCallCap) {
+  throw new Error(
+    `Call cap ${callCap} exceeds the frozen batch maximum ${frozenCallCap}.`,
+  );
+}
+
+console.log(JSON.stringify({
+  event: "batch.ready",
+  batchId,
+  targetId: targets[0],
+  cells: attempts.length,
+  callCap,
+}, null, 2));
+
+if (listOnly) {
+  for (const { manifest } of attempts) {
+    console.log(
+      `${manifest.repetition}.${manifest.order.ordinalWithinRepetition} ` +
+        `${manifest.case.id} ${manifest.variant}`,
+    );
+  }
+  process.exit(0);
+}
+
+await access(extensionTestsPath);
+const codeCli = await resolveCodeCli();
+let observedProviderCalls = 0;
+let completedCells = 0;
+
+for (const [index, attempt] of attempts.entries()) {
+  validatePrepared(attempt.parent);
+  const existing = await readSummary(attempt.parent);
+  if (existing) {
+    observedProviderCalls += providerCalls(existing);
+    if (existing.status !== "passed") {
+      throw new Error(
+        `Refusing to continue past failed existing cell ${attempt.manifest.attemptId}.`,
+      );
+    }
+    completedCells += 1;
+    reportCell("cell.skipped", attempt.manifest, existing, observedProviderCalls);
+    continue;
+  }
+
+  if (
+    observedProviderCalls + attempt.manifest.runtime.maxProviderCalls > callCap
+  ) {
+    throw new Error(
+      `Starting ${attempt.manifest.attemptId} could exceed the provider-call cap ` +
+        `${observedProviderCalls}/${callCap}.`,
+    );
+  }
+
+  const port = startPort + index;
+  await assertInspectorUnused(port);
+  console.log(JSON.stringify({
+    event: "cell.starting",
+    ordinal: index + 1,
+    total: attempts.length,
+    attemptId: attempt.manifest.attemptId,
+    port,
+  }));
+  launchCode(codeCli, attempt, port);
+  const inspector = await waitForInspector(port, 45_000);
+  await resumeInspector(inspector.webSocketDebuggerUrl);
+  const summary = await waitForSummary(
+    attempt.parent,
+    attempt.manifest.runtime.attemptDeadlineMs + 60_000,
+    attempt.manifest.attemptId,
+  );
+  observedProviderCalls += providerCalls(summary);
+  if (observedProviderCalls > callCap) {
+    throw new Error(
+      `Provider-call cap exceeded: ${observedProviderCalls}/${callCap}.`,
+    );
+  }
+  if (summary.status !== "passed") {
+    reportCell("cell.failed", attempt.manifest, summary, observedProviderCalls);
+    throw new Error(`Cell failed: ${attempt.manifest.attemptId}.`);
+  }
+  completedCells += 1;
+  reportCell("cell.passed", attempt.manifest, summary, observedProviderCalls);
+}
+
+const aggregation = spawnSync(
+  process.execPath,
+  [preparer, "summarize", batchId],
+  { cwd: repository, encoding: "utf8", windowsHide: true },
+);
+if (aggregation.stdout) {
+  process.stdout.write(aggregation.stdout);
+}
+if (aggregation.stderr) {
+  process.stderr.write(aggregation.stderr);
+}
+const batchSummary = JSON.parse(
+  await readFile(
+    path.join(artifactRoot, `batch-${batchId}-summary.json`),
+    "utf8",
+  ),
+);
+if (aggregation.status !== 0 && batchSummary.status !== "failed") {
+  throw new Error(`Batch summary failed with exit ${aggregation.status}.`);
+}
+console.log(JSON.stringify({
+  event: "batch.finished",
+  batchId,
+  targetId: targets[0],
+  completedCells,
+  observedProviderCalls,
+  callCap,
+  decisionStatus: batchSummary.status,
+}));
+if (batchSummary.status !== "passed") {
+  process.exitCode = 1;
+}
+
+async function discoverAttempts(expectedBatchId) {
+  const entries = await readdir(artifactRoot, { withFileTypes: true });
+  const result = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const parent = path.join(artifactRoot, entry.name);
+    let manifest;
+    try {
+      manifest = JSON.parse(
+        await readFile(path.join(parent, "experiment-manifest.json"), "utf8"),
+      );
+    } catch {
+      continue;
+    }
+    if (manifest.batchId === expectedBatchId) {
+      result.push({ parent, manifest });
+    }
+  }
+  return result.sort((left, right) =>
+    left.manifest.repetition - right.manifest.repetition ||
+    left.manifest.order.ordinalWithinRepetition -
+      right.manifest.order.ordinalWithinRepetition
+  );
+}
+
+function validatePrepared(parent) {
+  const validation = spawnSync(
+    process.execPath,
+    [preparer, "validate-prepared", parent],
+    { cwd: repository, encoding: "utf8", windowsHide: true },
+  );
+  if (validation.status !== 0) {
+    throw new Error(
+      `Prepared-attempt validation failed for ${parent}.\n` +
+        `${validation.stdout ?? ""}${validation.stderr ?? ""}`,
+    );
+  }
+}
+
+async function resolveCodeCli() {
+  if (process.env.NAV_VSCODE_CLI) {
+    await access(process.env.NAV_VSCODE_CLI);
+    return process.env.NAV_VSCODE_CLI;
+  }
+  if (process.platform !== "win32" || !process.env.LOCALAPPDATA) {
+    throw new Error("Set NAV_VSCODE_CLI to the VS Code CLI for this profile.");
+  }
+  const candidate = path.join(
+    process.env.LOCALAPPDATA,
+    "Programs",
+    "Microsoft VS Code",
+    "bin",
+    "code.cmd",
+  );
+  await access(candidate);
+  return candidate;
+}
+
+function launchCode(codeCli, attempt, port) {
+  const args = [
+    `--debugId=nav-evidence-${attempt.manifest.attemptId}`,
+    `--inspect-brk-extensions=${port}`,
+    "--disable-updates",
+    "--skip-welcome",
+    "--skip-release-notes",
+    `--extensionDevelopmentPath=${repository}`,
+    `--extensionTestsPath=${extensionTestsPath}`,
+    path.join(attempt.parent, "workspace"),
+  ];
+  const launch = process.platform === "win32"
+    ? spawnSync(
+        process.env.ComSpec ?? "cmd.exe",
+        ["/d", "/s", "/c", commandLine([codeCli, ...args])],
+        { cwd: repository, encoding: "utf8", windowsHide: true },
+      )
+    : spawnSync(codeCli, args, {
+        cwd: repository,
+        encoding: "utf8",
+        windowsHide: true,
+      });
+  if (launch.status !== 0) {
+    throw new Error(
+      `VS Code CLI failed with exit ${launch.status}.\n` +
+        `${launch.stdout ?? ""}${launch.stderr ?? ""}`,
+    );
+  }
+}
+
+function commandLine(parts) {
+  return parts
+    .map((part) => `"${String(part).replaceAll('"', '""')}"`)
+    .join(" ");
+}
+
+async function assertInspectorUnused(port) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+    if (response.ok) {
+      throw new Error(`Inspector port ${port} is already in use.`);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("already in use")) {
+      throw error;
+    }
+  }
+}
+
+async function waitForInspector(port, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      if (response.ok) {
+        const targets = await response.json();
+        const target = targets.find((candidate) =>
+          candidate.type === "node" && candidate.webSocketDebuggerUrl
+        );
+        if (target) {
+          return target;
+        }
+      }
+    } catch {
+      // The Extension Host has not opened its local inspector yet.
+    }
+    await delay(500);
+  }
+  throw new Error(`Extension Host inspector did not open on port ${port}.`);
+}
+
+async function resumeInspector(webSocketDebuggerUrl) {
+  await new Promise((resolve, reject) => {
+    const socket = new WebSocket(webSocketDebuggerUrl);
+    const timer = setTimeout(() => {
+      socket.close();
+      reject(new Error("Timed out while resuming the Extension Host inspector."));
+    }, 5_000);
+    socket.addEventListener("error", () => {
+      clearTimeout(timer);
+      reject(new Error("Failed to connect to the Extension Host inspector."));
+    }, { once: true });
+    socket.addEventListener("open", () => {
+      socket.send(JSON.stringify({
+        id: 1,
+        method: "Runtime.runIfWaitingForDebugger",
+      }));
+    }, { once: true });
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data));
+      if (message.id === 1) {
+        clearTimeout(timer);
+        socket.close();
+        resolve();
+      }
+    });
+  });
+}
+
+async function waitForSummary(parent, timeoutMs, attemptId) {
+  const deadline = Date.now() + timeoutMs;
+  const summaryPath = path.join(parent, "experiment-summary.json");
+  let nextHeartbeat = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const summary = await readSummary(parent);
+    if (summary) {
+      return summary;
+    }
+    if (Date.now() >= nextHeartbeat) {
+      console.log(JSON.stringify({ event: "cell.waiting", attemptId }));
+      nextHeartbeat = Date.now() + 15_000;
+    }
+    await delay(500);
+  }
+  throw new Error(`Timed out waiting for ${summaryPath}.`);
+}
+
+async function readSummary(parent) {
+  try {
+    return JSON.parse(
+      await readFile(path.join(parent, "experiment-summary.json"), "utf8"),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+function reportCell(event, manifest, summary, cumulativeCalls) {
+  console.log(JSON.stringify({
+    event,
+    attemptId: manifest.attemptId,
+    caseId: manifest.case.id,
+    variant: manifest.variant,
+    repetition: manifest.repetition,
+    status: summary.status,
+    providerCalls: providerCalls(summary),
+    cumulativeCalls,
+    inputTokens: summary.providerTelemetry?.totals?.usage?.inputTokens ??
+      "unavailable",
+    elapsedMs: summary.session?.metrics?.elapsedMs ?? "unavailable",
+  }));
+}
+
+function providerCalls(summary) {
+  const value = summary.providerTelemetry?.totals?.calls;
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error("Attempt summary has no valid provider-call count.");
+  }
+  return value;
+}
+
+function normalizeBatchId(value) {
+  return typeof value === "string" &&
+      /^[a-z0-9][a-z0-9._-]{0,79}$/i.test(value)
+    ? value
+    : undefined;
+}
+
+function integerOption(name, fallback) {
+  const prefix = `${name}=`;
+  const argument = process.argv.find((value) => value.startsWith(prefix));
+  if (!argument) {
+    return fallback;
+  }
+  const value = Number(argument.slice(prefix.length));
+  if (!Number.isInteger(value) || value <= 0 || value > 65_535) {
+    throw new Error(`${name} must be a positive integer up to 65535.`);
+  }
+  return value;
+}
+
+function delay(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}

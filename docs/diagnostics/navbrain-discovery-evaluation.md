@@ -186,8 +186,11 @@ npm run test:navbrain:evidence-prepare-batch -- zai main-zai-YYYY-MM-DD
 Prepare only the target authorized for the current run. Each prepared `workspace/` is then run explicitly with the VS Code profile that owns the configured model/key, `--extensionDevelopmentPath=<repo>` and `--extensionTestsPath=<repo>/out/test/navBrainEvidenceAcquisition.live.js`. After all cells, aggregate only that target's batch:
 
 ```powershell
+npm run test:navbrain:evidence-run-batch -- main-zai-YYYY-MM-DD --max-provider-calls=72
 npm run test:navbrain:evidence-summarize -- main-zai-YYYY-MM-DD
 ```
+
+The batch runner is resumable and sequential. It validates each prepared workspace, skips only already-passed cells, starts the next Extension Test Host on a distinct local inspector port, stops on the first failed cell, enforces the explicit aggregate provider-call cap and invokes the same summarizer after all 24 cells. It never copies or prints the configured key.
 
 Preparation and deterministic validation do not start VS Code, access Secret Storage or call a provider. Main-batch preparation also requires a clean Git checkout. The live command must not be started until its paid-call budget is explicitly accepted.
 
