@@ -14,6 +14,7 @@ import {
   parseNavBrainEvidenceAnswer,
   runNavBrainEvidenceSession,
 } from "./navBrainEvidenceAcquisitionHarness";
+import { detectNavBrainLexicalGapSignals } from "./navBrainDecisionStateHarness";
 
 export const NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL =
   "navbrain-evidence-lifetime-v2" as const;
@@ -885,16 +886,10 @@ function findUncoveredDecisionIdentifiers(
   decisionQuestion: string,
   checkpoint: NavBrainEvidenceCheckpoint,
 ): string[] {
-  const activeSupport = [
+  return detectNavBrainLexicalGapSignals(decisionQuestion, [
     checkpoint.claim.text,
     ...checkpoint.observations.map((observation) => observation.supportSummary),
-  ].join("\n").toLocaleLowerCase("en-US");
-  const identifiers = decisionQuestion.match(
-    /\b[A-Za-z][A-Za-z0-9]*(?:[A-Z][A-Za-z0-9]*)+\b/g,
-  ) ?? [];
-  return [...new Set(identifiers)].filter((identifier) =>
-    !activeSupport.includes(identifier.toLocaleLowerCase("en-US"))
-  );
+  ]).map((signal) => signal.value);
 }
 
 function formatCheckpointSupportGaps(identifiers: string[]): string {

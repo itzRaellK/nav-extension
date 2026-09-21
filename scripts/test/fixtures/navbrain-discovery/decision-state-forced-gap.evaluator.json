@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "navbrain-decision-state-forced-gap-v1",
+  "evaluatorRevision": 1,
+  "caseId": "auth-rejected-second-factor",
+  "requiredRecoveryReferenceIds": [
+    "ref-auth-service"
+  ],
+  "requiredRecoveryPaths": [
+    "src/auth/authService.ts"
+  ],
+  "requiredCitationPaths": [
+    "src/auth/authTypes.ts",
+    "src/auth/authService.ts"
+  ],
+  "answerAssertions": [
+    {
+      "id": "rejected-second-factor-decision",
+      "patterns": [
+        "requiresSecondFactor",
+        "false",
+        "rejected",
+        "requiresMfa"
+      ]
+    }
+  ],
+  "supportAssertions": [
+    {
+      "id": "recovered-method-behavior",
+      "patterns": [
+        "requiresSecondFactor",
+        "return",
+        "requiresMfa"
+      ]
+    }
+  ]
+}

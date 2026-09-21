@@ -1,7 +1,7 @@
 # Post-Foundation Attack Plan
 
 Status: active
-Updated: 2026-09-19
+Updated: 2026-09-21
 
 ## Purpose
 
@@ -25,13 +25,15 @@ The 2026-09-17 restart prioritizes the user's reported provider timeouts and unf
 
 Memory and context now have a stricter persistence policy. ProjectMemory records completed agent runs only when they leave durable signal, such as changed files, executed commands, failed verification or review findings. Read-only explanations and failed runs are skipped. Task entries are deduplicated and pruned, verifier/reviewer outcomes are stored only when useful, and the command palette can inspect a single memory entry by run/task. Runtime context now labels Workspace Attachments, NavBrain References and ProjectMemory as separate evidence sources, and each run logs context size/source composition.
 
+The NavBrain discovery program has also moved beyond the initial representation question. Locators reduced initial representation by 72.7%, but evidence acquisition v1 increased cumulative input by 70.8% on DeepSeek and 83.4% on Z.AI because acquired evidence and native conversation state were replayed. The isolated Evidence Lifetime/Replay v2 checkpoint then passed the frozen dense matrix on both targets with complete quality and provenance: DeepSeek reduced median follow-up input by 44.7% and acquisition-inclusive input by 20.9%; Z.AI reduced them by 55.2% and 28.5%. This proves a bounded consolidation/retention mechanism, not a production NavNeuron. Completed live gap-triggered recovery, decision-scoped consumers and production integration remain open.
+
 ## Attack Order
 
-1. Editing quality: validate timeout handling, completion and continuation with DeepSeek V4 Flash.
-2. Release readiness.
-3. Hardening maintenance.
-4. Agent UX follow-ups.
-5. Memory and context follow-ups.
+1. Decision, attention and lifetime: complete the forced-gap decision-state program below.
+2. Runtime context prerequisites: effective-prompt telemetry, budget parity and one cognitive turn across operational tool calls.
+3. Dense/sparse evaluation and an evidence-based adaptive projection policy.
+4. Minimum production integration only after the experimental gates pass.
+5. Existing hardening, UX, editing-quality and private-release tracks remain maintenance work unless new evidence reopens them.
 
 ## 1. Hardening
 
@@ -129,7 +131,7 @@ Goal: make long-running work coherent without bloating prompts.
 
 Tasks:
 
-- None open.
+- Execute the decision-scoped experimental program in section 5. The normative contracts remain owned by [`../architecture/epistemic-memory.md`](../architecture/epistemic-memory.md); this file owns execution order and gates.
 
 Completed:
 
@@ -146,7 +148,55 @@ Done when:
 
 - Repeated tasks reuse useful facts without dragging stale implementation details into every prompt.
 
-## 5. Release Readiness
+## 5. Decision, Attention And Lifetime
+
+Goal: convert the demonstrated checkpoint savings into an explicit, testable architecture in which open decisions determine evidence acquisition, active attention and release.
+
+Current completed foundation:
+
+- locator representation gate: 72.7% median initial character reduction at identical ranking;
+- evidence acquisition v1: quality/provenance passed on both targets, but cumulative input increased, isolating replay/lifetime as the dominant tax;
+- support-aware checkpoint schemas: per-source summaries and exact versioned recovery references;
+- dense Evidence Lifetime/Replay v2: 12/12 raw and checkpoint cells on DeepSeek and Z.AI with positive follow-up and acquisition-inclusive reductions;
+- bounded recovery discipline, stale blocking, branch isolation and a reserved terminal decision turn have deterministic coverage;
+- production Chat, Shadow, Agent and NavBrain behavior remain unchanged.
+
+Active execution order:
+
+1. [x] Add minimum `DecisionState` plus a deterministic reducer to the experimental harness. Provider output may propose recovery, support and outcome events but cannot assign lifecycle status. The reducer covers `open`, `assessing`, `acquiring`, `sufficient`, `committed`, `awaiting_verification`, `closed`, `needs_revalidation` and `blocked`.
+2. [x] Add `GapSignal`, typed `MaterialGap`, `DecisionSupport`, `SufficiencyAssessment` and `ClosureAssessment`. The implementation freezes `GapSignal != MaterialGap`, `Observation != DecisionSupport` and `SufficiencyAssessment != ClosureAssessment`, and requires a committed outcome to cite the current support chain for every required contract and resolved mandatory gap.
+3. [x] Promote the frozen single-recovery auth fixture into separate versioned public/private manifests and implement the capped live protocol. The model receives active support, public contracts and two authorized references; evaluator-only recovery requirements and assertions enter only after the terminal response. Projection, runtime, fixtures and workspace are hash-bound, and persisted summaries omit reasoning, raw response, literal recovery source and credentials.
+4. [ ] Run the forced-gap live gate first on DeepSeek and then independently on Z.AI: active support knows `rejected.requiresMfa = false`, active support omits `requiresSecondFactor -> result.requiresMfa`, and the model must select `ref-auth-service` before `open -> gap -> recovery -> observation -> support -> sufficient -> committed -> verification -> closed` can pass. Each target requires 3/3 repetitions, exact single recovery, complete provenance, token coverage and unchanged workspace.
+5. [ ] Add experimental `RetentionLease` with decision, verification, subtask and receipt consumers. The first policy retains decision leases through `committed` and `awaiting_verification` and releases them only at `closed`; prove shared-consumer and last-consumer behavior.
+6. [ ] Build a decision-oriented WorkingSet from valid consumers and report stored, working and projected nodes separately.
+7. [ ] Make PromptProjection a measured boundary over that WorkingSet; exclude raw reasoning, consumed locators, obsolete tool turns and literal evidence without a current need.
+8. [ ] Emit a lifecycle-driven immutable `DecisionCheckpoint`; keep its historical payload while current validity may become `needs_revalidation`.
+9. [ ] Combine the proven pieces in a run-scoped, in-memory `ActivationSession` and test concurrent decisions, shared evidence and mid-session invalidation.
+10. [ ] Formalize a minimum executive controller with `recover | verify | act | ask_user | answer_with_uncertainty | stop`; stopping after sufficiency is a required outcome.
+11. [ ] Run the frozen dense x sparse matrix, separating candidate selectivity from evidence retention.
+12. [ ] Derive an adaptive snippet/locator/claim/literal/checkpoint policy from those measurements.
+13. [ ] Integrate the minimum demonstrated NavNeuron slice into AgentRuntime without multi-hop association, structural graph expansion or procedural memory.
+
+Gate policy:
+
+- each stage starts with deterministic transition, provenance, validity and omission tests;
+- recovery creates an observation only; a current linked support is required before a material gap can be satisfied;
+- epistemic sufficiency permits commitment, while execution/verification policy exclusively controls closure;
+- live provider work uses immutable manifests, separate DeepSeek/Z.AI batches and explicit call caps;
+- the forced-gap gate blocks leases, WorkingSet and production integration if the complete causal path does not pass;
+- production adoption requires quality, provenance, freshness and safety parity plus net economics, not prompt reduction alone;
+- every comparison reports tokens, request characters, latency, tool calls, recoveries, rereads, retention/replay and cost per correct decision;
+- a failed gate changes the hypothesis or representation before more architecture is added.
+
+Done when:
+
+- a real gap can be detected, recovered and resolved into a grounded verified decision on both configured cloud targets;
+- closing one decision releases only its evidence consumers and never evicts support still needed elsewhere;
+- literal evidence and raw acquisition history leave active attention without losing bounded recoverability;
+- dense and sparse results identify whether savings came from selectivity, retention or both;
+- only the passing minimum slice is eligible for production integration.
+
+## 6. Release Readiness
 
 Goal: prepare the extension for installation and daily use.
 
@@ -182,4 +232,4 @@ Done when:
 
 ## Open Work
 
-The private-deployment gate, configurable child-budget item, multi-graph resume selection, orchestration responsibility split and private Ollama/DeepSeek onboarding check are complete. All tracks in this attack plan now have no open implementation task. NVIDIA and other unavailable providers are out of scope rather than blockers; no public release is implied or planned.
+The immediate active item is capped live execution of the already-versioned forced-gap protocol on DeepSeek, followed independently by Z.AI. The deterministic core, public/private fixture split, live entry point, hashes, ceilings and summaries are complete; `calibration-decision-deepseek-20260921-v2` is prepared but has made zero provider calls. `RetentionLease`, decision-oriented WorkingSet, PromptProjection, lifecycle-driven checkpoints, `ActivationSession`, executive control, dense/sparse evaluation and production integration remain ordered behind the live gate. The private-deployment, child-budget, multi-graph resume, orchestration split and provider-onboarding items remain complete. NVIDIA and other unavailable providers are out of scope rather than blockers; no public release is implied or planned.

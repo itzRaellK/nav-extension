@@ -1,6 +1,6 @@
 # Epistemic Memory Architecture
 
-Status: accepted conceptual architecture; experimental lifetime checkpoint implemented, production NavNeuron not implemented
+Status: accepted conceptual architecture; deterministic decision-state core and forced-gap live protocol implemented; provider execution pending; production NavNeuron not implemented
 Updated: 2026-09-21
 
 ## Purpose
@@ -358,6 +358,243 @@ Most nodes are ephemeral and die with the session. Persistence is opt-in:
 
 This prevents replacing prompt bloat with an unbounded persistent graph.
 
+## Decision-Scoped State
+
+The next experimental slice makes the open decision the operational unit that binds uncertainty, evidence, attention and lifetime. This refines the existing `DecisionNode`; it does not replace it:
+
+```text
+DecisionState = mutable question or objective while evidence is still being acquired and assessed
+DecisionNode  = committed action or conclusion produced by that state
+```
+
+The minimum experimental contract is:
+
+```ts
+interface DecisionState {
+  id: string;
+  objective: string;
+  status:
+    | "open"
+    | "acquiring"
+    | "assessing"
+    | "sufficient"
+    | "committed"
+    | "awaiting_verification"
+    | "closed"
+    | "needs_revalidation"
+    | "blocked";
+
+  requirementIds: string[];
+  supportIds: string[];
+  gapIds: string[];
+  conflictIds: string[];
+  sufficiency: SufficiencyAssessment;
+
+  outcomeId?: string;
+  blockedReason?: string;
+  execution: {
+    status: "not_required" | "pending" | "running" | "succeeded" | "failed";
+    observationIds: string[];
+  };
+  verification: {
+    required: boolean;
+    status: "not_required" | "pending" | "passed" | "failed";
+    observationIds: string[];
+  };
+}
+```
+
+Source validity is derived from the decision's support graph rather than stored independently on `DecisionState`. This prevents a decision from claiming `valid` while one of its required observations is already `stale`.
+
+The model never writes `status` directly. It may propose recovery, support updates or a concrete outcome. A deterministic reducer validates the event and owns every transition:
+
+| From | To | Accepted event and owner |
+| --- | --- | --- |
+| absent | `open` | Harness/controller creates a named decision. |
+| `open` | `assessing` | Reducer loads the initial checkpoint and public requirements. |
+| `open`, `assessing`, `needs_revalidation` | `acquiring` | Model proposes recovery; controller validates decision, gap, reference, budget and authority. |
+| `acquiring` | `assessing` | Harness receives a current authorized observation. Delivery alone does not resolve a gap. |
+| `assessing` | `sufficient` | Deterministic sufficiency calculation passes over structured state. |
+| `assessing` | `acquiring` | A mandatory gap still needs obtainable evidence. |
+| `assessing` | `blocked` | Required evidence, authority, budget or user input is unavailable. |
+| `sufficient` | `committed` | Model proposes a concrete outcome; harness validates structure, support links and provenance. |
+| `sufficient` | `assessing` | New evidence, conflict or invalidation arrives before commitment. |
+| `committed` | `awaiting_verification` | Required execution succeeds, or execution is not required, and verification remains pending. |
+| `committed` | `closed` | Execution and verification are both explicitly `not_required`. |
+| `committed` | `assessing` | Execution produces a corrective observation while recovery budget remains. |
+| `awaiting_verification` | `closed` | Required verification passes. |
+| `awaiting_verification` | `assessing` | Verification produces a correctable failure observation. |
+| `awaiting_verification` | `blocked` | Verification fails without remaining authority or budget. |
+| any non-closed state | `needs_revalidation` | A required support becomes stale before closure. |
+| any non-closed state | `blocked` | An unrecoverable authority, budget or external-input condition occurs. |
+
+Invalid transitions fail deterministically. `committed` is not equivalent to `closed`: it freezes the selected outcome, while execution and verification still retain the evidence needed to establish its consequence. A closed historical decision is never silently rewritten; later invalidation affects the checkpoint's current-validity projection and may open a new revalidation decision rather than mutating history.
+
+Two decisions may share the same evidence without sharing lifecycle. Closing one decision removes only its own retention reason. Evidence remains active while another open decision, verification, dependent subtask or receipt still consumes it.
+
+## Material Gaps And Sufficiency
+
+The current checkpoint schema exposes a lexical absence signal. The next protocol must keep the signal distinct from the decision-scoped gap: detection says that active support does not mention something; policy determines whether that absence is material to the current decision.
+
+```ts
+interface GapSignal {
+  kind: "lexical" | "contract" | "conflict" | "verification" | "model";
+  value: string;
+  source: string;
+}
+
+interface EvidenceNeed {
+  kind: "behavior" | "contract" | "literal" | "dependency" | "verification";
+  subject: string;
+  description: string;
+}
+
+interface SupportRequirement {
+  id: string;
+  decisionId: string;
+  description: string;
+  required: boolean;
+  status: "pending" | "satisfied" | "stale" | "waived";
+  supportIds: string[];
+}
+
+interface MaterialGap {
+  id: string;
+  decisionId: string;
+  description: string;
+  status: "open" | "satisfied" | "waived" | "blocked";
+  materiality: "undetermined" | "mandatory" | "optional";
+  signal: GapSignal;
+  evidenceNeed: EvidenceNeed;
+  selectedReferenceIds: string[];
+  resolvedBySupportIds: string[];
+  resolutionReason?: string;
+}
+
+interface DecisionSupport {
+  id: string;
+  decisionId: string;
+  claim: string;
+  observationIds: string[];
+  resolvesGapIds: string[];
+  validity: "valid" | "needs_revalidation" | "stale";
+}
+
+interface SufficiencyAssessment {
+  result: "sufficient" | "insufficient" | "blocked";
+  satisfiedRequirementIds: string[];
+  missingRequirementIds: string[];
+  openMandatoryGapIds: string[];
+  unresolvedCriticalConflictIds: string[];
+  staleSupportIds: string[];
+  reasons: string[];
+}
+
+interface ClosureAssessment {
+  result: "closable" | "not_closable" | "blocked";
+  executionStatus: DecisionState["execution"]["status"];
+  verificationStatus: DecisionState["verification"]["status"];
+  reasons: string[];
+}
+```
+
+The lifecycle is explicit:
+
+```text
+lexical detector finds an absent identifier
+  -> GapSignal(materiality unknown)
+  -> decision policy classifies materiality against the public objective
+  -> MaterialGap when evidence is genuinely needed
+  -> recovery produces a versioned Observation
+  -> model proposes a DecisionSupport linked to that observation and gap
+  -> validated support satisfies the gap
+  -> sufficiency is recomputed
+```
+
+Recovery does not resolve a gap merely because a file was read. A `DecisionSupport` must state the derived claim, cite current observation IDs and name the gaps it resolves. The reducer validates identity, version and linkage; the model remains responsible for semantic interpretation, and the external evaluator tests that interpretation without feeding its gold answer into runtime input.
+
+Sufficiency is categorical and auditable, not a fabricated universal confidence score. Its calculation is deterministic over structured state:
+
+```text
+sufficient =
+  every required SupportRequirement has current support
+  AND no mandatory MaterialGap remains open
+  AND no critical conflict remains unresolved
+  AND no required support is stale
+```
+
+Budget exhaustion never creates sufficiency; unresolved required evidence plus exhausted budget produces `blocked`. An optional gap may remain visible without preventing sufficiency when policy records why it cannot materially change the selected action.
+
+The inputs to this calculation are mixed by design. State transitions, reference authorization, source versions, support linkage, requirement coverage, gap status, conflicts, budgets and verifier results are deterministic. The model may propose the semantic meaning of an observation, a support claim, materiality for non-contractual gaps and the final outcome. Those proposals do not gain authority until the reducer binds them to current observations, and live evaluation remains external.
+
+Sufficiency and closure are separate. `SufficiencyAssessment` asks whether current evidence supports committing an outcome. `ClosureAssessment` asks whether the committed outcome completed the required execution and verification. Pending verification therefore does not prevent `sufficient`; it prevents `closed`.
+
+The lexical detector may emit only a `GapSignal`; if policy promotes that signal into a `MaterialGap`, its initial materiality is `undetermined`. In the forced-gap fixture, the public question itself makes the named method behavior mandatory, so classification is deterministic. In general tasks the model may propose materiality with an inspectable reason, but controller policy accepts or rejects it. Experimental runtime input must never include evaluator-only required paths, assertions or a private gold answer. Required contracts must come from public task constraints, action policy, current source relationships or verifier requirements.
+
+### Decision-scoped recovery
+
+The current experimental tool accepts paths and records delivered paths globally. The forced-gap protocol must bind every request to the decision and gap that justify its cost:
+
+```json
+{
+  "decisionId": "decision-rejected-second-factor",
+  "requests": [
+    {
+      "gapId": "gap-requires-second-factor",
+      "referenceId": "observation-auth-service"
+    }
+  ]
+}
+```
+
+`referenceId` resolves only to an already-authorized current checkpoint reference. The tool does not accept a new source merely because the model names a path. Delivery creates a new versioned `Observation`; it does not add support or satisfy the gap automatically. A later model response proposes `DecisionSupport`, the reducer validates its observation and gap links, then `DecisionState.supportIds` and `MaterialGap.resolvedBySupportIds` are updated before sufficiency is recomputed.
+
+```text
+RecoveryRequest(decision D1, gap G1, reference R1)
+  -> Observation O3 @ current sourceVersion
+  -> DecisionSupport C3 derived from O3
+  -> C3 resolves G1 and supports D1
+  -> G1 satisfied
+  -> assess(D1)
+```
+
+## Retention Leases
+
+Evidence lifetime should be represented through explicit consumers rather than inferred only from age or prompt capacity:
+
+```ts
+interface RetentionLease {
+  nodeId: string;
+  consumerType: "decision" | "verification" | "subtask" | "receipt";
+  consumerId: string;
+  reason:
+    | "material_support"
+    | "exact_edit"
+    | "pending_verification"
+    | "dependency_contract"
+    | "unresolved_conflict";
+}
+```
+
+A valid lease makes a node eligible for the WorkingSet; it does not force that node into every PromptProjection. Releasing one consumer must not affect other consumers. A node leaves active attention when its last valid lease is removed, while its source or artifact reference remains recoverable. Orphaned leases are invalid state and must be detected rather than retaining evidence forever.
+
+The first lease implementation remains conservative: all leases owned by a decision survive through `committed` and `awaiting_verification`; only `closed` releases that decision's leases. Other consumers remain untouched. Later evidence may justify earlier release of specific exact-edit or acquisition leases, but that optimization is outside the first slice. Automatic expiry cannot enter production until deterministic coverage proves shared consumers, last-consumer release, retention through verification, invalidation and absence of orphan retention.
+
+## Decision Checkpoints And Receipts
+
+A closed decision produces a compact historical consequence:
+
+```text
+DecisionState (mutable)
+  -> committed action/conclusion
+  -> required verification
+  -> DecisionCheckpoint (immutable payload)
+```
+
+The checkpoint carries the outcome, supported claims, bounded per-source summaries, source identities/versions, verification consequence and remaining uncertainties. It excludes provider reasoning, consumed locators, raw tool transcripts and literal source unless a separately authorized artifact reference is required. If a supporting source later changes, the immutable historical payload remains, while a separate current-validity assessment becomes `needs_revalidation` and blocks unsupported projection.
+
+`DecisionCheckpoint` and `SubtaskReceipt` are not synonyms. A checkpoint is internal epistemic consolidation. A receipt is a bounded consequence exported across a task or run boundary. A checkpoint may supply selected data to a receipt, and a supported durable consequence may be explicitly promoted to ProjectMemory, but neither promotion is automatic.
+
 ## Graph, Working Set And Prompt Projection
 
 Storage, active relevance and prompt presence are separate:
@@ -446,7 +683,11 @@ The complete revision-5 Z.AI matrix then passed 12/12 in both branches with comp
 10. NavNeuron does not edit, execute tools, grant permissions or expand mutation scope.
 11. Salience changes attention, not authority or validity.
 12. A closed decision removes its retention reason unless another explicit consumer remains.
-13. Biological analogies do not create implementation requirements without a measurable hypothesis.
+13. `GapSignal` is not `MaterialGap`; lexical absence starts with undetermined materiality.
+14. `Observation` is not `DecisionSupport`; reading evidence does not resolve a gap by itself.
+15. `SufficiencyAssessment` is not `ClosureAssessment`; commitment does not imply execution, verification or lease release.
+16. Only the deterministic reducer changes `DecisionState.status`; model output proposes events and meaning, never its own authority.
+17. Biological analogies do not create implementation requirements without a measurable hypothesis.
 
 ## Relationship To Selective-Context v3
 
@@ -462,19 +703,26 @@ A minimal NavNeuron needs source identity/version, observations, provenance and 
 
 Keep this foundation work independent of the lexical-only v3 experiment. Incremental vector reuse follows bootstrap reconciliation separately; structural discovery and the epistemic implementation sequence below remain distinct workstreams.
 
-## Minimal Implementation Sequence After v3
+## Decision-Scoped Experimental Development Sequence
 
-1. Add component-level context telemetry without persisting sensitive content.
-2. Make working-memory estimates account for native assistant content and reasoning before selection.
-3. Preserve one cognitive assistant turn with multiple operational tool calls without multiplying reasoning.
-4. Introduce in-memory `ActivationSession`, `ObservationNode`, `ClaimNode`, `supports` and `dependsOn` contracts.
-5. Implement `valid`, `stale` and `needs_revalidation` propagation from source versions.
-6. Add explicit WorkingSet and bounded PromptProjection with recovery references.
-7. Add named open decisions, categorical salience reasons and explicit evidence consumers.
-8. Add a bounded executive policy for evidence acquisition, sufficiency and stopping.
-9. Export selected consequences to existing receipts; keep ProjectMemory promotion explicit.
-10. Evaluate adaptive full-snippet/locator/claim/literal projection policies.
-11. Evaluate associative frontier expansion separately against static/top-k retrieval.
+The locator and lifetime experiments have already established the empirical foundation: compact locator representation, correct bounded acquisition, support-aware checkpoint projection and positive cross-model retention economics. The remaining work must proceed through the following gates; a later layer does not enter production merely because its types exist.
+
+Current progress: stages 1 and 2 are implemented in the experimental harness. The reducer owns lifecycle authority; the lexical detector produces only `GapSignal`; recovery produces only a versioned observation; an admitted `DecisionSupport` must cover required contracts and any mandatory gap used by the outcome. Deterministic coverage includes invalid transitions, mandatory and optional gaps, critical conflicts, auditable blocking, stale-source revalidation, verification-gated closure and decision isolation. Stage 3 now has separated public/private fixtures, immutable projection/workspace hashes, a two-call live harness, exact single-recovery enforcement, post-response private evaluation and a three-repetition batch gate. Fifteen focused regressions and the full 508-test suite pass with types, lint and production build. The prepared DeepSeek calibration has not called a provider; live DeepSeek and Z.AI execution remain pending.
+
+1. **Minimum `DecisionState` in the harness -- implemented.** Identity, question, lifecycle status, supports, gaps, source validity, required contracts and structured sufficiency now have a deterministic reducer and transition trace.
+2. **Typed `MaterialGap` and `SufficiencyAssessment` -- implemented.** Lexical detection remains one signal; mandatory and optional gaps, missing contracts, critical conflicts, stale support, support coverage and closure state are separately inspectable without numeric confidence.
+3. **Forced-gap live gate -- protocol implemented, provider execution pending.** Public/private manifests, exact projection hashes, capped two-call execution, post-response evaluation and three-repetition summaries are implemented. DeepSeek and Z.AI must still complete `open -> gap -> bounded recovery -> versioned observation -> support update -> sufficient -> grounded decision -> verification -> closed` without evaluator-only requirements entering model input. Failure at this gate blocks later lifecycle integration.
+4. **Experimental `RetentionLease`.** Tie observations and claims to explicit decision, verification, subtask or receipt consumers. Prove shared consumers, partial release, last-consumer eviction, retention through verification and orphan detection.
+5. **Decision-oriented WorkingSet.** Build active membership from valid leases and current decision needs rather than recency alone. Report stored, working and projected node counts separately.
+6. **PromptProjection boundary.** Render only the representation needed by the current inference: supported claim, source-bound summary, provenance, gaps and recovery references. Literal code, consumed locators, raw tool turns and provider reasoning enter only under an explicit current need.
+7. **Lifecycle-driven `DecisionCheckpoint` and invalidation.** Replace the test-specific closed-decision envelope with an immutable checkpoint emitted by a valid lifecycle transition. Preserve historical content while a separate current-validity assessment can block projection and open revalidation.
+8. **Complete experimental `ActivationSession`.** Combine decisions, observations, claims, minimum typed edges, gaps, leases, WorkingSet and budgets in memory for one run or bounded investigation. Exercise shared evidence, differently timed closures and mid-session invalidation.
+9. **Minimum executive controller.** Formalize the auditable categories `recover | verify | act | ask_user | answer_with_uncertainty | stop`. It selects the next category but does not execute tools, grant authority or determine truth. Stopping after sufficiency is a required behavior and metric.
+10. **Dense x sparse matrix.** Compare raw replay and checkpoint/lifetime under dense evidence, then repeat under 10--20 candidates with only 1--3 material sources. Attribute selectivity and retention gains independently.
+11. **Adaptive evidence policy.** Use measured results to choose among snippet, locator, supported claim, literal recovery and checkpoint projection. Do not encode an intuition-only universal policy.
+12. **Minimum production NavNeuron.** Integrate only the demonstrated run-scoped contracts into AgentRuntime: `ActivationSession`, `DecisionState`, observations/claims, provenance, validity, leases and projection. Keep multi-hop association, structural graph expansion, procedural memory and sophisticated salience outside this slice.
+
+Component telemetry, effective-prompt budget parity and preservation of one cognitive turn across multiple operational tool calls remain runtime prerequisites and may proceed in parallel. They must be complete before production adoption can claim that measured WorkingSet and PromptProjection budgets match provider-visible requests.
 
 Later features such as generalized contradiction resolution, numeric confidence, universal semantic relations, artifact-backed tool outputs, extractive compression and specialized explorer models remain separate hypotheses.
 
@@ -488,6 +736,15 @@ Later features such as generalized contradiction resolution, numeric confidence,
 - PromptProjection is bounded and its unique/replayed characters are measurable;
 - no graph transition broadens tool permissions or mutation scope;
 - deterministic tests cover promotion, invalidation, recovery and omission from the active prompt.
+- deterministic tests reject invalid `DecisionState` transitions and prevent sufficiency with mandatory gaps or stale required support;
+- provider output cannot assign lifecycle status directly;
+- lexical detection creates an undetermined signal before policy can create a material gap;
+- recovery creates a versioned observation but cannot satisfy a gap without an explicit linked `DecisionSupport`;
+- pending execution or verification can coexist with epistemic sufficiency but prevents closure and first-slice lease release;
+- two decisions can share evidence without closing or evicting each other;
+- live forced-gap runs complete on DeepSeek and Z.AI without private evaluator knowledge entering runtime input;
+- stored, working and projected nodes plus tokens, latency, tool calls, recoveries, rereads, replay and cost per correct decision are reported separately;
+- production integration remains blocked until the forced-gap gate and decision-scoped lifetime gates pass.
 
 ## Non-Goals
 

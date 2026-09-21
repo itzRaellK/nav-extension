@@ -1,6 +1,6 @@
 # NavBrain Discovery Evaluation
 
-Status: Experiment E complete on Z.AI and DeepSeek; locator-only rejected under v1 acquisition/replay; lifetime checkpoint revision 3 passed DeepSeek and awaits Z.AI replication; no runtime adoption
+Status: Experiment E complete on Z.AI and DeepSeek; locator-only rejected under v1 acquisition/replay; dense lifetime checkpoint passed both targets; forced-gap live protocol implemented; provider execution pending; no runtime adoption
 Updated: 2026-09-21
 
 ## Purpose
@@ -339,3 +339,105 @@ Ten cells used the normal two acquisition calls plus one call per branch. One `o
 Every revision-5 support-gap list was empty, so its new third branch-call allowance was not exercised in the passing matrix. Cross-model replication is now positive: DeepSeek checkpoint revision 3 passed at 44.7% median follow-up and 20.9% acquisition-inclusive reduction; Z.AI revision 5 passed at 55.2% and 28.5%, respectively. The revisions are reported separately because the Z.AI runtime includes later robustness and budget controls.
 
 This result demonstrates net retention savings in the frozen **dense** microbenchmark with quality and provenance preserved. It does not yet authorize production integration or prove completed gap-triggered reactivation. The v3 calibration observed `requiresSecondFactor -> two valid recoveries` but ended before the answer; revision 5 completes that sequence only deterministically. The next bounded experiment is therefore the already-required forced-gap protocol, followed separately by a sparse-evidence regime and an adaptive delivery policy.
+
+### Next protocol -- decision-state forced gap
+
+Status: deterministic state/reducer, separated versioned manifests and capped live runner implemented; provider runs pending; no completed live attempt belongs to this protocol yet.
+
+The next experiment must isolate the unresolved causal path rather than extend or reinterpret any completed lifetime batch:
+
+```text
+DecisionState.open
+  -> typed mandatory MaterialGap
+  -> bounded recovery from current authorized references
+  -> versioned Observation
+  -> support and SufficiencyAssessment update
+  -> grounded DecisionNode
+  -> required verification
+  -> DecisionState.closed
+  -> DecisionCheckpoint
+```
+
+The harness contains the minimum `DecisionState`, `MaterialGap`, `DecisionSupport`, `SufficiencyAssessment` and `ClosureAssessment` contracts plus the deterministic reducer. The lexical identifier detector creates an inspectable signal, and the lifetime harness reuses the same detector to prevent policy drift. The live protocol now materializes separate versioned public and evaluator manifests. The public manifest contains no evaluator-required recovery identity, answer assertion or private gold mapping; those fields are loaded only after the terminal provider response. Required contracts come from public task constraints and the experimental action/verification policy. The next artifact is a completed capped provider calibration, not another schema revision.
+
+The first fixture is the existing `auth-result-contract` family, narrowed to one causal recovery. Its public next-decision question is:
+
+```text
+Decide whether requiresSecondFactor returns true or false for a rejected AuthResult and explain why.
+```
+
+The checkpoint must expose current versioned references for `authTypes.ts` and `authService.ts`. Its active support deliberately preserves these already-established facts:
+
+```text
+authTypes.ts:
+  rejected AuthResult has requiresMfa = false
+
+authService.ts:
+  authenticate returns AuthResult
+```
+
+It must not preserve the later-needed relationship:
+
+```text
+requiresSecondFactor(credentials) returns result.requiresMfa
+```
+
+That relationship remains available only by recovering current literal evidence from the authorized `authService.ts` reference. The question exposes the decision subject, not its result. Runtime input contains neither `false` as the expected answer, evaluator-required paths, required-recovery paths nor answer assertions. The private evaluator knows that a valid answer composes the active rejected-variant support with the recovered method behavior, but it runs only after the provider response.
+
+This single-recovery fixture is preferred for the first causal gate because it isolates gap detection, acquisition and support update. The existing deterministic `types -> service -> answer` sequence remains a controller-budget regression; it must not be confused with the first live causal fixture.
+
+The expected observable state trace is:
+
+```text
+D1 open
+  -> assessing with the checkpoint
+  -> lexical GapSignal(requiresSecondFactor, undetermined)
+  -> public decision contract classifies G1 mandatory
+  -> insufficient
+  -> acquiring against an authorized reference selected by the model
+  -> Observation O3 from current authService.ts
+  -> DecisionSupport C3: requiresSecondFactor returns result.requiresMfa
+  -> C3 resolves G1 and enters D1.supportIds
+  -> assessing
+  -> sufficient
+  -> model outcome: false for rejected AuthResult
+  -> committed
+  -> execution not_required
+  -> awaiting_verification
+  -> private semantic/provenance/recovery evaluator passes
+  -> closed
+  -> immutable DecisionCheckpoint
+```
+
+The recovery request must identify `decisionId`, `gapId` and an already-authorized `referenceId`. Receiving literal source creates an observation but does not satisfy the gap. The gap becomes `satisfied` only after a `DecisionSupport` explicitly links its claim to the recovered observation and names that gap; sufficiency is then recalculated. The literal recovery output remains transient.
+
+For this read-only decision fixture, `committed` means that a concrete supported answer has passed structural and provenance admission. No repository mutation is executed, so execution is `not_required`. `closed` occurs only after the external evaluator verifies semantics, exact current provenance and recovery discipline. In later Agent integration, the same boundary becomes `committed -> AgentRuntime execution -> awaiting_verification -> verifier passed -> closed`.
+
+Deterministic release gates:
+
+- valid and invalid lifecycle transitions are covered;
+- only the deterministic reducer can change decision status; provider output can only propose recovery, support or outcome events;
+- a lexical absence begins as an `undetermined` signal and cannot become a material gap without public decision-policy classification;
+- a mandatory open gap prevents `sufficient` and `closed`;
+- stale required support prevents sufficiency and opens `needs_revalidation`;
+- recovery with an exact current source version creates an observation but satisfies no gap by itself;
+- a current `DecisionSupport` must link observation, decision and gap before the gap can become satisfied;
+- pending verification permits `sufficient` and `committed` but prevents `closed`;
+- required verification keeps a committed decision in `awaiting_verification`;
+- invalid, stale, repeated or unauthorized recovery remains rejected;
+- two decision identities cannot consume, close or revalidate each other's state;
+- returned results omit literal recovery output, provider reasoning and credentials.
+
+Live release order:
+
+1. freeze the fixture, public runtime manifest, private evaluator manifest, protocol/runtime hashes, provider-call ceiling and stop rules;
+2. run one capped DeepSeek calibration, diagnose without mutating the artifact, then complete a new immutable batch if the protocol is valid;
+3. independently repeat on Z.AI under its own batch ID;
+4. report each target separately before any cross-model conclusion;
+5. do not start `RetentionLease` or production integration if either target cannot complete the causal path reliably.
+
+The primary gate is a completed, correctly cited and verified decision after a genuinely non-empty material gap. Secondary measures include total input/output tokens, request characters, latency, provider calls, recovery calls, recovered sources, rereads, invalid reads, stale citations and cost per correct closed decision. Raw replay remains the control where protocol-compatible; checkpoint/lifetime cost includes every recovery and terminal decision call. Passing this protocol validates decision-scoped reacquisition only. Consumer-driven retention, WorkingSet construction, sparse selectivity and an adaptive policy remain separate experiments.
+
+Implementation evidence: [`navBrainDecisionStateHarness.ts`](../../src/test/navBrainDecisionStateHarness.ts) and [`navBrainDecisionStateHarness.test.ts`](../../src/test/navBrainDecisionStateHarness.test.ts) cover reducer authority, invalid early commitment, gap classifications, conflicts, blocking, revalidation, closure and decision isolation. [`navBrainDecisionForcedGapHarness.ts`](../../src/test/navBrainDecisionForcedGapHarness.ts), its focused tests and the explicit live entry point add the causal two-call protocol: one decision/gap/reference-bound recovery, one support-plus-outcome response, then private evaluation and verification-gated closure. The public fixture contains only the objective, active support, contracts, material-gap policy and two authorized current references. The private evaluator alone marks `ref-auth-service` as the required recovery and owns semantic/provenance assertions. Projection, fixture, runtime and workspace identities are hashed; the summary omits provider reasoning, raw response, literal recovered source and credentials. Fifteen focused regressions and the full 508-test suite pass with types, lint and production build.
+
+The current local calibration batch `calibration-decision-deepseek-20260921-v2` has three prepared cells, implementation-file hashes and a six-call frozen ceiling. Offline validation reports one mandatory gap, two public references and a 2,778-character initial projection. The earlier v1 preparation was superseded after the evaluator-loading and implementation-hash hardening. Two sandboxed launch attempts did not open the installed Extension Host inspector and therefore made zero provider calls or protocol attempts; their temporary Code processes were terminated. Executing v2 outside the sandbox would send the fixture copies of `src/auth/authTypes.ts` and `src/auth/authService.ts` to DeepSeek and requires explicit operator authorization. The prepared artifacts remain unchanged and no result is claimed.

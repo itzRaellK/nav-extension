@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "navbrain-decision-state-forced-gap-v1",
+  "case": {
+    "id": "auth-rejected-second-factor",
+    "decisionId": "decision-rejected-second-factor",
+    "objective": "Decide whether requiresSecondFactor returns true or false for a rejected AuthResult and explain why.",
+    "requirements": [
+      {
+        "id": "requirement-rejected-contract",
+        "description": "Know the rejected AuthResult requiresMfa value.",
+        "required": true
+      },
+      {
+        "id": "requirement-second-factor-behavior",
+        "description": "Know the requiresSecondFactor return behavior.",
+        "required": true
+      }
+    ],
+    "references": [
+      {
+        "id": "ref-auth-types",
+        "path": "src/auth/authTypes.ts",
+        "startLine": 1,
+        "endLine": 28,
+        "checkpointObservationId": "observation-auth-types",
+        "activeSupport": {
+          "id": "support-rejected",
+          "claim": "Rejected AuthResult has requiresMfa false.",
+          "satisfiesRequirementIds": [
+            "requirement-rejected-contract"
+          ]
+        }
+      },
+      {
+        "id": "ref-auth-service",
+        "path": "src/auth/authService.ts",
+        "startLine": 1,
+        "endLine": 35,
+        "checkpointObservationId": "observation-auth-service-summary",
+        "activeSupport": {
+          "id": "support-authenticate",
+          "claim": "AuthService.authenticate returns AuthResult after normalization and audit.",
+          "satisfiesRequirementIds": []
+        }
+      }
+    ],
+    "gapPolicy": {
+      "identifier": "requiresSecondFactor",
+      "gapId": "gap-requires-second-factor",
+      "description": "Active support does not establish the requiresSecondFactor return behavior.",
+      "classificationReason": "The public objective directly asks for this method behavior.",
+      "evidenceNeed": {
+        "kind": "behavior",
+        "subject": "requiresSecondFactor",
+        "description": "Determine which AuthResult value the method returns as its boolean result."
+      }
+    },
+    "verificationRequired": true
+  }
+}

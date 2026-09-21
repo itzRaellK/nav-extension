@@ -39,7 +39,7 @@ const extensionTestsPath = path.join(
 if (!batchId) {
   throw new Error(
     "Usage: run-navbrain-evidence-batch <batch-id> [--list] " +
-      "[--protocol=evidence-v1|evidence-lifetime-v2] " +
+      "[--protocol=evidence-v1|evidence-lifetime-v2|decision-state-forced-gap-v1] " +
       "[--start-port=9340] [--max-provider-calls=72] [--max-cells=1] " +
       "[--continue-on-cell-failure]",
   );
@@ -88,9 +88,12 @@ const codeLauncher = await resolveCodeLauncher();
 verifyCodeLauncher(codeLauncher);
 if (listOnly) {
   for (const { manifest } of attempts) {
+    const ordinal = manifest.order?.ordinalWithinRepetition ?? manifest.repetition;
+    const variant = manifest.variant ??
+      manifest.order?.branchOrder?.join("->") ??
+      manifest.protocolVersion;
     console.log(
-      `${manifest.repetition}.${manifest.order.ordinalWithinRepetition} ` +
-        `${manifest.case.id} ${manifest.variant ?? manifest.order.branchOrder.join("->")}`,
+      `${manifest.repetition}.${ordinal} ${caseIdOf(manifest)} ${variant}`,
     );
   }
   process.exit(0);
@@ -242,8 +245,8 @@ async function discoverAttempts(expectedBatchId) {
   }
   return result.sort((left, right) =>
     left.manifest.repetition - right.manifest.repetition ||
-    left.manifest.order.ordinalWithinRepetition -
-      right.manifest.order.ordinalWithinRepetition
+    (left.manifest.order?.ordinalWithinRepetition ?? 0) -
+      (right.manifest.order?.ordinalWithinRepetition ?? 0)
   );
 }
 
@@ -459,9 +462,9 @@ function reportCell(event, manifest, summary, cumulativeCalls) {
   console.log(JSON.stringify({
     event,
     attemptId: manifest.attemptId,
-    caseId: manifest.case.id,
+    caseId: caseIdOf(manifest),
     variant: manifest.variant,
-    branchOrder: manifest.order.branchOrder,
+    branchOrder: manifest.order?.branchOrder,
     repetition: manifest.repetition,
     status: summary.status,
     providerCalls: providerCalls(summary),
@@ -477,6 +480,14 @@ function providerCalls(summary) {
   const value = summary.providerTelemetry?.totals?.calls;
   if (!Number.isInteger(value) || value < 0) {
     throw new Error("Attempt summary has no valid provider-call count.");
+  }
+  return value;
+}
+
+function caseIdOf(manifest) {
+  const value = manifest.case?.id ?? manifest.case?.caseId;
+  if (typeof value !== "string" || !value) {
+    throw new Error("Experiment manifest has no case identity.");
   }
   return value;
 }
@@ -524,8 +535,16 @@ function resolveProtocolConfig(value) {
       expectedCells: 12,
     };
   }
+  if (value === "decision-state-forced-gap-v1") {
+    return {
+      artifactDirectory: "decision-state-forced-gap-v1",
+      preparer: "prepare-navbrain-decision-state-experiment.mjs",
+      extensionTest: "navBrainDecisionForcedGap.live.js",
+      expectedCells: 3,
+    };
+  }
   throw new Error(
-    "--protocol must be evidence-v1 or evidence-lifetime-v2.",
+    "--protocol must be evidence-v1, evidence-lifetime-v2 or decision-state-forced-gap-v1.",
   );
 }
 
