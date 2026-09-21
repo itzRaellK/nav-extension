@@ -344,7 +344,7 @@ Evidence: [`navBrainEvidenceAcquisitionHarness.ts`](../../src/test/navBrainEvide
 
 ### ADR-2026-09-21-21: Fork Accepted Evidence At A Decision Checkpoint
 
-Date: 2026-09-21. Status: accepted experimental contract; reference-only DeepSeek batch complete and rejected; support-aware checkpoint revision validated offline.
+Date: 2026-09-21. Status: accepted experimental contract; checkpoint revision 3 passed DeepSeek, independent Z.AI replication pending.
 
 Context: Experiment E showed that locator representation and acquisition preserve quality/provenance but lose economically because a second inference replays the locator packet, assistant/tool turn and literal observation. Comparing a smaller initial packet against that cumulative replay conflates two independent variables: candidate selectivity and evidence retention. Deleting individual native tool messages inside an active provider conversation can also violate protocol requirements and would not prove that supported knowledge survives the deletion.
 
@@ -386,7 +386,7 @@ Evidence: checkpoint schema 2 and evaluator revision 4 in [`navBrainEvidenceLife
 
 ### ADR-2026-09-21-24: Reactivate Evidence When The Next Decision Exposes A Support Gap
 
-Date: 2026-09-21. Status: accepted experimental revision; deterministic validation complete, live comparison pending.
+Date: 2026-09-21. Status: accepted experimental revision; DeepSeek passed all frozen gates, Z.AI and forced-gap validation pending.
 
 Context: per-source support summaries preserve attribution only for facts that were actually consolidated. In the remaining schema-2 failure, the new question required `requiresSecondFactor`, but neither the active claim nor the `authService.ts` support summary mentioned that method. The checkpoint retained a recoverable current reference, yet the model answered from insufficient active support and cited only the type definition. This is a sufficiency/stopping problem, not another compression or source-ranking problem.
 
@@ -394,9 +394,9 @@ Decision: checkpoint schema 3 derives code-like identifiers from the next-decisi
 
 Alternatives: always recovering every reference would collapse back toward raw replay. Injecting evaluator-required paths would leak the gold answer. Treating every natural-language token as a gap would create noisy mandatory exploration. Ignoring the missing support repeats the observed provenance failure.
 
-Consequences: the policy introduces minimal decision-scoped metacognition and may add a provider/tool turn only when active memory is insufficient. Its cost must include recovery. Lexical absence is only a warning; it cannot prove a claim false or authorize a read by itself. Production paths remain unchanged. DeepSeek must pass a fresh batch before independent Z.AI replication.
+Consequences: the policy introduces minimal decision-scoped metacognition and may add a provider/tool turn only when active memory is insufficient. Its cost must include recovery. Lexical absence is only a warning; it cannot prove a claim false or authorize a read by itself. Production paths remain unchanged. DeepSeek passed the complete matrix, so independent Z.AI replication can begin. Because no DeepSeek cell actually exposed a gap, a separate forced-gap experiment remains mandatory before claiming that reactivation works.
 
-Evidence: deterministic projection marks `requiresSecondFactor` when absent from active support and removes the warning when a source-linked support summary contains it. The checkpoint still omits literal source, tool transcripts and reasoning; recovery limits and stale blocking remain unchanged. Fixtures, type checking, lint, production build and all 489 tests pass without a provider call for this revision.
+Evidence: deterministic projection marks `requiresSecondFactor` when absent from active support and removes the warning when a source-linked support summary contains it. The checkpoint still omits literal source, tool transcripts and reasoning; recovery limits and stale blocking remain unchanged. Fixtures, type checking, lint, production build and all 489 tests pass. The complete 48-call DeepSeek batch passed 12/12 in both branches with complete provenance, 44.7% median follow-up input reduction and 20.9% acquisition-inclusive reduction. All gap lists were empty and recovery calls were zero, so this is target-level policy evidence, not live causal evidence for reactivation.
 
 ## Open Work
 

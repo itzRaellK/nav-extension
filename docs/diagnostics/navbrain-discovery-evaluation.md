@@ -1,6 +1,6 @@
 # NavBrain Discovery Evaluation
 
-Status: Experiment E complete on Z.AI and DeepSeek; locator-only rejected under v1 acquisition/replay; no runtime adoption
+Status: Experiment E complete on Z.AI and DeepSeek; locator-only rejected under v1 acquisition/replay; lifetime checkpoint revision 3 passed DeepSeek and awaits Z.AI replication; no runtime adoption
 Updated: 2026-09-21
 
 ## Purpose
@@ -297,6 +297,10 @@ That failure is not another generic attribution loss. In its acquisition, the co
 
 Checkpoint schema 3 therefore adds a minimal, decision-scoped sufficiency signal. It extracts code-like identifiers from the new question, compares them with the active claim and per-source support summaries, and renders only the missing identifiers as potential support gaps. Those gaps are explicitly not evidence or mandatory reads. The projection must recover the smallest likely current reference when a material assertion depends on an uncovered fact instead of filling it from model knowledge. `checkpointRevision: 3` enters the runtime hash. Deterministic coverage confirms that `requiresSecondFactor` is flagged when absent and disappears when its support summary is active, while raw source, tools and reasoning remain expired.
 
-No model, embedding provider or paid API was called while implementing and deterministically validating checkpoint schema 3. The excluded evaluator revisions 1 and 2 made eight DeepSeek calls each. The complete reference-only and support-aware batches made 48 calls each and remain failed on their frozen gates. A fresh sufficiency-aware DeepSeek batch is required before Z.AI replication.
+The complete DeepSeek checkpoint-revision-3 batch `main-lifetime-deepseek-2026-09-21-v5` **passed every frozen gate** in 48 calls. Raw replay and checkpoint each passed 12/12 and 3/3 per task; provenance, token coverage and read/recovery discipline were complete. Median checkpoint follow-up input was **44.7% lower** than raw replay, median acquisition-inclusive input was **20.9% lower**, and median follow-up request characters were **47.0% lower**. This is the first target-specific positive end-to-end lifetime result.
+
+The causal limit is equally important: all 12 acquisitions happened to include the identifiers needed by their follow-up decisions. Every `checkpointProjectionGaps` list was empty and no recovery call occurred. The batch therefore validates checkpoint revision 3 as a complete policy on DeepSeek, but it does **not** demonstrate that gap detection or reactivation caused the improvement or repaired the prior missing-support scenario. A separate gap-forced protocol must exercise `missing active support -> bounded recovery -> grounded decision`; its result cannot be inferred from this batch.
+
+No model, embedding provider or paid API was called while implementing and deterministically validating checkpoint schema 3. The excluded evaluator revisions 1 and 2 made eight DeepSeek calls each. The complete reference-only and support-aware batches made 48 calls each and failed their frozen gates. Checkpoint revision 3 made 48 calls and passed DeepSeek. Independent Z.AI replication is next; forced-gap reactivation remains a separate experiment.
 
 The complete deterministic suite passes 489 tests with type checking, lint and the production build.
