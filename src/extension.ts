@@ -108,9 +108,10 @@ function registerInternalAgentE2ECommands(
     { dispose: () => { for (const controller of pending.values()) { controller.abort(); } } },
     vscode.commands.registerCommand(
       "nav.internal.agentE2EConfiguredProfile",
-      async (provider: string, id: string) => {
+      async (provider: string, id: string, allowUnavailable = false) => {
         const profile = getConfiguredModelProfiles().find((candidate) =>
-          candidate.provider === provider && candidate.id === id && candidate.status !== "unavailable"
+          candidate.provider === provider && candidate.id === id &&
+          (allowUnavailable || candidate.status !== "unavailable")
         );
         if (!profile) { throw new Error("Requested live-test model is not configured and enabled."); }
         if (!(await resolveProviderApiKey(secretStorage, provider, profile.apiKeySecretKey))) {

@@ -47,6 +47,7 @@ interface ExperimentManifest {
     provider: string;
     model: string;
     expectedContextWindow?: number;
+    allowUnavailableProfile: boolean;
     maxOutputTokens: number;
     callTimeoutMs: number;
     attemptDeadlineMs: number;
@@ -95,6 +96,7 @@ export async function run(): Promise<void> {
     "nav.internal.agentE2EConfiguredProfile",
     manifest.runtime.provider,
     manifest.runtime.model,
+    manifest.runtime.allowUnavailableProfile,
   );
   assert.ok(profile, "The frozen provider profile is unavailable.");
   assert.ok(

@@ -84,6 +84,8 @@ Both variants within a batch receive the same question, model, system instructio
 
 A batch has exactly one frozen target. The supported targets are `deepseek` (`deepseek-v4-flash`) and `zai` (`glm-5.3-flash` through the configured OpenAI-compatible Z.AI endpoint). Each target receives its own 24-cell batch and summary. Attempts from different targets must never share a batch ID or be pooled into the primary paired metrics; a second target is an independent replication, not extra repetitions of the first.
 
+The explicitly prepared DeepSeek target may activate its otherwise disabled profile only inside the Extension Test Host. This exception is unavailable to production commands, does not rewrite `nav.models`, still requires the exact configured profile and Secret Storage key, and does not select a fallback model.
+
 The runner preserves native assistant/reasoning replay for provider protocol correctness but does not persist reasoning. Its artifacts contain the structured answer, source/version citations, read ranks, hashes, elapsed time and provider size/usage telemetry. An apparently correct locator answer fails if it cites required files without first reading them. Unsupported paths, stale versions and any fixture mutation also fail.
 
 Primary cost is cumulative provider `inputTokens` across the whole attempt. Cumulative serialized request characters are a separate structural proxy and are never substituted for missing usage. Additional metrics are:

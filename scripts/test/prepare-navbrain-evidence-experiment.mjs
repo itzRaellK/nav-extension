@@ -47,6 +47,7 @@ const targets = Object.freeze({
     provider: "deepseek",
     model: "deepseek-v4-flash",
     expectedContextWindow: 64_000,
+    allowUnavailableProfile: true,
   }),
   zai: Object.freeze({
     provider: "openai",
@@ -683,6 +684,7 @@ function runtimeFor(targetId) {
     provider: target.provider,
     model: target.model,
     expectedContextWindow: target.expectedContextWindow,
+    allowUnavailableProfile: target.allowUnavailableProfile ?? false,
   });
 }
 
