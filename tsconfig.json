@@ -23,6 +23,7 @@
         "artifacts",
         "dist",
         "node_modules",
-        "out"
+        "out",
+        "scripts/test/fixtures"
     ]
 }

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "maxResults": 5,
+  "maxCharsPerSnippet": 1400,
+  "cases": [
+    {
+      "id": "auth-result-contract",
+      "query": "authenticate AuthResult requiresMfa",
+      "requiredPaths": [
+        "src/auth/authService.ts",
+        "src/auth/authTypes.ts"
+      ]
+    },
+    {
+      "id": "login-mfa-consumer",
+      "query": "LoginForm submit authenticate requiresMfa",
+      "requiredPaths": [
+        "src/ui/LoginForm.tsx",
+        "src/auth/authService.ts"
+      ]
+    },
+    {
+      "id": "order-receipt-total",
+      "query": "format order receipt totalCents currency",
+      "requiredPaths": [
+        "src/orders/orderReceipt.ts",
+        "src/orders/orderTotals.ts"
+      ]
+    },
+    {
+      "id": "checkout-rollout-flag",
+      "query": "checkout regionalShipping feature flag rollout enabled",
+      "requiredPaths": [
+        "src/config/featureFlags.ts",
+        "src/orders/checkoutFlow.ts"
+      ]
+    }
+  ]
+}

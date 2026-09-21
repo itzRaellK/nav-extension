@@ -314,6 +314,20 @@ Consequences: schema v1 remains readable but supplies no granular cache hits; a 
 
 Evidence: [`navBrainVectorBuilder.ts`](../../src/core/navBrain/navBrainVectorBuilder.ts), vector-manifest/store/currentness integration and [`navBrainVectorBuilder.test.ts`](../../src/test/navBrainVectorBuilder.test.ts). The full preflight passed 458 tests with types, lint and build. The final installed `nav.nav@0.1.5` smoke sent 3 local embedding inputs initially, 1 after a single offline file edit and 0 on the unchanged reopen; two hashes were reused after the edit and all four persisted artifacts retained identical SHA-256 and `mtime` on the final phase. The tested VSIX SHA-256 is `71246cc6da9abf81753966628c98f9aca1c241db698c9a847510e82558ec6e90`. No paid/cloud model was called.
 
+### ADR-2026-09-20-19: Publish Source Changes Only From Committed Reconciliations
+
+Date: 2026-09-20. Status: accepted, implemented and confirmed by the installed private VSIX.
+
+Context: future provenance/validity consumers need to know when an indexed source changes, but raw filesystem notifications do not prove which source set was successfully observed or committed. Publishing before the reconciliation concurrency guards finish could mark downstream knowledge stale for a revision the NavBrain never accepted. Publishing file contents would also turn a lifecycle event into another context transport.
+
+Decision: publish a schema-versioned source-change event only after the source manifest/index commit and successful `reconciled @ revision` transition. Include the confirmed revision, optional prior source-set identity, baseline/scope/index flags and deterministic `added | updated | removed` source-version deltas. Exclude file contents, embeddings, claims and reasoning. Preserve rename as remove plus add. Emit nothing for no-op, failed, dirty, superseded or uncommitted attempts. Clone payloads per listener and isolate listener/publisher failure from the committed reconciliation. Expose the event through `NavExtensionApi.schemaVersion = 1`.
+
+Alternatives: publishing watcher notifications is low-latency but not reconciled evidence. Diffing only index chunks misses empty or index-equivalent source changes. Sending complete source text increases retention and data exposure. Coupling the event immediately to NavNeuron or automatic claim invalidation would combine infrastructure with an unvalidated epistemic policy.
+
+Consequences: consumers receive a stable post-commit fact about source versions and can build explicit revalidation rules later. Scope-only changes remain observable. The event does not say that a source is semantically relevant, that a prior claim became false or that any content should enter a prompt. Since the event follows commit, consumer failure cannot roll back NavBrain state.
+
+Evidence: [`navBrainSourceEvents.ts`](../../src/core/navBrain/navBrainSourceEvents.ts), reconciliation/activation integration and deterministic event/race tests. The complete preflight passed 465 tests with types, lint and production build. The installed `nav.nav@0.1.6` smoke observed one three-addition baseline event, one update event after an offline single-file edit and zero events on an unchanged reopen. The tested VSIX SHA-256 is `b76f2ff8702a24e77446cc71de39fe1aeaabac0d630814d282b48ba39a4ad811`; no paid/cloud model was called.
+
 ## Open Work
 
 - Promote only durable decisions here.

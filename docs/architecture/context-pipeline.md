@@ -239,7 +239,60 @@ The final installed smoke exercised `nav.nav@0.1.5` (VSIX SHA-256 `71246cc6da9ab
 | One offline file edit | 1 | 1 | Changed row regenerated; two compatible rows reused. |
 | Unchanged reopen | 0 | 0 | All four persisted artifacts retained identical SHA-256 and `mtime`. |
 
-The ignored evidence is `artifacts/navbrain-reopen-smoke/2026-09-20T21-05-31-710Z/report.json`. No paid/cloud provider was called. This small fixture proves update granularity and reopen idempotence, not large-repository latency or embedding quality. The next NavBrain increment is versioned source-change events for future consumers; locator packets, structural relations, progressive activation and NavNeuron remain later, distinct hypotheses.
+The ignored evidence is `artifacts/navbrain-reopen-smoke/2026-09-20T21-05-31-710Z/report.json`. No paid/cloud provider was called. This small fixture proves update granularity and reopen idempotence, not large-repository latency or embedding quality. Versioned source-change events were implemented in the next increment below; locator packets, structural relations, progressive activation and NavNeuron remain later, distinct hypotheses.
+
+### Versioned Source-Change Events - 2026-09-20
+
+Status: implemented, covered deterministically and confirmed through the public API of the installed private VSIX.
+
+The event boundary is the successful reconciliation commit, not a raw filesystem notification. A watcher event may mark state `dirty` and schedule work, but consumers receive a source event only after the source set has been scanned, verified again, committed and published as `reconciled @ revision`.
+
+```text
+filesystem signal or bootstrap
+  -> reconciliation begins
+  -> candidate source set and index
+  -> second source verification
+  -> atomic index/source-manifest commit
+  -> tracker publishes reconciled revision
+  -> build and publish source-change event
+```
+
+`NavBrainSourceChangeEvent.schemaVersion = 1` contains:
+
+- workspace name and the newly confirmed `revision`;
+- optional previous source-set identity;
+- `baseline`, `scopeChanged` and `indexChanged`;
+- deterministic URI-sorted `added`, `updated` and `removed` deltas;
+- `relativePath` and `sourceVersion` only, never file contents or model-derived claims.
+
+An initial source manifest produces one baseline event whose entries are additions. Same-identity path/version changes are updates. A rename remains a removal plus addition because path participates in source identity and embedding input. Scope changes are observable even when the bounded source list is otherwise equal.
+
+No event is published for an unchanged source set under the same scope, or from failed, dirty, superseded or uncommitted attempts. Concurrent reconciliation requests share one attempt, so one committed revision produces at most one event through that path. Listeners receive independent structured clones. A synchronous exception or rejected listener promise is reported but cannot stop other listeners or roll back the already committed revision.
+
+The extension activation API is versioned separately:
+
+```ts
+interface NavExtensionApi {
+  schemaVersion: 1;
+  navBrain: {
+    onDidReconcileSources: vscode.Event<NavBrainSourceChangeEvent>;
+  };
+}
+```
+
+This is infrastructure for future consumers. It does not mark claims stale, create observations, run NavNeuron, alter Agent retrieval or persist a new epistemic graph. A consumer must still define its own versioned dependency and revalidation rules.
+
+Deterministic coverage validates ordering, baseline/scope/no-op behavior, update identity, content exclusion, listener isolation, reconciliation failure/race paths and single publication under concurrent callers. The complete preflight passed **465 tests**, type checks, lint and production build.
+
+The installed `nav.nav@0.1.6` smoke (VSIX SHA-256 `b76f2ff8702a24e77446cc71de39fe1aeaabac0d630814d282b48ba39a4ad811`) subscribed through the API returned by `extension.activate()`. It observed:
+
+| Phase | Source events | Delta | Embedding inputs |
+| --- | ---: | --- | ---: |
+| Fresh three-file workspace | 1 | baseline: 3 × `added` | 3 |
+| One offline edit to `src/a.ts` | 1 | 1 × `updated` | 1 |
+| Unchanged reopen | 0 | none | 0 |
+
+The ignored report is `artifacts/navbrain-reopen-smoke/2026-09-21T01-56-58-963Z/report.json`. Only local Ollama `nomic-embed-text:latest` was used; no paid/cloud provider was called.
 
 ### Associative Retrieval Direction
 
@@ -346,7 +399,7 @@ It should stay curated and factual. It is not a dump of the whole conversation.
 ## Open Work
 
 - Measure NavBrain bootstrap verification I/O/latency on larger repositories separately.
-- Expose versioned reconciled source-change events for future consumers without turning retrieval into truth or silently implementing epistemic invalidation.
+- Evaluate small locator packets, structural relations and progressive activation as separate retrieval hypotheses before connecting them to epistemic invalidation.
 - Continue moving any remaining source-specific context gathering out of `ChatViewProvider` as `ContextOrchestrator` grows.
 - Extend provenance from source/message IDs to richer per-observation citation edges in persisted run history.
 - Improve persisted conversation/history support.

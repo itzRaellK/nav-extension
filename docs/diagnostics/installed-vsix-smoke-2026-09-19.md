@@ -63,3 +63,17 @@ The phase-2 v2 manifest retained two hashes from phase 1 and introduced exactly 
 The reusable command remains `npm run test:navbrain:installed-smoke`; it now derives the expected extension version and VSIX path from `package.json`. The successful ignored report is `artifacts/navbrain-reopen-smoke/2026-09-20T21-05-31-710Z/report.json`.
 
 The deterministic preflight passed 458 tests, type checks, lint and the production build before the final package was created. The fixture proves exact-input reuse for one small offline edit and idempotence for one unchanged reopen. It does not benchmark large repositories, assess semantic retrieval quality or validate future source-event/NavNeuron behavior.
+
+## NavBrain Versioned Source Events - 20/09
+
+The packaged `nav.nav@0.1.6` (VSIX SHA-256 `b76f2ff8702a24e77446cc71de39fe1aeaabac0d630814d282b48ba39a4ad811`) extended the same isolated three-host fixture. The driver now activates the installed extension, validates `NavExtensionApi.schemaVersion = 1` and subscribes to `navBrain.onDidReconcileSources` before the delayed bootstrap.
+
+| Phase | Event count | Event content | Embedding inputs |
+| --- | ---: | --- | ---: |
+| 1 — fresh workspace | 1 | `baseline: true`; 3 × `added` | 3 |
+| 2 — `src/a.ts` edited offline | 1 | `baseline: false`; 1 × `updated` | 1 |
+| 3 — unchanged reopen | 0 | no event | 0 |
+
+The phase-2 event named only the versioned `src/a.ts` source delta and carried no file contents. Phase 3 simultaneously proved event no-op, zero embedding work and unchanged SHA-256/`mtime` for all persisted NavBrain artifacts.
+
+The ignored report is `artifacts/navbrain-reopen-smoke/2026-09-21T01-56-58-963Z/report.json`. The complete deterministic preflight passed 465 tests, type checks, lint and production build. Only local Ollama `nomic-embed-text:latest` was called. This proves the installed API/event sequencing for the small fixture; it does not implement or validate NavNeuron, claim invalidation, structural relations or large-repository behavior.

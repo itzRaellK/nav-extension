@@ -24,6 +24,151 @@ O Nav controla contexto, ferramentas, permissões e validação. Os modelos part
 
 Inclui anexos de arquivos/pastas, gerenciamento de modelos, histórico e atividades, ferramentas de arquivos, terminal, testes, Git, diagnósticos, preview e pesquisa web opcional. Oferece desfazer a última execução quando existe um plano de undo.
 
+## Arquitetura da implementação atual
+
+Esta seção descreve o checkout executável em `nav.nav@0.1.6`. “Atual” significa implementado e coberto pelo código; ideias aceitas, mas ainda não entregues, aparecem somente nas seções de evolução.
+
+### Mapa de camadas e dependências
+
+```text
+VS Code
+├── comandos, configuração, Secret Storage e filesystem
+└── Webview
+      ↓ mensagens tipadas
+extension.ts — composition root e API pública v1
+      ↓
+ChatViewProvider — fachada da aplicação por conversa
+      ├── intenção + modo → workflow
+      ├── ContextOrchestrator → anexos / RepoMap / NavBrain / ProjectMemory
+      ├── ModelRouter → perfil e papéis
+      └── execução
+          ├── Chat → AIProvider
+          ├── Shadow → contexto web opcional → documento virtual read-only
+          └── AgentConversationRunner
+                ├── exploração / plano / subtarefas
+                ├── AgentRuntime → AgentToolRegistry → ferramentas
+                └── verificação → correção limitada → revisão
+
+Persistência lateral
+├── VS Code Settings: perfis e políticas
+├── Secret Storage: credenciais
+└── globalStorage: NavBrain/ProjectMemory por workspace + estado global de subtarefas
+```
+
+| Camada | Responsabilidade atual | Não deve assumir |
+| --- | --- | --- |
+| `src/extension.ts` | Compor serviços, registrar comandos/lifecycle e publicar a API da extensão. | Decidir intenção, executar ferramentas ou armazenar regra de domínio. |
+| `src/ui/` | Renderizar Webview/Settings, transportar mensagens e apresentar atividade, aprovações, receipts e resultados. | Acessar diretamente providers ou transformar saída do modelo em mutação. |
+| `ChatViewProvider` | Manter a sessão da conversa e coordenar workflow, contexto, roteamento, cancelamento e entrega. | Ser fonte de verdade do workspace; é uma fachada de aplicação, não evidência. |
+| `src/core/context/` | Selecionar fontes, condensar e montar o contexto derivado. | Promover resumo a fato autoritativo. |
+| `src/core/navBrain/` | Indexar, reconciliar, buscar e versionar a representação recuperável do repositório. | Declarar que um candidato recuperado é verdadeiro sem leitura atual da fonte. |
+| `src/core/agent/` | Planejar, executar ciclos de ferramenta, controlar escopo/orçamento, verificar e resumir consequências. | Executar ações fora do registro/política de ferramentas. |
+| `src/core/projectMemory/` | Preservar fatos, decisões, convenções, issues e tarefas selecionadas entre execuções. | Persistir automaticamente todo raciocínio ou toda observação transitória. |
+| `src/providers/` | Adaptar transportes ao contrato comum, normalizar capacidades, uso e falhas. | Escolher sozinho papel, autonomia ou ferramenta. |
+
+As dependências apontam da composição/UI para contratos de domínio e adaptadores. O core não conhece HTML da Webview; providers não conhecem ferramentas; ferramentas recebem contexto e autorização do runtime. Há hosts injetáveis em componentes de armazenamento e teste para separar regras determinísticas das APIs do VS Code.
+
+### Ativação e ciclo de vida da extensão
+
+`activate()` é o composition root. Ele instancia `SecretStorage`, o provedor de documentos Shadow, `ChatViewProvider` e `SettingsPanel`; registra comandos de chat, modelos, NavBrain e ProjectMemory; inicia o lifecycle do NavBrain; e associa todos os disposables ao `ExtensionContext`.
+
+A API pública retornada pela ativação possui `schemaVersion: 1` e, neste checkpoint, expõe `navBrain.onDidReconcileSources`. O evento é uma superfície de integração, não um mecanismo de decisão: consumidores recebem somente revisões reconciliadas e não podem reverter o commit do NavBrain.
+
+O estado de conversa, abort controllers, aprovações pendentes, contexto traduzido e plano de undo permanecem ligados à sessão do `ChatViewProvider`. Nova conversa, cancelamento e dispose encerram trabalho pendente. Tarefas duráveis usam stores explícitos; não dependem de o objeto de UI continuar vivo.
+
+### Pipeline de uma solicitação
+
+1. **Entrada:** a Webview envia uma mensagem tipada com texto, modo, autonomia, preferência local/cloud, modelo explícito e anexos. O host cria uma identidade de sessão e um `AbortController`.
+2. **Anexos e intenção:** caminhos são resolvidos dentro do workspace. O modo explícito prevalece; em `Auto`, o `IntentOrchestrator` classifica a intenção e `conversationWorkflow` escolhe Chat, Agent ou Shadow.
+3. **Contexto:** `ContextOrchestrator` compõe fontes identificadas. Chat/Shadow podem pedir referências antecipadas ao NavBrain; Agent normalmente adia essa recuperação para `navbrain.search`. Anexos, RepoMap e ProjectMemory entram por políticas próprias.
+4. **Condensação:** `ContextCondenser` decide entre histórico literal e `TranslatedContext`, preserva mensagens recentes e mantém referências às fontes fornecidas. Falha ou ausência de um perfil `context` retorna ao caminho literal.
+5. **Roteamento:** `ModelRouter` filtra perfis disponíveis por capacidade e preferência de runtime. Seleção explícita mantém fallback no mesmo provider; seleção automática respeita a ordem configurada. No Agent, executor, planner e reviewer podem usar perfis distintos dentro da preferência local/cloud resolvida.
+6. **Execução:** Chat chama o provider; Shadow produz um documento virtual read-only; Agent entra no ciclo controlado de decisões e ferramentas descrito adiante.
+7. **Pós-processamento:** resposta, verificação, review, métricas, histórico, receipts e plano de undo são normalizados antes de chegar à Webview. Somente execuções elegíveis alimentam ProjectMemory.
+8. **Observabilidade e término:** estágios registram duração; cancelamento propaga por sinal; a atividade final congela o tempo total. Erros de provider são categorizados para que autenticação, limite, timeout, rede, sobrecarga, cancelamento e tools incompatíveis não virem uma falha genérica.
+
+`ChatViewProvider` é hoje a maior fachada de aplicação e concentra a composição desse pipeline. Serviços de intenção, contexto, roteamento, Agent e memória já estão separados; reduzir a fachada futuramente é refatoração de ownership, não mudança obrigatória do comportamento.
+
+### Modelos e providers
+
+Um `ModelProfile` identifica `provider + id`, capacidades, janela, saída máxima, timeout, endpoint, opções de request e overrides adaptativos para subtarefas. As capacidades atuais são `chat`, `context`, `coder`, `shadow`, `agent`, `review`, `reasoning`, `tool-use`, `vision` e `embedding`.
+
+`providerFactory` cria três famílias:
+
+- Ollama local, sem chave;
+- NVIDIA, com chave resolvida no Secret Storage;
+- qualquer provider com endpoint configurado, pelo adaptador OpenAI-compatible e chave canônica `provider.<provider>.apiKey` ou override do perfil.
+
+Todos implementam `AIProvider`: mensagens, tools nativas opcionais, resposta, reasoning opcional e usage parcial. O contrato já reserva `streamChat` e a capacidade `streaming`, mas os três adaptadores concretos atuais declaram `streaming: false`; a entrega de produção continua baseada em resposta completa. Uso ausente permanece indisponível, nunca é convertido em zero.
+
+O protocolo OpenAI-compatible normaliza tools, aliases, histórico e usage; para DeepSeek thinking, o `reasoning_content` original exigido pelo transporte é preservado entre rodadas nativas, mas continua sendo estado transitório do provider — não memória ou evidência do Nav.
+
+### Fronteiras de confiança e estado
+
+| Representação | Autoridade e lifetime |
+| --- | --- |
+| Arquivo lido no workspace + versão/SHA | Evidência corrente para o conteúdo observado; uma alteração posterior invalida essa observação. |
+| Índice/resultado do NavBrain | Localizador derivado. Só é atual após reconciliação; mesmo atual, orienta uma leitura, não substitui a fonte. |
+| `TranslatedContext` | Síntese derivada e recuperável pelas referências validadas; pode expirar ou ser refeita. |
+| ProjectMemory | Memória durável, limitada e curada; útil para contexto, mas não substitui confirmação de código mutável. |
+| `reasoning_content` | Estado de inferência/transporte. Pode ser necessário ao provider, mas não é conhecimento epistemológico. |
+| `SubtaskReceipt` | Consequência compacta de trabalho concluído, com paths, SHA, aceite, verificação e pendências. |
+| Plano/decisão do modelo | Proposta sem efeito até passar por contrato, escopo, aprovação e execução de ferramenta. |
+
+Essa separação sustenta quatro regras: recuperação não é confirmação; hipótese não é fato; persistido não significa atual; e conhecido não significa presente no prompt.
+
+### Persistência e identidades
+
+| Dado | Local | Identidade/controle |
+| --- | --- | --- |
+| Perfis e políticas `nav.*` | VS Code Settings | Configuração do usuário/workspace; sem chaves em texto nos perfis. |
+| Chaves de provider | VS Code Secret Storage | Provider canônico ou override explícito do perfil. |
+| Índice NavBrain | `globalStorage/navbrain/workspaces/<workspace>/navbrain-index.json` | Índice lógico e `indexedAt`; cache em memória com TTL. |
+| Fontes NavBrain | `navbrain-sources.json` | `scopeVersion`, fingerprint do conjunto e `sourceVersion` por URI/path. |
+| Vetores NavBrain | `navbrain-vectors.json` + `navbrain-vectors.bin` | Provider/model/endpoint/template, revisão do índice e hash exato de cada input. |
+| ProjectMemory | storage derivado por workspace, `project-memory.json` | Schema v1, até 120 entradas e limites por categoria/texto. |
+| Subtarefas | `globalStorage/agent-subtasks/latest-agent-subtasks.json` | Schema v1, até 20 grafos; retomada por run id, objetivo e paths. |
+| Conversa e undo corrente | memória do Extension Host | Ligados à sessão; não formam um log epistemológico persistente. |
+
+NavBrain separa `sourceVersion` de `embeddingInputHash`: a primeira responde se a fonte observada continua atual; a segunda, se um vetor representa exatamente o texto/template/modelo enviados ao embedding. Escritas de índice/manifesto de fontes são serializadas e publicadas de forma atômica; vetores só ficam utilizáveis quando manifesto, binário, dimensão, identidade e revisão estão alinhados.
+
+### Execução segura do Agent
+
+`AgentToolRegistry` é a única porta para operações do modelo. Ele resolve aliases não ambíguos, normaliza o input conforme o schema, captura falhas como observações estruturadas e limita uma observação a 16.000 caracteres. O conjunto atual inclui leitura/escrita de workspace, NavBrain, terminal, scripts/testes, Git, diagnósticos, preview, web opcional e tools externas do VS Code quando habilitadas.
+
+Cada tool declara risco, efeitos, necessidade de change set, política de aprovação, idempotência, timeout, concorrência e tipo de observação. O runtime exige `workspace.planChanges` antes de mutações e só considera uma operação concluída depois da observação correspondente. Escritas usam escopo e SHA esperado quando aplicável; terminal e rede obedecem políticas separadas. Web é opt-in, requer aprovação por chamada e bloqueia hosts locais/privados.
+
+O loop controla passos, chamadas repetidas, erros consecutivos, retries do provider, cancelamento e orçamento. Resultados antigos entram na working memory como receipts limitados; isso reduz replay, embora a autópsia v3 tenha provado que o replay nativo de conteúdo/reasoning ainda exige correção posterior.
+
+### Observabilidade, validação e distribuição
+
+- `ConversationPerformanceTrace` mede estágios cumulativos de orquestração, contexto, retrieval, provider e Agent.
+- Telemetria de provider registra estrutura da chamada, duração, retries, falha e usage/cache quando retornados, sem inferir custo ou tokens ausentes.
+- `AgentRunMetrics` registra decisões, tools, falhas, aprovações, loops, reuso de observações e exaustões.
+- A Webview mostra atividade transitória e tempo decorrido; o receipt final preserva a duração congelada.
+- Testes determinísticos vivem em `src/test/`; smokes e runners instalados ficam em `scripts/test/`. Chamadas reais são opt-in e separadas do preflight.
+- `esbuild` gera `dist/extension.js`; o empacotamento VSIX inclui somente runtime, manifesto, licença, changelog, README e recursos necessários.
+
+A validação tem níveis distintos: tipos/lint/build; testes determinísticos no Extension Host; fixtures live explicitamente autorizadas; e smoke do VSIX realmente instalado em perfil isolado. Um nível não é descrito como evidência de outro.
+
+### Mapa de diretórios
+
+| Caminho | Ownership |
+| --- | --- |
+| `src/extension.ts` | Composition root, registros e API pública. |
+| `src/ui/` | Webview, Settings Hub, componentes, scripts e estilos. |
+| `src/commands/` | Adaptadores de comandos VS Code para serviços do core. |
+| `src/core/context/` | Fontes, RepoMap, condensação, cache e política. |
+| `src/core/navBrain/` | Índice, busca, embeddings, store, reconciliação, lifecycle e eventos. |
+| `src/core/agent/` | Runtime, drivers, tools, planejamento, subtarefas, verificação, review, histórico e undo. |
+| `src/core/projectMemory/` | Memória durável e storage por workspace. |
+| `src/core/shadow/` | Rascunho read-only, documento virtual e contexto web. |
+| `src/core/performance/` | Rastreamento de duração por estágio. |
+| `src/providers/` | Contrato comum, adapters, protocolo e telemetria. |
+| `src/test/` | Regressões determinísticas e entradas live explicitamente separadas. |
+| `scripts/test/` | Preparadores, avaliadores e smokes instalados/isolados. |
+| `docs/` | Arquitetura, produto, decisões e evidência diagnóstica. |
+
 ## NavBrain: recuperação de código
 
 Camada local de indexação e busca do workspace:
@@ -39,8 +184,8 @@ Chat e Shadow podem receber referências antecipadamente. No Agent, a recuperaç
 
 | Camada | Escopo | Situação |
 | --- | --- | --- |
-| Atual | Recuperação lexical/semântica, persistência, fontes versionadas, reconciliação no bootstrap/live e reuso vetorial por entrada exata | Primeiro e segundo incrementos implementados, validados deterministicamente e confirmados no VSIX instalado. |
-| Próxima evolução | Eventos públicos e versionados de alteração de fonte | Expor mudanças reconciliadas para consumidores futuros sem transformar recuperação em verdade nem antecipar a invalidação epistemológica. |
+| Atual | Recuperação lexical/semântica, persistência, fontes versionadas, reconciliação no bootstrap/live, reuso vetorial por entrada exata e eventos versionados pós-reconciliação | Três incrementos implementados, validados deterministicamente e confirmados no VSIX instalado. |
+| Próxima evolução | Localizadores pequenos, relações estruturais e ativação progressiva | Avaliar as capacidades separadamente antes de escolher uma política de descoberta proativa. |
 | Visão arquitetural | Localizadores, relações estruturais, ativação progressiva e integração com NavNeuron | Direção conceitual; embeddings não equivalem a relações verificadas de chamadas, retornos ou consumidores. |
 
 **Persistido não significa atual.** O [Bootstrap Reconciliation Contract](architecture/context-pipeline.md#navbrain--bootstrap-reconciliation-contract) é a fonte normativa do primeiro incremento. Ao abrir, verificar o conjunto de fontes indexáveis em disco, aplicar somente os deltas necessários e representar `unknown`, `reconciling`, `reconciled @ revision`, `dirty` e `failed`. A revisão cobre o universo efetivamente indexado, incluindo alterações locais e arquivos novos; não depende apenas de Git. Seu fingerprint deve ser estável para fontes/escopo iguais; `observedAt` é metadado, não identidade.
@@ -55,13 +200,20 @@ Roteiro desta frente, separado da avaliação de contexto seletivo:
 - [x] **Primeiro incremento:** implementar reconciliação no bootstrap com fontes/versões, estado explícito e testes determinísticos de delta offline, no-op sem mudanças, concorrência, falha, escopo limitado e migração legada. Em 20/09, **418 testes aprovados**, incluindo 26 novos; tipos, lint, build e controles offline A/B/C aprovados. Política de recuperação e algoritmo de rebuild vetorial preservados; nenhuma chamada real a modelos.
 - [x] Fazer smoke de reabertura na extensão privada atualizada. Em 20/09, `nav.nav@0.1.4` foi instalado em perfil isolado e aberto em três Extension Hosts: criação inicial, alteração com o host fechado e nova abertura sem mudanças. `Nav: NavBrain Status` foi invocado nas três fases; a primeira e a segunda fizeram uma chamada local de embedding cada, enquanto a terceira fez zero e preservou hash e `mtime` de índice, manifesto de fontes, manifesto vetorial e binário vetorial. Evidência no [smoke do VSIX instalado](diagnostics/installed-vsix-smoke-2026-09-19.md#navbrain-bootstrap-reopening--2009).
 - [x] **Segundo incremento:** reaproveitar chunks/vetores compatíveis e gerar embeddings só para entradas que precisem. O manifesto vetorial v2 separa `sourceVersion` de `embeddingInputHash` e registra provider, modelo, endpoint, dimensão produzida e versão do template. O hash cobre exatamente `path + snippet normalizado`, portanto rename muda a entrada mesmo com conteúdo idêntico. Vetores `stale` ficam disponíveis apenas como cache de rebuild; busca semântica, contexto automático e comando manual exigem índice e identidade correntes. Manifestos v1 continuam legíveis, mas sem hashes não fornecem reuso granular; os que não possuem revisão da fonte são sempre `stale`. Em 20/09, **458 testes passaram** com tipos, lint e build. A VSIX privada `nav.nav@0.1.5` confirmou 3 inputs iniciais, exatamente 1 após uma edição offline e 0 na reabertura inalterada, preservando os dois vetores compatíveis.
-- [ ] Expor eventos versionados de alteração de fonte para consumidores futuros, sem promover a recuperação a verdade nem implementar invalidação epistemológica silenciosamente.
+- [x] **Terceiro incremento:** expor eventos versionados de alteração de fonte somente depois de uma reconciliação confirmada. O payload v1 contém revisão observada, identidade anterior do conjunto, `baseline`, mudança de escopo/índice e deltas determinísticos `added | updated | removed` com `sourceVersion`, nunca conteúdo. Rename permanece remove+add. No-op, falha, tentativa dirty ou superseded não publicam; erro de consumidor não desfaz o commit. A API pública `NavExtensionApi.schemaVersion = 1` expõe `navBrain.onDidReconcileSources`, sem implementar NavNeuron. Em 20/09, **465 testes passaram** com tipos, lint e build. A VSIX privada `nav.nav@0.1.6` emitiu baseline com três adições, uma atualização após edição offline e zero evento no reopen inalterado.
 - [ ] Avaliar localizadores pequenos, relações estruturais e ativação progressiva como capacidades distintas, preservando a busca lexical/semântica já existente.
+  - [x] Congelar a separação das três hipóteses e implementar `LocatorPacket v1` de forma isolada, mantendo consulta, ranking e runtime inalterados. O pacote contém source-set, path/range, `sourceVersion` e sinais lexicais da própria query, sem código, resumo ou claim. Cinco testes determinísticos cobrem proveniência, stale omission, deduplicação, limite, honestidade semântica e redução estrutural para menos de 25% da fixture de snippets.
+  - [x] Versionar tarefas e gabaritos de fontes exigidas e passar o gate offline de representação. Quatro tarefas congeladas obtiveram 4/4 de recall completo das fontes exigidas, 4/4 de paridade no ranking e redução mediana de 72,7% dos caracteres contra os mesmos resultados em snippets completos (faixa de 67,2% a 74,8%). O avaliador reutiliza a busca lexical e projeta o mesmo ranking nos dois formatos, sem chamar modelo, embeddings ou runtime da extensão. Aquisição real de evidência, leituras adicionais, latência, custo total e qualidade final permanecem para a comparação controlada seguinte.
+  - [ ] Comparar, em execução isolada e com ranking congelado, a aquisição de evidência usando snippets completos versus somente localizadores; medir leituras confirmatórias, precisão, tempo/chamadas até a primeira evidência, custo total e resultado verificado antes de propor integração ao runtime.
+  - [ ] Prototipar relações estruturais em índice derivado/versionado, com gold de edges e sem usar similaridade semântica como relação de programa.
+  - [ ] Comparar top-k fixo com frontier progressiva somente depois das duas avaliações anteriores, sob budgets explícitos e sem antecipar NavNeuron.
 - [ ] Integrar o NavNeuron mínimo sobre fontes versionadas, observações, provenance e eventos; um grafo estrutural completo não é pré-requisito para validar `Observation → Claim → needs_revalidation`.
 
 A v3 usou recuperação lexical no runner isolado, não embeddings. Essa frente não explica retroativamente suas falhas, não altera seus artefatos e não substitui a recalibração de confiabilidade pré-v4 descrita adiante.
 
-Detalhes das duas entregas e limites estão na [validação da reconciliação](architecture/context-pipeline.md#implementation-and-validation--2026-09-20) e na [validação do reuso vetorial incremental](architecture/context-pipeline.md#incremental-vector-reuse--2026-09-20). A verificação faz duas passagens pelas fontes; não é zero leitura nem comprovação de latência em repositórios grandes. O estado pode ser inspecionado no comando de status; manifesto persistido e sucesso de uma sessão anterior não substituem nova verificação.
+Detalhes das três entregas e limites estão na [validação da reconciliação](architecture/context-pipeline.md#implementation-and-validation--2026-09-20), na [validação do reuso vetorial incremental](architecture/context-pipeline.md#incremental-vector-reuse--2026-09-20) e no [contrato de eventos versionados](architecture/context-pipeline.md#versioned-source-change-events--2026-09-20). A verificação faz duas passagens pelas fontes; não é zero leitura nem comprovação de latência em repositórios grandes. O estado pode ser inspecionado no comando de status; manifesto persistido e sucesso de uma sessão anterior não substituem nova verificação.
+
+O [protocolo de avaliação de descoberta](diagnostics/navbrain-discovery-evaluation.md) mantém três perguntas independentes. Localizadores testam representação; relações estruturais testam conhecimento verificável da estrutura do programa; ativação progressiva testa política de exploração. O primeiro slice existe apenas como contrato e teste offline em [`navBrainLocators.ts`](../src/core/navBrain/navBrainLocators.ts). O gate determinístico passou nas quatro tarefas versionadas, mas isso ainda não mede o custo de o agente abrir as fontes nem sua qualidade final; Chat, Shadow, Agent e `navbrain.search` continuam no comportamento anterior.
 
 ### Direção associativa e epistemológica
 
@@ -125,7 +277,7 @@ Código: [`agentConversationRunner.ts`](../src/core/agent/agentConversationRunne
 
 Os mecanismos estão implementados e o smoke interativo do VSIX instalado foi concluído em perfil isolado, incluindo edição aprovada, receipt, ProjectMemory e undo exato. A confiabilidade geral em tarefas com vários arquivos, retomadas e modelos reais continua limitada aos cenários medidos; o timeout por requisição ao provedor não constitui um prazo global para toda a tarefa.
 
-O repo oferece `npm run check-types`, `npm run lint`, `npm test` e suítes de smoke/E2E do agente. Em 19/09, a suíte atual passou **392 testes**, tipos, lint e build. O [estudo de caso Aurora Coffee](diagnostics/deepseek-2026-09-17.md#estudo-de-caso-aurora-coffee) registra as falhas reproduzidas e as correções que originaram os cenários repetíveis usados na referência de confiabilidade. O [smoke do VSIX instalado](diagnostics/installed-vsix-smoke-2026-09-19.md) cobre o caminho privado de instalação e uso; ele não substitui a avaliação com tarefas e modelos variados.
+O repo oferece `npm run check-types`, `npm run lint`, `npm test` e suítes de smoke/E2E do agente. Em 20/09, o preflight atual passou **465 testes**, tipos, lint e build. O [estudo de caso Aurora Coffee](diagnostics/deepseek-2026-09-17.md#estudo-de-caso-aurora-coffee) registra as falhas reproduzidas e as correções que originaram os cenários repetíveis usados na referência de confiabilidade. O [smoke do VSIX instalado](diagnostics/installed-vsix-smoke-2026-09-19.md) cobre o caminho privado de instalação e uso, reabertura/reuso incremental do NavBrain e os eventos públicos do terceiro incremento; ele não substitui a avaliação com tarefas e modelos variados.
 
 As [decisões](product/decisions.md) explicam os limites das correções; o [protocolo de avaliação](diagnostics/performance-quality.md#evaluation-protocol) distingue testes, execução real e aceite externo. Artefatos brutos das rodadas são locais e não acompanham o checkout.
 

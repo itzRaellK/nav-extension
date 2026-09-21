@@ -554,6 +554,7 @@
     "lint": "eslint src",
     "test": "vscode-test",
     "test:selective-context:fixtures": "node scripts/test/prepare-selective-context-experiment.mjs validate-fixtures",
+    "test:navbrain:discovery-fixtures": "npm run compile-tests && node scripts/test/run-navbrain-discovery-evaluation.mjs",
     "test:navbrain:installed-smoke": "node scripts/test/run-navbrain-installed-smoke.mjs",
     "test:agent:e2e": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs",
     "test:agent:smoke": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-smoke.mjs",
