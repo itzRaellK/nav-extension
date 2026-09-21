@@ -313,7 +313,7 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
         prepared: options.prepared,
         checkpoint,
         followUp: options.followUp,
-        maxProviderCalls: options.maxBranchCalls ?? 2,
+        maxProviderCalls: options.maxBranchCalls ?? 3,
         signal: options.signal,
       }),
     );

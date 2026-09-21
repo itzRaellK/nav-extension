@@ -601,6 +601,75 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(!JSON.stringify(result).includes("export interface AuthAudit"));
   });
 
+  test("reserves a terminal decision call after two sequential recoveries", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const [servicePath, typesPath] = prepared.requiredPaths;
+    const finalAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "requiresSecondFactor returns false for a rejected AuthResult because it returns result.requiresMfa and rejected has requiresMfa false.",
+      evidence: phaseOneAnswer.evidence,
+      uncertainties: [],
+    };
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "sequential-phase-one-read",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      { content: JSON.stringify(finalAnswer) },
+      {
+        content: "",
+        toolCalls: [{
+          id: "recover-types-first",
+          name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+          input: { paths: [typesPath] },
+        }],
+      },
+      {
+        content: "",
+        toolCalls: [{
+          id: "recover-service-second",
+          name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+          input: { paths: [servicePath] },
+        }],
+      },
+      { content: JSON.stringify(finalAnswer) },
+    ]);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      followUp: {
+        id: "sequential-gap-recovery",
+        question:
+          "Decide whether requiresSecondFactor returns false for a rejected AuthResult.",
+        requiredPaths: [...prepared.requiredPaths],
+        requiredRecoveryPaths: [...prepared.requiredPaths],
+        answerAssertions: [{
+          id: "decision",
+          patterns: [
+            "requiresSecondFactor",
+            "false",
+            "rejected",
+            "requiresMfa",
+          ],
+        }],
+      },
+    });
+
+    assert.strictEqual(result.providerCalls, 6);
+    assert.strictEqual(result.rawReplay.evaluation.passed, true);
+    assert.strictEqual(result.checkpointProjection.providerCalls, 3);
+    assert.strictEqual(result.checkpointProjection.recoveryCalls, 2);
+    assert.strictEqual(result.checkpointProjection.recoveredSourceCount, 2);
+    assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
+  });
+
   test("fails recovery discipline for invalid or repeated checkpoint reads", async () => {
     const prepared = prepareAuthCase(fixture);
     const phaseOneAnswer = authAnswer(prepared);

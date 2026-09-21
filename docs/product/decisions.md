@@ -412,6 +412,20 @@ Consequences: canonicalization remains authority-neutral because it can only col
 
 Evidence: `main-lifetime-zai-2026-09-21-v1` completed 12 cells/51 calls, automatically scored 9/12 in each branch and failed. Eleven token-complete pairs showed diagnostic medians of 55.4% lower follow-up input and 28.6% lower acquisition-inclusive input; the official medians were unavailable and remain so. Two exact bounded recoveries passed, one line-qualified checkpoint answer was semantically correct, and two generation paths failed to yield parseable visible checkpoint output. Deterministic regressions for negative language, bounded path canonicalization and provider-failure isolation pass within the complete 492-test suite together with types, lint and build. The detailed immutable audit is in the [discovery evaluation record](../diagnostics/navbrain-discovery-evaluation.md#zai-checkpoint-revision-3-replication----2026-09-21).
 
+### ADR-2026-09-21-26: Reserve A Decision Turn After Sequential Evidence Recovery
+
+Date: 2026-09-21. Status: accepted experimental revision; new Z.AI batch pending.
+
+Context: the first cell of `main-lifetime-zai-2026-09-21-v3` produced the first non-empty live schema-3 gap, `requiresSecondFactor`. Z.AI responded by recovering `authTypes.ts`, then `authService.ts`, both from current checkpoint references and without reread. The frozen checkpoint branch allowed only two provider calls, so it exhausted its budget after receiving the second observation and never had a turn in which to answer. Raw replay passed. This is a controller-budget failure: two valid evidence acquisitions do not themselves constitute the terminal decision.
+
+Decision: checkpoint runtime revision 5 increases `maxBranchCalls` from 2 to 3 and the theoretical per-cell provider ceiling from 7 to 9. The third turn is an opportunity to decide after at most two sequential recovery rounds; it does not expand the authorized reference set, per-call path limit, source-version policy or read-discipline rules. The same ceiling applies to both branches and both providers, and every call remains measured.
+
+Alternatives: requiring the model to request all references in parallel is cheaper when it works but is not a reliable controller invariant. Treating the second tool result as an implicit answer would invent a decision the model did not make. Unbounded recovery would reintroduce exploratory cost and weaken stopping guarantees. Special-casing this task would leak benchmark knowledge.
+
+Consequences: the theoretical full-batch cap becomes 108 calls, although normal no-recovery cells still use four calls total. Sequential recovery can now complete a grounded answer, and its full token cost is charged to the checkpoint branch. Repeated, stale or unsupported recovery still fails. This revision remains test-only and requires a new immutable batch.
+
+Evidence: the v3 calibration made five calls: two acquisition, one successful raw replay and two sequential checkpoint recovery calls. `checkpointProjectionGaps` contained only `requiresSecondFactor`; recovery delivered exactly the two current auth references and stopped at `call_budget_exhausted`. A deterministic regression now reproduces two sequential recoveries followed by a sixth total provider call that must pass the final assertion and provenance checks. The complete 493-test suite, type checking, lint and production build pass.
+
 ## Open Work
 
 - Promote only durable decisions here.
