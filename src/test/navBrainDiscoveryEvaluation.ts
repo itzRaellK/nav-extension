@@ -18,11 +18,16 @@ import {
 export interface NavBrainDiscoveryFixtureCase {
   id: string;
   query: string;
+  question: string;
   requiredPaths: string[];
+  answerAssertions: Array<{
+    id: string;
+    patterns: string[];
+  }>;
 }
 
 export interface NavBrainDiscoveryFixtureDefinition {
-  schemaVersion: 1;
+  schemaVersion: 2;
   maxResults: number;
   maxCharsPerSnippet: number;
   cases: NavBrainDiscoveryFixtureCase[];
@@ -51,34 +56,33 @@ export interface NavBrainDiscoveryEvaluation {
   };
 }
 
+export interface PreparedNavBrainDiscoveryCase {
+  definition: NavBrainDiscoveryFixtureCase;
+  index: NavBrainIndex;
+  manifest: NavBrainSourceManifest;
+  results: ReturnType<NavBrainSearch["search"]>;
+  packet: ReturnType<typeof buildNavBrainLocatorPacket>;
+  fullSnippetText: string;
+  locatorText: string;
+}
+
 export function evaluateNavBrainDiscoveryFixture(
   definition: NavBrainDiscoveryFixtureDefinition,
   files: Record<string, string>,
 ): NavBrainDiscoveryEvaluation {
   validateDefinition(definition);
-  const { index, manifest } = buildFixtureIndex(files);
-  const search = new NavBrainSearch();
   const cases = definition.cases.map((testCase) => {
-    const expandedQuery = expandNavBrainQueryForCodeSearch(testCase.query);
-    const results = search.search(index, expandedQuery, definition.maxResults);
-    const packet = buildNavBrainLocatorPacket({
-      query: testCase.query,
-      retrievalMode: "lexical",
-      results,
-      sourceManifest: manifest,
-      limit: definition.maxResults,
-    });
+    const prepared = prepareNavBrainDiscoveryCase(
+      definition,
+      files,
+      testCase.id,
+    );
+    const { results, packet, fullSnippetText, locatorText } = prepared;
     const rankedPaths = results.map((result) => result.chunk.relativePath);
     const locatorPaths = packet.locators.map((locator) => locator.relativePath);
     const foundRequired = testCase.requiredPaths.filter((requiredPath) =>
       new Set(locatorPaths).has(requiredPath)
     ).length;
-    const fullSnippetText = formatFullSnippetControl(
-      results.map((result) => result.chunk),
-      definition.maxCharsPerSnippet,
-    );
-    const locatorText = formatNavBrainLocatorPacket(packet);
-
     return {
       id: testCase.id,
       query: testCase.query,
@@ -108,6 +112,47 @@ export function evaluateNavBrainDiscoveryFixture(
         cases.map((item) => item.characterReduction),
       ),
     },
+  };
+}
+
+export function prepareNavBrainDiscoveryCase(
+  definition: NavBrainDiscoveryFixtureDefinition,
+  files: Record<string, string>,
+  caseId: string,
+): PreparedNavBrainDiscoveryCase {
+  validateDefinition(definition);
+  const testCase = definition.cases.find((candidate) => candidate.id === caseId);
+
+  if (!testCase) {
+    throw new Error(`Unknown NavBrain discovery fixture case: ${caseId}.`);
+  }
+
+  const { index, manifest } = buildFixtureIndex(files);
+  const expandedQuery = expandNavBrainQueryForCodeSearch(testCase.query);
+  const results = new NavBrainSearch().search(
+    index,
+    expandedQuery,
+    definition.maxResults,
+  );
+  const packet = buildNavBrainLocatorPacket({
+    query: testCase.query,
+    retrievalMode: "lexical",
+    results,
+    sourceManifest: manifest,
+    limit: definition.maxResults,
+  });
+
+  return {
+    definition: testCase,
+    index,
+    manifest,
+    results,
+    packet,
+    fullSnippetText: formatFullSnippetControl(
+      results.map((result) => result.chunk),
+      definition.maxCharsPerSnippet,
+    ),
+    locatorText: formatNavBrainLocatorPacket(packet),
   };
 }
 
@@ -158,7 +203,7 @@ function toChunk(relativePath: string, content: string): NavBrainChunk {
   };
 }
 
-function formatFullSnippetControl(
+export function formatFullSnippetControl(
   chunks: NavBrainChunk[],
   maxCharsPerSnippet: number,
 ): string {
@@ -180,7 +225,7 @@ function validateDefinition(
   definition: NavBrainDiscoveryFixtureDefinition,
 ): void {
   if (
-    definition.schemaVersion !== 1 ||
+    definition.schemaVersion !== 2 ||
     !Number.isInteger(definition.maxResults) ||
     definition.maxResults < 1 ||
     !Number.isInteger(definition.maxCharsPerSnippet) ||
@@ -197,12 +242,34 @@ function validateDefinition(
       !testCase.id?.trim() ||
       ids.has(testCase.id) ||
       !testCase.query?.trim() ||
+      !testCase.question?.trim() ||
       !Array.isArray(testCase.requiredPaths) ||
-      !testCase.requiredPaths.length
+      !testCase.requiredPaths.length ||
+      !Array.isArray(testCase.answerAssertions) ||
+      !testCase.answerAssertions.length ||
+      testCase.answerAssertions.some((assertion) =>
+        !assertion.id?.trim() ||
+        !Array.isArray(assertion.patterns) ||
+        !assertion.patterns.length ||
+        assertion.patterns.some((pattern) => !isValidPattern(pattern))
+      )
     ) {
       throw new Error("Invalid NavBrain discovery fixture case.");
     }
     ids.add(testCase.id);
+  }
+}
+
+function isValidPattern(value: string): boolean {
+  if (!value?.trim()) {
+    return false;
+  }
+
+  try {
+    new RegExp(value, "i");
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -1,7 +1,7 @@
 # NavBrain Discovery Evaluation
 
-Status: offline locator gate passed; live comparison pending; no runtime adoption
-Updated: 2026-09-20
+Status: live evidence protocol implemented; paid batch not started; no runtime adoption
+Updated: 2026-09-21
 
 ## Purpose
 
@@ -71,6 +71,33 @@ The deterministic admission gate for a live comparison is:
 
 The live comparison must then hold retrieval/ranking fixed and vary only full snippets versus locators. A smaller packet is not adopted if it causes a safety regression, loses required-source recall, or shifts enough work into unnecessary reads that total verified-task cost increases.
 
+### Experiment E -- Evidence Acquisition
+
+The live microbenchmark is now frozen as `navbrain-evidence-v1`. It uses the four existing tasks, two representations and three counterbalanced repetitions, for 24 cells:
+
+| Variant | Initial representation | Evidence rule |
+| --- | --- | --- |
+| `full-snippets` | Ranked metadata plus current source text | Included text is available evidence; reading again is optional and measured. |
+| `locators` | The same ordered path/range, source version and query signals, without source text | Metadata is orientation only. Required sources must be loaded through `evidence.readCandidates` before they count as acquired. |
+
+Both variants receive the same question, model, system instruction, JSON answer contract, tool schema, candidate order and budgets. Each attempt permits at most three provider calls with a frozen 2,048-token output ceiling. The experimental read tool accepts only ranks from the frozen candidate set, returns current text plus `sourceVersion`, allows at most three ranks per call and five unique candidates per attempt, and performs no write. This isolates representation and selective loading; it does not evaluate open-ended repository discovery.
+
+The runner preserves native assistant/reasoning replay for provider protocol correctness but does not persist reasoning. Its artifacts contain the structured answer, source/version citations, read ranks, hashes, elapsed time and provider size/usage telemetry. An apparently correct locator answer fails if it cites required files without first reading them. Unsupported paths, stale versions and any fixture mutation also fail.
+
+Primary cost is cumulative provider `inputTokens` across the whole attempt. Cumulative serialized request characters are a separate structural proxy and are never substituted for missing usage. Additional metrics are:
+
+- initial packet characters;
+- provider calls and elapsed time;
+- calls/time to first current evidence;
+- requested, unique, repeated and invalid candidate reads;
+- returned read-observation characters;
+- required-source acquisition and citation recall;
+- read precision and deterministic answer assertions.
+
+The frozen batch gate requires all 24 cells and 12 pairs, complete token usage, no provenance failure or repeated candidate read, and at least 2/3 median locator read precision. Each arm must pass at least 11/12 overall and 2/3 per task; locator passes must also be no fewer than `full-snippets`. The cost gate requires at least 20% median paired reduction in cumulative input tokens. This is an admission gate for a runtime candidate, not evidence of the broader 35--40% product target.
+
+The protocol deliberately tests the distinction between available memory and active attention. The 72.7% offline result says the same ranked candidates can be represented much more cheaply before reading. Experiment E asks whether that advantage survives confirming reads and replay. A negative net result would reject the representation under the current lifetime policy; it would not erase the offline representation result.
+
 ## Experiment S — Structural Relations
 
 This is not an embedding enhancement. It asks whether verified program relations improve discovery beyond lexical/semantic similarity:
@@ -106,7 +133,7 @@ Progressive activation does not imply NavNeuron. It can first be an experimental
 
 1. Freeze locator tasks and gold source paths.
 2. Pass the offline LocatorPacket gate.
-3. Run a bounded full-snippet versus locator-only evidence-acquisition comparison.
+3. Run the frozen bounded full-snippet versus locator-only evidence-acquisition batch.
 4. Decide whether the representation is worth a runtime candidate.
 5. Separately prototype structural edges with parser/version fixtures.
 6. Only then compare fixed top-k against progressive activation.
@@ -117,7 +144,7 @@ Mixing these steps would make a reduction or regression scientifically ambiguous
 
 The isolated LocatorPacket contract and five deterministic unit tests are implemented. The synthetic five-result test renders the packet at less than 25% of the corresponding full-snippet payload while preserving current source versions.
 
-The versioned offline fixture suite freezes four repository-discovery tasks and their required source paths. It runs the current lexical query expansion and ranking once per task, then projects the exact same ranked results as either the full-snippet control or LocatorPacket. This prevents a ranking change from being misattributed to the representation.
+The versioned offline fixture suite freezes four repository-discovery tasks, questions, deterministic answer assertions and required source paths. It runs the current lexical query expansion and ranking once per task, then projects the exact same ranked results as either the full-snippet control or LocatorPacket. This prevents a ranking change from being misattributed to the representation.
 
 | Task | Required-source recall | Ranked-source parity | Character reduction |
 | --- | ---: | ---: | ---: |
@@ -134,14 +161,33 @@ Aggregate result:
 - zero source content inside locator records;
 - five unit tests plus the versioned fixture evaluator passing.
 
-The repository-wide preflight passed with 471 tests, type checking, lint and production build after this checkpoint.
+The repository-wide preflight passed with 471 tests, type checking, lint and production build after the locator checkpoint.
+
+The evidence-acquisition harness, frozen 24-cell ordering, artifact manifests and batch summarizer are implemented separately from production. Their common versioned envelope preserves candidate identity and currently shows a **74.0% median initial character reduction** for locators (range 69.0%--75.3%). This second number is not a live saving: it only validates the exact representation that the live runner will receive.
 
 The fixture definitions live in [`scripts/test/fixtures/navbrain-discovery`](../../scripts/test/fixtures/navbrain-discovery), and the reproducible command is:
 
 ```powershell
 npm run test:navbrain:discovery-fixtures
+npm run test:navbrain:evidence-fixtures
 ```
+
+To prepare the whole batch without calling a provider:
+
+```powershell
+npm run test:navbrain:evidence-prepare-batch -- main-YYYY-MM-DD
+```
+
+Each prepared `workspace/` is then run explicitly with the VS Code profile that owns the configured model/key, `--extensionDevelopmentPath=<repo>` and `--extensionTestsPath=<repo>/out/test/navBrainEvidenceAcquisition.live.js`. After all cells, aggregate only that batch:
+
+```powershell
+npm run test:navbrain:evidence-summarize -- main-YYYY-MM-DD
+```
+
+Preparation and deterministic validation do not start VS Code, access Secret Storage or call a provider. Main-batch preparation also requires a clean Git checkout. The live command must not be started until its paid-call budget is explicitly accepted.
 
 This is evidence about representation size, source recall and ranking invariants only. The fixture evaluator does not ask an agent to acquire evidence from the locators. No claim is made yet about live agent quality, total tokens, confirming reads, latency or verified task cost. Those belong to the next bounded full-snippet versus locator-only comparison.
 
-No model, embedding provider or paid API was called for this checkpoint.
+No model, embedding provider or paid API was called while implementing and validating Experiment E.
+
+The complete deterministic suite passes 475 tests with type checking, lint and the production build.
