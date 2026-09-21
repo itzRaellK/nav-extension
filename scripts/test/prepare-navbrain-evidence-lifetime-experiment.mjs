@@ -35,10 +35,10 @@ const artifactRoot = path.join(
 );
 const protocolBase = Object.freeze({
   version: "navbrain-evidence-lifetime-v2",
-  evaluatorRevision: 4,
-  checkpointRevision: 3,
+  evaluatorRevision: 5,
+  checkpointRevision: 4,
   evidenceRegime: "dense",
-  maxOutputTokens: 2_048,
+  maxOutputTokens: 4_096,
   callTimeoutMs: 120_000,
   attemptDeadlineMs: 480_000,
   maxProviderCalls: 7,

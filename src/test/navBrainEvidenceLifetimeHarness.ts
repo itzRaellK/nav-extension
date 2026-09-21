@@ -1,4 +1,10 @@
-import { AIMessage, AIProvider, AIToolCall } from "../providers/aiProvider";
+import {
+  AIMessage,
+  AIProvider,
+  AIProviderErrorCategory,
+  AIToolCall,
+  isAIProviderError,
+} from "../providers/aiProvider";
 import {
   NavBrainEvidenceAnswer,
   NavBrainEvidenceEvaluation,
@@ -81,9 +87,14 @@ export interface NavBrainEvidenceLifetimeFollowUp {
 }
 
 export interface NavBrainEvidenceLifetimeBranchResult {
-  status: "completed" | "invalid_answer" | "call_budget_exhausted";
+  status:
+    | "completed"
+    | "invalid_answer"
+    | "provider_failure"
+    | "call_budget_exhausted";
   answer?: NavBrainEvidenceAnswer;
   parseError?: string;
+  providerFailureCategory?: AIProviderErrorCategory | "unknown";
   providerCalls: number;
   messageChars: number;
   elapsedMs: number;
@@ -356,6 +367,7 @@ export function buildNavBrainEvidenceCheckpointProjection(options: {
         "Support summaries are derived; cite every contributing reference.",
         `Use ${NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME} only for the smallest current reference needed to support a missing material fact or exact text; never fill gaps from model knowledge.`,
         "Do not invent source contents or treat provider reasoning as evidence.",
+        "Copy every evidence path exactly from the checkpoint reference; do not append line numbers to the path field.",
         "Return only the requested JSON and preserve every cited sourceVersion exactly.",
       ].join(" "),
     },
@@ -407,15 +419,34 @@ async function runLifetimeBranch(options: {
   while (providerCalls < options.maxProviderCalls) {
     providerCalls += 1;
     messageChars += serializedMessageChars(messages);
-    const response = await options.provider.chat({
-      messages,
-      signal: options.signal,
-      tools: [EVIDENCE_RECOVERY_TOOL],
-      toolChoice: "auto",
-      parallelToolCalls: true,
-      allowEmptyResponse: false,
-      latencyPreference: "balanced",
-    });
+    let response;
+    try {
+      response = await options.provider.chat({
+        messages,
+        signal: options.signal,
+        tools: [EVIDENCE_RECOVERY_TOOL],
+        toolChoice: "auto",
+        parallelToolCalls: true,
+        allowEmptyResponse: false,
+        latencyPreference: "balanced",
+      });
+    } catch (error) {
+      if (options.signal?.aborted) {
+        throw error;
+      }
+      return buildLifetimeBranchResult({
+        status: "provider_failure",
+        parseError: error instanceof Error ? error.message : String(error),
+        providerFailureCategory: isAIProviderError(error)
+          ? error.category
+          : "unknown",
+        providerCalls,
+        messageChars,
+        startedAt,
+        recoveries,
+        evaluation: emptyLifetimeEvaluation(options.followUp),
+      });
+    }
     if (response.toolCalls?.length) {
       messages.push({
         role: "assistant",
@@ -512,7 +543,14 @@ function evaluateLifetimeAnswer(
   const unsupportedCitations: string[] = [];
   const staleCitations: string[] = [];
   for (const citation of answer.evidence) {
-    const normalizedPath = normalizePath(citation.path);
+    const normalizedPath = resolveCheckpointCitationPath(
+      citation.path,
+      observationByPath,
+    );
+    if (!normalizedPath) {
+      unsupportedCitations.push(citation.path);
+      continue;
+    }
     const observation = observationByPath.get(normalizedPath);
     if (!observation) {
       unsupportedCitations.push(citation.path);
@@ -579,6 +617,7 @@ function buildLifetimeBranchResult(options: {
   status: NavBrainEvidenceLifetimeBranchResult["status"];
   answer?: NavBrainEvidenceAnswer;
   parseError?: string;
+  providerFailureCategory?: AIProviderErrorCategory | "unknown";
   providerCalls: number;
   messageChars: number;
   startedAt: number;
@@ -589,6 +628,7 @@ function buildLifetimeBranchResult(options: {
     status: options.status,
     answer: options.answer,
     parseError: options.parseError,
+    providerFailureCategory: options.providerFailureCategory,
     providerCalls: options.providerCalls,
     messageChars: options.messageChars,
     elapsedMs: Math.max(0, Date.now() - options.startedAt),
@@ -872,4 +912,18 @@ function serializedMessageChars(messages: AIMessage[]): number {
 
 function normalizePath(value: string): string {
   return value.replace(/\\/g, "/").toLowerCase();
+}
+
+function resolveCheckpointCitationPath(
+  value: string,
+  observationByPath: ReadonlyMap<string, NavBrainEvidenceCheckpointObservation>,
+): string | undefined {
+  const normalized = normalizePath(value.trim());
+  if (observationByPath.has(normalized)) {
+    return normalized;
+  }
+  const withoutLineRange = normalized.replace(/:\d+(?:-\d+)?$/, "");
+  return withoutLineRange !== normalized && observationByPath.has(withoutLineRange)
+    ? withoutLineRange
+    : undefined;
 }

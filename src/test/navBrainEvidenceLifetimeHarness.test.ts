@@ -1,7 +1,12 @@
 import * as assert from "assert";
 import * as fs from "fs";
 import * as path from "path";
-import { AIChatRequest, AIMessage, AIProvider } from "../providers/aiProvider";
+import {
+  AIChatRequest,
+  AIMessage,
+  AIProvider,
+  AIProviderError,
+} from "../providers/aiProvider";
 import {
   NAVBRAIN_EVIDENCE_TOOL_NAME,
   NavBrainEvidenceAnswer,
@@ -35,7 +40,7 @@ suite("NavBrain evidence lifetime experiment", () => {
       "navbrain-evidence-lifetime-v2",
     );
     assert.strictEqual(lifetimeFixture.evidenceRegime, "dense");
-    assert.strictEqual(lifetimeFixture.evaluatorRevision, 4);
+    assert.strictEqual(lifetimeFixture.evaluatorRevision, 5);
     assert.deepStrictEqual(lifetimeFixture.branchOrders, [
       ["raw-replay", "checkpoint"],
       ["checkpoint", "raw-replay"],
@@ -86,6 +91,21 @@ suite("NavBrain evidence lifetime experiment", () => {
       "If authenticate returns an MFA-required result, LoginForm.submit calls " +
       "onMfaRequired(result.challengeId) and returns, so the authenticated branch " +
       "and rejected branch do not continue. The callback receives challengeId.";
+    for (const assertion of login.followUp.answerAssertions) {
+      for (const pattern of assertion.patterns) {
+        assert.match(answer, new RegExp(pattern, "i"));
+      }
+    }
+  });
+
+  test("accepts never as an explicit branch-stop negation", () => {
+    const login = lifetimeFixture.cases.find((item) =>
+      item.caseId === "login-mfa-consumer"
+    );
+    assert.ok(login);
+    const answer =
+      "LoginForm calls onMfaRequired(result.challengeId) and returns immediately, " +
+      "so onAuthenticated is never invoked for the MFA-required result.";
     for (const assertion of login.followUp.answerAssertions) {
       for (const pattern of assertion.patterns) {
         assert.match(answer, new RegExp(pattern, "i"));
@@ -408,6 +428,107 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(!JSON.stringify(result).includes("fork-only-transient-reasoning"));
   });
 
+  test("canonicalizes bounded line ranges only to known checkpoint references", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const followUpAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "requiresSecondFactor returns false for a rejected AuthResult because rejected has requiresMfa false.",
+      evidence: phaseOneAnswer.evidence.map((citation, index) => ({
+        ...citation,
+        path: `${citation.path}:${index + 1}-${index + 20}`,
+      })),
+      uncertainties: [],
+    };
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "line-range-read-auth",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      { content: JSON.stringify(followUpAnswer) },
+      { content: JSON.stringify(followUpAnswer) },
+    ]);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      followUp: {
+        id: "bounded-line-locators",
+        question:
+          "Decide whether requiresSecondFactor returns false for a rejected AuthResult.",
+        requiredPaths: [...prepared.requiredPaths],
+        answerAssertions: [{
+          id: "decision",
+          patterns: ["requiresSecondFactor", "false", "rejected"],
+        }],
+      },
+    });
+
+    assert.strictEqual(result.rawReplay.evaluation.passed, true);
+    assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
+    assert.deepStrictEqual(
+      result.checkpointProjection.evaluation.unsupportedCitations,
+      [],
+    );
+  });
+
+  test("isolates a provider failure to one lifetime branch", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const followUpAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "requiresSecondFactor returns false for a rejected AuthResult because rejected has requiresMfa false.",
+      evidence: phaseOneAnswer.evidence,
+      uncertainties: [],
+    };
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "provider-failure-read-auth",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      new AIProviderError({
+        category: "empty_response",
+        message: "Visible response was empty.",
+      }),
+      { content: JSON.stringify(followUpAnswer) },
+    ]);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      followUp: {
+        id: "provider-failure-isolation",
+        question:
+          "Decide whether requiresSecondFactor returns false for a rejected AuthResult.",
+        requiredPaths: [...prepared.requiredPaths],
+        answerAssertions: [{
+          id: "decision",
+          patterns: ["requiresSecondFactor", "false", "rejected"],
+        }],
+      },
+      branchOrder: ["raw-replay", "checkpoint"],
+    });
+
+    assert.strictEqual(result.rawReplay.status, "provider_failure");
+    assert.strictEqual(
+      result.rawReplay.providerFailureCategory,
+      "empty_response",
+    );
+    assert.strictEqual(result.rawReplay.evaluation.passed, false);
+    assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
+    assert.strictEqual(result.providerCalls, 4);
+  });
+
   test("recovers bounded literal source only when the checkpoint decision requires it", async () => {
     const prepared = prepareAuthCase(fixture);
     const phaseOneAnswer = authAnswer(prepared);
@@ -674,7 +795,7 @@ function authAnswer(
 }
 
 function sequenceProvider(
-  responses: Array<Awaited<ReturnType<AIProvider["chat"]>>>,
+  responses: Array<Awaited<ReturnType<AIProvider["chat"]>> | Error>,
   requests: AIChatRequest[] = [],
 ): AIProvider {
   let index = 0;
@@ -686,6 +807,9 @@ function sequenceProvider(
       const response = responses[index];
       index += 1;
       assert.ok(response, "Fake provider received an unexpected call.");
+      if (response instanceof Error) {
+        throw response;
+      }
       return response;
     },
   };
@@ -710,7 +834,7 @@ function loadFixture(): {
 interface LifetimeFixture {
   schemaVersion: 1;
   protocolVersion: "navbrain-evidence-lifetime-v2";
-  evaluatorRevision: 4;
+  evaluatorRevision: 5;
   evidenceRegime: "dense";
   branchOrders: Array<["raw-replay" | "checkpoint", "raw-replay" | "checkpoint"]>;
   cases: Array<{
