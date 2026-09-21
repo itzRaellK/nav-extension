@@ -219,6 +219,7 @@ async function resolveCodeLauncher() {
       executable: configuredCli,
       prefixArguments: [],
       environment: process.env,
+      workingDirectory: process.env.TMPDIR ?? repository,
     };
   }
   const codeCli = configuredCli ?? path.join(
@@ -255,6 +256,7 @@ async function resolveCodeLauncher() {
       ELECTRON_RUN_AS_NODE: "1",
       VSCODE_DEV: "",
     },
+    workingDirectory: process.env.TEMP ?? installRoot,
   };
 }
 
@@ -263,7 +265,7 @@ function verifyCodeLauncher(launcher) {
     launcher.executable,
     [...launcher.prefixArguments, "--version"],
     {
-      cwd: repository,
+      cwd: launcher.workingDirectory,
       encoding: "utf8",
       windowsHide: true,
       env: launcher.environment,
@@ -296,7 +298,7 @@ function launchCode(launcher, attempt, port) {
     launcher.executable,
     [...launcher.prefixArguments, ...args],
     {
-      cwd: repository,
+      cwd: launcher.workingDirectory,
       encoding: "utf8",
       windowsHide: true,
       env: launcher.environment,
