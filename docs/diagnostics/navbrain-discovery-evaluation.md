@@ -191,8 +191,21 @@ npm run test:navbrain:evidence-summarize -- main-zai-YYYY-MM-DD
 
 Preparation and deterministic validation do not start VS Code, access Secret Storage or call a provider. Main-batch preparation also requires a clean Git checkout. The live command must not be started until its paid-call budget is explicitly accepted.
 
-The completed results so far concern representation size, source recall and ranking invariants only. The fixture evaluator does not ask an agent to acquire evidence from the locators. The live harness for that next bounded comparison is ready, but no claim is made yet about live agent quality, total tokens, confirming reads, latency or verified task cost because no paid cell has run.
+### Live calibration checkpoint -- 2026-09-21
 
-No model, embedding provider or paid API was called while implementing and validating Experiment E.
+One paired `auth-result-contract` calibration completed independently on each target. All four cells passed deterministic answer assertions, current-source citation/acquisition checks and workspace immutability. Both locator cells read exactly the two required candidates in one tool call, with precision 1 and no repeated or invalid read.
+
+| Target | Full input tokens | Locator input tokens | Net locator change | Full calls | Locator calls | Initial characters |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Z.AI / GLM-5.3-Flash | 1,269 | 2,009 | **+58.3%** | 1 | 2 | 3,480 -> 859 (-75.3%) |
+| DeepSeek V4 Flash | 1,419 | 2,095 | **+47.6%** | 1 | 2 | 3,480 -> 859 (-75.3%) |
+
+Request characters also increased after acquisition/replay: 4,983 -> 7,229 (+45.1%) on Z.AI and 4,983 -> 6,533 (+31.1%) on DeepSeek. Thus the calibration validates the harness and confirms the architectural distinction: the locator representation is much smaller, but the current two-round acquisition/replay path can cost more overall. This is one task and one repetition per model, not the frozen 12-pair decision batch; it neither passes nor fails the main gate.
+
+The first Z.AI launch failed authentication before producing a response or usage and is excluded from the valid pair. After the operator replaced the key, the newly prepared clean-revision attempt passed. No credential value was exported or persisted in experiment artifacts.
+
+The completed offline results still concern representation size, source recall and ranking invariants; the new live calibration adds only operational and single-pair evidence. General claims about live quality, net tokens, latency or verified task cost remain pending the complete target-specific batch.
+
+No model, embedding provider or paid API was called while implementing and deterministically validating Experiment E. The later live calibration used the two explicitly authorized configured cloud targets and is reported separately above.
 
 The complete deterministic suite passes 475 tests with type checking, lint and the production build.
