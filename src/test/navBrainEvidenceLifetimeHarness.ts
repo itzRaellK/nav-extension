@@ -32,7 +32,7 @@ export interface NavBrainEvidenceCheckpointObservation {
 }
 
 export interface NavBrainEvidenceCheckpoint {
-  schemaVersion: 2;
+  schemaVersion: 3;
   protocolVersion: typeof NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL;
   closedDecisionId: string;
   sourceSetFingerprint: string;
@@ -58,6 +58,7 @@ export interface NavBrainEvidenceSelectivityMetrics {
 export interface NavBrainEvidenceProjection {
   messages: AIMessage[];
   serializedChars: number;
+  uncoveredIdentifiers: string[];
 }
 
 export interface NavBrainEvidenceRetentionComparison {
@@ -126,6 +127,7 @@ export interface NavBrainEvidenceLifetimeForkResult {
     evaluation: NavBrainEvidenceEvaluation;
   };
   checkpoint: NavBrainEvidenceCheckpoint;
+  checkpointProjectionGaps: string[];
   rawReplay: NavBrainEvidenceLifetimeBranchResult;
   checkpointProjection: NavBrainEvidenceLifetimeBranchResult;
   retention: NavBrainEvidenceRetentionComparison;
@@ -200,7 +202,7 @@ export function createNavBrainEvidenceCheckpoint(options: {
     : [...deliveredRanks];
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     protocolVersion: NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
     closedDecisionId: options.closedDecisionId,
     sourceSetFingerprint: options.prepared.sourceSetFingerprint,
@@ -268,6 +270,7 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
   const checkpointProjection = buildNavBrainEvidenceCheckpointProjection({
     checkpoint,
     nextDecision: followUpPrompt,
+    decisionQuestion: options.followUp.question,
   });
   const retention = compareNavBrainEvidenceRetention({
     rawReplayMessages,
@@ -317,6 +320,7 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
       evaluation: phaseOneEvaluation,
     },
     checkpoint,
+    checkpointProjectionGaps: checkpointProjection.uncoveredIdentifiers,
     rawReplay,
     checkpointProjection: compact,
     retention,
@@ -328,6 +332,7 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
 export function buildNavBrainEvidenceCheckpointProjection(options: {
   checkpoint: NavBrainEvidenceCheckpoint;
   nextDecision: string;
+  decisionQuestion?: string;
 }): NavBrainEvidenceProjection {
   if (options.checkpoint.claim.validity !== "valid") {
     throw new Error(
@@ -337,6 +342,10 @@ export function buildNavBrainEvidenceCheckpointProjection(options: {
   if (!options.nextDecision.trim()) {
     throw new Error("The next decision must not be empty.");
   }
+  const uncoveredIdentifiers = findUncoveredDecisionIdentifiers(
+    options.decisionQuestion ?? options.nextDecision,
+    options.checkpoint,
+  );
 
   const messages: AIMessage[] = [
     {
@@ -344,8 +353,8 @@ export function buildNavBrainEvidenceCheckpointProjection(options: {
       content: [
         "Continue from the supplied evidence checkpoint.",
         "The supported claim may guide the next decision, but recovery references are not literal source text.",
-        "Each derived support summary identifies what its versioned reference contributed; cite every contributing reference needed for the answer.",
-        `Use ${NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME} only if exact source text is materially required.`,
+        "Support summaries are derived; cite every contributing reference.",
+        `Use ${NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME} only for the smallest current reference needed to support a missing material fact or exact text; never fill gaps from model knowledge.`,
         "Do not invent source contents or treat provider reasoning as evidence.",
         "Return only the requested JSON and preserve every cited sourceVersion exactly.",
       ].join(" "),
@@ -356,6 +365,8 @@ export function buildNavBrainEvidenceCheckpointProjection(options: {
         `Next decision: ${options.nextDecision.trim()}`,
         "",
         formatNavBrainEvidenceCheckpoint(options.checkpoint),
+        "",
+        formatCheckpointSupportGaps(uncoveredIdentifiers),
       ].join("\n"),
     },
   ];
@@ -363,6 +374,7 @@ export function buildNavBrainEvidenceCheckpointProjection(options: {
   return {
     messages,
     serializedChars: serializedMessageChars(messages),
+    uncoveredIdentifiers,
   };
 }
 
@@ -827,6 +839,31 @@ function compactCheckpointSupportSummary(value: string): string {
     return normalized;
   }
   return `${normalized.slice(0, MAX_CHECKPOINT_SUPPORT_SUMMARY_CHARS - 1).trimEnd()}…`;
+}
+
+function findUncoveredDecisionIdentifiers(
+  decisionQuestion: string,
+  checkpoint: NavBrainEvidenceCheckpoint,
+): string[] {
+  const activeSupport = [
+    checkpoint.claim.text,
+    ...checkpoint.observations.map((observation) => observation.supportSummary),
+  ].join("\n").toLocaleLowerCase("en-US");
+  const identifiers = decisionQuestion.match(
+    /\b[A-Za-z][A-Za-z0-9]*(?:[A-Z][A-Za-z0-9]*)+\b/g,
+  ) ?? [];
+  return [...new Set(identifiers)].filter((identifier) =>
+    !activeSupport.includes(identifier.toLocaleLowerCase("en-US"))
+  );
+}
+
+function formatCheckpointSupportGaps(identifiers: string[]): string {
+  if (!identifiers.length) {
+    return "Support-gap identifiers: none detected (not proof of sufficiency).";
+  }
+  return `Support-gap identifiers (not evidence or mandatory reads): ${
+    identifiers.join(", ")
+  }. Recover only if material.`;
 }
 
 function serializedMessageChars(messages: AIMessage[]): number {

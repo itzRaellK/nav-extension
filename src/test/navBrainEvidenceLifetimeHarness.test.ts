@@ -200,7 +200,7 @@ suite("NavBrain evidence lifetime experiment", () => {
       closedDecisionId: "understand-auth-contract",
     });
 
-    assert.strictEqual(checkpoint.schemaVersion, 2);
+    assert.strictEqual(checkpoint.schemaVersion, 3);
     assert.strictEqual(checkpoint.claim.validity, "valid");
     assert.strictEqual(checkpoint.claim.authority, "derived-from-current-source");
     assert.deepStrictEqual(
@@ -327,8 +327,25 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(projected.includes(answer.answer));
     assert.ok(projected.includes("Derived support summary"));
     assert.ok(projected.includes(answer.evidence[0].supports));
+    assert.deepStrictEqual(projection.uncoveredIdentifiers, [
+      "requiresSecondFactor",
+    ]);
+    assert.ok(projected.includes(
+      "Support-gap identifiers (not evidence or mandatory reads): requiresSecondFactor",
+    ));
     assert.ok(projected.includes(prepared.requiredPaths[0]));
     assert.ok(projected.includes("Literal evidence is not active"));
+
+    checkpoint.observations[0].supportSummary +=
+      " requiresSecondFactor returns result.requiresMfa.";
+    const supportedProjection = buildNavBrainEvidenceCheckpointProjection({
+      checkpoint,
+      nextDecision,
+    });
+    assert.deepStrictEqual(supportedProjection.uncoveredIdentifiers, []);
+    assert.ok(JSON.stringify(supportedProjection.messages).includes(
+      "Support-gap identifiers: none detected",
+    ));
   });
 
   test("forks one accepted acquisition into raw replay and checkpoint decisions", async () => {
@@ -374,6 +391,9 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.strictEqual(result.providerCalls, 4);
     assert.strictEqual(result.rawReplay.evaluation.passed, true);
     assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
+    assert.deepStrictEqual(result.checkpointProjectionGaps, [
+      "requiresSecondFactor",
+    ]);
     assert.ok(result.retention.characterReduction > 0.4);
     assert.strictEqual(requests.length, 4);
     const checkpointRequest = JSON.stringify(requests[2].messages);

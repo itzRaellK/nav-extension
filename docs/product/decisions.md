@@ -372,7 +372,7 @@ Evidence: the cross-model [`navbrain-evidence-v1` result](../diagnostics/navbrai
 
 ### ADR-2026-09-21-23: Preserve Bounded Per-Source Attribution In Decision Checkpoints
 
-Date: 2026-09-21. Status: accepted experimental revision; deterministic validation complete, live comparison pending.
+Date: 2026-09-21. Status: accepted experimental revision; DeepSeek comparison complete and rejected on one remaining sufficiency/provenance failure.
 
 Context: the complete reference-only DeepSeek lifetime batch demonstrated large replay savings but failed the quality/provenance gate. Raw replay passed 12/12; checkpoint passed 10/12. In the genuine failure, the checkpoint answer was correct but cited only `authTypes.ts` for a decision jointly supported by `authTypes.ts` and `authService.ts`. Acquisition had already produced a compact `supports` statement for each citation, but checkpoint schema 1 discarded those source-to-fact mappings and retained a monolithic claim plus bare references. This made information available without preserving enough attribution to project provenance reliably.
 
@@ -380,9 +380,23 @@ Decision: checkpoint schema 2 stores a whitespace-normalized `supportSummary` de
 
 Alternatives: forcing every checkpoint answer to cite every acquired source would inflate provenance and leak irrelevant references. Injecting evaluator-required paths would contaminate the experiment with its gold answer. Retaining literal snippets would restore the replay cost being tested. Keeping only the monolithic claim ignores the causal failure observed live.
 
-Consequences: the checkpoint grows slightly, so cost must be remeasured rather than assumed. Source attribution becomes explicit and independently invalidatable while remaining compact and recoverable. A support summary is a derived claim fragment, not source authority; stale `sourceVersion` still blocks projection. The change remains isolated from production Chat, Shadow, Agent and NavBrain search. DeepSeek must receive a fresh batch; Z.AI replication starts only if the support-aware checkpoint passes the frozen quality, provenance and cost gates.
+Consequences: the checkpoint grows slightly, so cost must be remeasured rather than assumed. Source attribution becomes explicit and independently invalidatable while remaining compact and recoverable. A support summary is a derived claim fragment, not source authority; stale `sourceVersion` still blocks projection. The change remains isolated from production Chat, Shadow, Agent and NavBrain search. The DeepSeek batch improved checkpoint passes from 10/12 to 11/12 while retaining 47.4% median follow-up input reduction, but one decision required a fact absent from every active summary and did not recover it. Z.AI replication remains blocked.
 
-Evidence: checkpoint schema 2 and evaluator revision 4 in [`navBrainEvidenceLifetimeHarness.ts`](../../src/test/navBrainEvidenceLifetimeHarness.ts) and [`lifetime-cases.json`](../../scripts/test/fixtures/navbrain-discovery/lifetime-cases.json), including exact regressions for both live semantic forms and a 240-character support bound. Fixtures, type checking, lint, production build and all 489 tests pass without a provider call. The failed reference-only batch remains immutable evidence in the [discovery evaluation record](../diagnostics/navbrain-discovery-evaluation.md#deepseek-v2-calibration-and-evaluator-revision----2026-09-21).
+Evidence: checkpoint schema 2 and evaluator revision 4 in [`navBrainEvidenceLifetimeHarness.ts`](../../src/test/navBrainEvidenceLifetimeHarness.ts) and [`lifetime-cases.json`](../../scripts/test/fixtures/navbrain-discovery/lifetime-cases.json), including exact regressions for both live semantic forms and a 240-character support bound. Its complete 48-call DeepSeek batch passed 11/12 checkpoints versus raw 12/12, reduced median follow-up input by 47.4% and acquisition-inclusive input by 22.2%, and failed exact provenance once. The failed reference-only and support-aware batches remain immutable evidence in the [discovery evaluation record](../diagnostics/navbrain-discovery-evaluation.md#deepseek-v2-calibration-and-evaluator-revision----2026-09-21).
+
+### ADR-2026-09-21-24: Reactivate Evidence When The Next Decision Exposes A Support Gap
+
+Date: 2026-09-21. Status: accepted experimental revision; deterministic validation complete, live comparison pending.
+
+Context: per-source support summaries preserve attribution only for facts that were actually consolidated. In the remaining schema-2 failure, the new question required `requiresSecondFactor`, but neither the active claim nor the `authService.ts` support summary mentioned that method. The checkpoint retained a recoverable current reference, yet the model answered from insufficient active support and cited only the type definition. This is a sufficiency/stopping problem, not another compression or source-ranking problem.
+
+Decision: checkpoint schema 3 derives code-like identifiers from the next-decision question and compares them with the active claim plus support summaries. Render absent identifiers as potential support gaps. They are not facts, evidence, required paths or mandatory reads. Instruct the checkpoint branch to recover the smallest likely current reference when a material assertion depends on an uncovered fact, and never fill that gap from model knowledge. Persist the detected gap list in the experimental result and freeze `checkpointRevision: 3` into the runtime hash.
+
+Alternatives: always recovering every reference would collapse back toward raw replay. Injecting evaluator-required paths would leak the gold answer. Treating every natural-language token as a gap would create noisy mandatory exploration. Ignoring the missing support repeats the observed provenance failure.
+
+Consequences: the policy introduces minimal decision-scoped metacognition and may add a provider/tool turn only when active memory is insufficient. Its cost must include recovery. Lexical absence is only a warning; it cannot prove a claim false or authorize a read by itself. Production paths remain unchanged. DeepSeek must pass a fresh batch before independent Z.AI replication.
+
+Evidence: deterministic projection marks `requiresSecondFactor` when absent from active support and removes the warning when a source-linked support summary contains it. The checkpoint still omits literal source, tool transcripts and reasoning; recovery limits and stale blocking remain unchanged. Fixtures, type checking, lint, production build and all 489 tests pass without a provider call for this revision.
 
 ## Open Work
 
