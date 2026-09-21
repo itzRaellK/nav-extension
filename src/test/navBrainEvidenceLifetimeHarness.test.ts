@@ -10,6 +10,7 @@ import {
   runNavBrainEvidenceSession,
 } from "./navBrainEvidenceAcquisitionHarness";
 import {
+  NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
   buildNavBrainEvidenceCheckpointProjection,
   compareNavBrainEvidenceRetention,
   createNavBrainEvidenceCheckpoint,
@@ -17,10 +18,127 @@ import {
   reconcileNavBrainEvidenceCheckpoint,
   runNavBrainEvidenceLifetimeFork,
 } from "./navBrainEvidenceLifetimeHarness";
+import {
+  aggregateUsageByPhase,
+  classifyLifetimeRequest,
+} from "./navBrainEvidenceLifetime.live";
 import { NavBrainDiscoveryFixtureDefinition } from "./navBrainDiscoveryEvaluation";
 
 suite("NavBrain evidence lifetime experiment", () => {
   const fixture = loadFixture();
+  const lifetimeFixture = loadLifetimeFixture();
+
+  test("freezes one dense follow-up and counterbalanced orders per evidence task", () => {
+    assert.strictEqual(lifetimeFixture.schemaVersion, 1);
+    assert.strictEqual(
+      lifetimeFixture.protocolVersion,
+      "navbrain-evidence-lifetime-v2",
+    );
+    assert.strictEqual(lifetimeFixture.evidenceRegime, "dense");
+    assert.deepStrictEqual(lifetimeFixture.branchOrders, [
+      ["raw-replay", "checkpoint"],
+      ["checkpoint", "raw-replay"],
+      ["raw-replay", "checkpoint"],
+    ]);
+    assert.deepStrictEqual(
+      lifetimeFixture.cases.map((item) => item.caseId).sort(),
+      fixture.definition.cases.map((item) => item.id).sort(),
+    );
+    for (const item of lifetimeFixture.cases) {
+      const acquisition = fixture.definition.cases.find((candidate) =>
+        candidate.id === item.caseId
+      );
+      assert.ok(acquisition);
+      assert.ok(item.followUp.id.trim());
+      assert.ok(item.followUp.question.trim());
+      assert.ok(item.followUp.answerAssertions.length > 0);
+      assert.ok(item.followUp.requiredPaths.every((requiredPath) =>
+        acquisition.requiredPaths.includes(requiredPath)
+      ));
+    }
+  });
+
+  test("classifies live provider calls by acquisition and lifetime phase", () => {
+    assert.strictEqual(classifyLifetimeRequest({
+      messages: [{ role: "user", content: "Question: acquire evidence" }],
+    }), "acquisition");
+    assert.strictEqual(classifyLifetimeRequest({
+      messages: [{
+        role: "user",
+        content: "Follow-up decision (next): decide from raw history",
+      }],
+    }), "raw-replay");
+    assert.strictEqual(classifyLifetimeRequest({
+      messages: [{
+        role: "system",
+        content: "Continue from the supplied evidence checkpoint.",
+      }],
+    }), "checkpoint-projection");
+    assert.strictEqual(classifyLifetimeRequest({
+      messages: [
+        {
+          role: "system",
+          content: "Continue from the supplied evidence checkpoint.",
+        },
+        {
+          role: "tool",
+          name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+          toolCallId: "recover-1",
+          content: "currentSource",
+        },
+      ],
+    }), "recovery");
+  });
+
+  test("aggregates live usage without inventing unavailable provider tokens", () => {
+    const usage = aggregateUsageByPhase({
+      calls: [
+        {
+          sequence: 1,
+          role: "acquisition",
+          startedAt: "2026-09-21T00:00:00.000Z",
+          completedAt: "2026-09-21T00:00:00.010Z",
+          durationMs: 10,
+          status: "completed",
+          messageCount: 2,
+          toolDefinitionCount: 1,
+          requestChars: 100,
+          responseChars: 20,
+          usage: { inputTokens: 25, outputTokens: 5, totalTokens: 30 },
+        },
+        {
+          sequence: 2,
+          role: "checkpoint-projection",
+          startedAt: "2026-09-21T00:00:01.000Z",
+          completedAt: "2026-09-21T00:00:01.020Z",
+          durationMs: 20,
+          status: "completed",
+          messageCount: 2,
+          toolDefinitionCount: 1,
+          requestChars: 60,
+          responseChars: 15,
+        },
+      ],
+      totals: {
+        calls: 2,
+        completedCalls: 2,
+        failedCalls: 0,
+        requestChars: 160,
+        responseChars: 35,
+        providerDurationMs: 30,
+        usageAvailableCalls: 1,
+        usageUnavailableCalls: 1,
+        usage: { inputTokens: 25, outputTokens: 5, totalTokens: 30 },
+      },
+    });
+
+    assert.strictEqual(usage.acquisition.inputTokens, 25);
+    assert.strictEqual(usage.acquisition.requestChars, 100);
+    assert.strictEqual(usage["checkpoint-projection"].inputTokens, undefined);
+    assert.strictEqual(usage["checkpoint-projection"].requestChars, 60);
+    assert.strictEqual(usage.recovery.calls, 0);
+    assert.strictEqual(usage.recovery.inputTokens, 0);
+  });
 
   test("compacts an accepted locator decision into a recoverable checkpoint", async () => {
     const prepared = prepareAuthCase(fixture);
@@ -199,6 +317,149 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(!JSON.stringify(result).includes("fork-only-transient-reasoning"));
   });
 
+  test("recovers bounded literal source only when the checkpoint decision requires it", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const servicePath = prepared.requiredPaths[0];
+    const serviceEvidence = phaseOneAnswer.evidence.filter((item) =>
+      item.path === servicePath
+    );
+    const exactAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "The exact normalization expression is credentials.email.trim().toLowerCase(), while password is preserved.",
+      evidence: serviceEvidence,
+      uncertainties: [],
+    };
+    const requests: AIChatRequest[] = [];
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "phase-one-read",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      { content: JSON.stringify(exactAnswer) },
+      {
+        content: "",
+        reasoningContent: "recovery-reasoning-must-not-persist",
+        toolCalls: [{
+          id: "recover-exact-expression",
+          name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+          input: { paths: [servicePath] },
+        }],
+      },
+      { content: JSON.stringify(exactAnswer) },
+    ], requests);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      followUp: {
+        id: "exact-email-normalization",
+        question:
+          "Report the exact email-normalization expression and whether password changes.",
+        requiredPaths: [servicePath],
+        requiredRecoveryPaths: [servicePath],
+        answerAssertions: [{
+          id: "exact-expression",
+          patterns: ["credentials\\.email\\.trim", "toLowerCase", "password"],
+        }],
+      },
+    });
+
+    assert.strictEqual(result.providerCalls, 5);
+    assert.strictEqual(result.rawReplay.providerCalls, 1);
+    assert.strictEqual(result.rawReplay.recoveryCalls, 0);
+    assert.strictEqual(result.rawReplay.evaluation.passed, true);
+    assert.strictEqual(result.checkpointProjection.providerCalls, 2);
+    assert.strictEqual(result.checkpointProjection.recoveryCalls, 1);
+    assert.strictEqual(result.checkpointProjection.recoveredSourceCount, 1);
+    assert.strictEqual(result.checkpointProjection.repeatedRecoveryCount, 0);
+    assert.strictEqual(result.checkpointProjection.invalidRecoveryCount, 0);
+    assert.strictEqual(
+      result.checkpointProjection.evaluation.requiredRecoveryRecall,
+      1,
+    );
+    assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
+    assert.ok(JSON.stringify(requests[4].messages).includes("currentSource"));
+    assert.ok(!JSON.stringify(result).includes("recovery-reasoning-must-not-persist"));
+    assert.ok(!JSON.stringify(result).includes("export interface AuthAudit"));
+  });
+
+  test("fails recovery discipline for invalid or repeated checkpoint reads", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const servicePath = prepared.requiredPaths[0];
+    const exactAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "The exact normalization expression is credentials.email.trim().toLowerCase(), while password is preserved.",
+      evidence: phaseOneAnswer.evidence.filter((item) =>
+        item.path === servicePath
+      ),
+      uncertainties: [],
+    };
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "phase-one-read",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      { content: JSON.stringify(exactAnswer) },
+      {
+        content: "",
+        toolCalls: [
+          {
+            id: "recover-valid-and-invalid",
+            name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+            input: { paths: [servicePath, "src/not-a-reference.ts"] },
+          },
+          {
+            id: "recover-repeat",
+            name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+            input: { paths: [servicePath] },
+          },
+        ],
+      },
+      { content: JSON.stringify(exactAnswer) },
+    ]);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      followUp: {
+        id: "exact-email-normalization",
+        question:
+          "Report the exact email-normalization expression and whether password changes.",
+        requiredPaths: [servicePath],
+        requiredRecoveryPaths: [servicePath],
+        answerAssertions: [{
+          id: "exact-expression",
+          patterns: ["credentials\\.email\\.trim", "toLowerCase", "password"],
+        }],
+      },
+    });
+
+    assert.strictEqual(result.checkpointProjection.recoveredSourceCount, 1);
+    assert.strictEqual(result.checkpointProjection.invalidRecoveryCount, 1);
+    assert.strictEqual(result.checkpointProjection.repeatedRecoveryCount, 1);
+    assert.strictEqual(
+      result.checkpointProjection.evaluation.requiredRecoveryRecall,
+      1,
+    );
+    assert.strictEqual(
+      result.checkpointProjection.evaluation.recoveryDisciplinePassed,
+      false,
+    );
+    assert.strictEqual(result.checkpointProjection.evaluation.passed, false);
+  });
+
   test("does not promote a failed or unacquired decision", async () => {
     const prepared = prepareAuthCase(fixture);
     const provider = sequenceProvider([
@@ -353,6 +614,30 @@ function loadFixture(): {
   const files: Record<string, string> = {};
   visit(path.join(fixtureRoot, "workspace"), path.join(fixtureRoot, "workspace"), files);
   return { definition, files };
+}
+
+interface LifetimeFixture {
+  schemaVersion: 1;
+  protocolVersion: "navbrain-evidence-lifetime-v2";
+  evidenceRegime: "dense";
+  branchOrders: Array<["raw-replay" | "checkpoint", "raw-replay" | "checkpoint"]>;
+  cases: Array<{
+    caseId: string;
+    followUp: {
+      id: string;
+      question: string;
+      requiredPaths: string[];
+      answerAssertions: Array<{ id: string; patterns: string[] }>;
+    };
+  }>;
+}
+
+function loadLifetimeFixture(): LifetimeFixture {
+  const fixturePath = path.resolve(
+    __dirname,
+    "../../scripts/test/fixtures/navbrain-discovery/lifetime-cases.json",
+  );
+  return JSON.parse(fs.readFileSync(fixturePath, "utf8")) as LifetimeFixture;
 }
 
 function visit(

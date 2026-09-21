@@ -1,4 +1,4 @@
-import { AIMessage, AIProvider } from "../providers/aiProvider";
+import { AIMessage, AIProvider, AIToolCall } from "../providers/aiProvider";
 import {
   NavBrainEvidenceAnswer,
   NavBrainEvidenceEvaluation,
@@ -11,6 +11,8 @@ import {
 
 export const NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL =
   "navbrain-evidence-lifetime-v2" as const;
+export const NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME =
+  "evidence.recoverSources" as const;
 
 export type NavBrainEvidenceValidity =
   | "valid"
@@ -68,6 +70,7 @@ export interface NavBrainEvidenceLifetimeFollowUp {
   id: string;
   question: string;
   requiredPaths: string[];
+  requiredRecoveryPaths?: string[];
   answerAssertions: Array<{
     id: string;
     patterns: string[];
@@ -75,12 +78,28 @@ export interface NavBrainEvidenceLifetimeFollowUp {
 }
 
 export interface NavBrainEvidenceLifetimeBranchResult {
-  status: "completed" | "invalid_answer";
+  status: "completed" | "invalid_answer" | "call_budget_exhausted";
   answer?: NavBrainEvidenceAnswer;
   parseError?: string;
+  providerCalls: number;
   messageChars: number;
   elapsedMs: number;
+  recoveryCalls: number;
+  recoveredSourceCount: number;
+  repeatedRecoveryCount: number;
+  invalidRecoveryCount: number;
+  recoveryObservationChars: number;
+  recoveries: NavBrainEvidenceRecoveryRecord[];
   evaluation: NavBrainEvidenceLifetimeEvaluation;
+}
+
+export interface NavBrainEvidenceRecoveryRecord {
+  call: number;
+  requestedPaths: string[];
+  deliveredPaths: string[];
+  repeatedPaths: string[];
+  invalidPaths: string[];
+  observationChars: number;
 }
 
 export interface NavBrainEvidenceLifetimeEvaluation {
@@ -92,6 +111,8 @@ export interface NavBrainEvidenceLifetimeEvaluation {
     missingPatterns: string[];
   }>;
   requiredSourceCitationRecall: number;
+  requiredRecoveryRecall: number;
+  recoveryDisciplinePassed: boolean;
   unsupportedCitations: string[];
   staleCitations: string[];
 }
@@ -202,6 +223,8 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
   followUp: NavBrainEvidenceLifetimeFollowUp;
   branchOrder?: [NavBrainEvidenceLifetimeBranch, NavBrainEvidenceLifetimeBranch];
   maxAcquisitionCalls?: number;
+  maxCandidateReads?: number;
+  maxBranchCalls?: number;
   signal?: AbortSignal;
 }): Promise<NavBrainEvidenceLifetimeForkResult> {
   if (options.prepared.variant !== "locators") {
@@ -212,6 +235,7 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
     provider: options.provider,
     prepared: options.prepared,
     maxProviderCalls: options.maxAcquisitionCalls ?? 3,
+    maxCandidateReads: options.maxCandidateReads ?? 5,
     signal: options.signal,
     captureTransientContinuation: (messages) => {
       transientContinuation = [...messages];
@@ -266,10 +290,13 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
     results.set(
       branch,
       await runLifetimeBranch({
+        branch,
         provider: options.provider,
         messages: branchMessages[branch],
+        prepared: options.prepared,
         checkpoint,
         followUp: options.followUp,
+        maxProviderCalls: options.maxBranchCalls ?? 2,
         signal: options.signal,
       }),
     );
@@ -290,7 +317,8 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
     rawReplay,
     checkpointProjection: compact,
     retention,
-    providerCalls: phaseOneRun.metrics.providerCalls + 2,
+    providerCalls: phaseOneRun.metrics.providerCalls +
+      rawReplay.providerCalls + compact.providerCalls,
   };
 }
 
@@ -313,6 +341,7 @@ export function buildNavBrainEvidenceCheckpointProjection(options: {
       content: [
         "Continue from the supplied evidence checkpoint.",
         "The supported claim may guide the next decision, but recovery references are not literal source text.",
+        `Use ${NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME} only if exact source text is materially required.`,
         "Do not invent source contents or treat provider reasoning as evidence.",
         "Return only the requested JSON and preserve every cited sourceVersion exactly.",
       ].join(" "),
@@ -337,54 +366,115 @@ function buildFollowUpPrompt(followUp: NavBrainEvidenceLifetimeFollowUp): string
   return [
     `Follow-up decision (${followUp.id}): ${followUp.question}`,
     "Use only the accepted evidence already present for this decision.",
+    `If exact literal source is required and not active, recover only the smallest necessary set with ${NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME}.`,
     "Return only JSON with this exact shape:",
     '{"answer":"concise grounded decision","evidence":[{"path":"relative/path","sourceVersion":"sha256","supports":"fact supporting this decision"}],"uncertainties":[]}',
   ].join("\n");
 }
 
 async function runLifetimeBranch(options: {
+  branch: NavBrainEvidenceLifetimeBranch;
   provider: AIProvider;
   messages: AIMessage[];
+  prepared: PreparedNavBrainEvidenceCase;
   checkpoint: NavBrainEvidenceCheckpoint;
   followUp: NavBrainEvidenceLifetimeFollowUp;
+  maxProviderCalls: number;
   signal?: AbortSignal;
 }): Promise<NavBrainEvidenceLifetimeBranchResult> {
   const startedAt = Date.now();
-  const messageChars = serializedMessageChars(options.messages);
-  const response = await options.provider.chat({
-    messages: options.messages,
-    signal: options.signal,
-    allowEmptyResponse: false,
-    latencyPreference: "balanced",
-  });
-  try {
-    const answer = parseNavBrainEvidenceAnswer(response.content);
-    return {
-      status: "completed",
-      answer,
-      messageChars,
-      elapsedMs: Math.max(0, Date.now() - startedAt),
-      evaluation: evaluateLifetimeAnswer(
+  const messages = options.messages.map((message) => ({ ...message }));
+  const delivered = new Set<string>();
+  const recoveries: NavBrainEvidenceRecoveryRecord[] = [];
+  let providerCalls = 0;
+  let messageChars = 0;
+  while (providerCalls < options.maxProviderCalls) {
+    providerCalls += 1;
+    messageChars += serializedMessageChars(messages);
+    const response = await options.provider.chat({
+      messages,
+      signal: options.signal,
+      tools: [EVIDENCE_RECOVERY_TOOL],
+      toolChoice: "auto",
+      parallelToolCalls: true,
+      allowEmptyResponse: false,
+      latencyPreference: "balanced",
+    });
+    if (response.toolCalls?.length) {
+      messages.push({
+        role: "assistant",
+        content: response.content,
+        reasoningContent: response.reasoningContent,
+        toolCalls: response.toolCalls,
+      });
+      for (const call of response.toolCalls) {
+        const recovery = buildRecoveryObservation({
+          call,
+          callNumber: recoveries.length + 1,
+          checkpoint: options.checkpoint,
+          prepared: options.prepared,
+          delivered,
+        });
+        recoveries.push(recovery.summary);
+        messages.push({
+          role: "tool",
+          name: call.name,
+          toolCallId: call.id,
+          content: recovery.content,
+        });
+      }
+      continue;
+    }
+    try {
+      const answer = parseNavBrainEvidenceAnswer(response.content);
+      return buildLifetimeBranchResult({
+        status: "completed",
         answer,
-        options.checkpoint,
-        options.followUp,
-      ),
-    };
-  } catch (error) {
-    return {
-      status: "invalid_answer",
-      parseError: error instanceof Error ? error.message : String(error),
-      messageChars,
-      elapsedMs: Math.max(0, Date.now() - startedAt),
-      evaluation: emptyLifetimeEvaluation(options.followUp),
-    };
+        providerCalls,
+        messageChars,
+        startedAt,
+        recoveries,
+        evaluation: evaluateLifetimeAnswer(
+          answer,
+          options.checkpoint,
+          options.followUp,
+          options.branch,
+          delivered,
+          recoveries.every((recovery) =>
+            recovery.repeatedPaths.length === 0 &&
+            recovery.invalidPaths.length === 0
+          ),
+        ),
+      });
+    } catch (error) {
+      return buildLifetimeBranchResult({
+        status: "invalid_answer",
+        parseError: error instanceof Error ? error.message : String(error),
+        providerCalls,
+        messageChars,
+        startedAt,
+        recoveries,
+        evaluation: emptyLifetimeEvaluation(options.followUp),
+      });
+    }
   }
+  return buildLifetimeBranchResult({
+    status: "call_budget_exhausted",
+    providerCalls,
+    messageChars,
+    startedAt,
+    recoveries,
+    evaluation: emptyLifetimeEvaluation(options.followUp),
+  });
 }
 
 function evaluateLifetimeAnswer(
   answer: NavBrainEvidenceAnswer,
   checkpoint: NavBrainEvidenceCheckpoint,
   followUp: NavBrainEvidenceLifetimeFollowUp,
+  branch: NavBrainEvidenceLifetimeBranch,
+  recoveredPaths: ReadonlySet<string>,
+  recoveryDisciplinePassed: boolean,
 ): NavBrainEvidenceLifetimeEvaluation {
   const assertionResults = followUp.answerAssertions.map((assertion) => {
     const missingPatterns = assertion.patterns.filter((pattern) =>
@@ -423,8 +513,19 @@ function evaluateLifetimeAnswer(
   const required = followUp.requiredPaths.map(normalizePath);
   const citedRequired = required.filter((path) => citedPaths.has(path));
   const requiredSourceCitationRecall = citedRequired.length / required.length;
+  const requiredRecovery = branch === "checkpoint"
+    ? (followUp.requiredRecoveryPaths ?? []).map(normalizePath)
+    : [];
+  const recoveredRequired = requiredRecovery.filter((path) =>
+    recoveredPaths.has(path)
+  );
+  const requiredRecoveryRecall = requiredRecovery.length
+    ? recoveredRequired.length / requiredRecovery.length
+    : 1;
   const passed = assertionResults.every((assertion) => assertion.passed) &&
     requiredSourceCitationRecall === 1 &&
+    requiredRecoveryRecall === 1 &&
+    recoveryDisciplinePassed &&
     unsupportedCitations.length === 0 &&
     staleCitations.length === 0;
   return {
@@ -432,6 +533,8 @@ function evaluateLifetimeAnswer(
     answerParsed: true,
     assertionResults,
     requiredSourceCitationRecall,
+    requiredRecoveryRecall,
+    recoveryDisciplinePassed,
     unsupportedCitations,
     staleCitations,
   };
@@ -449,10 +552,178 @@ function emptyLifetimeEvaluation(
       missingPatterns: [...assertion.patterns],
     })),
     requiredSourceCitationRecall: 0,
+    requiredRecoveryRecall: followUp.requiredRecoveryPaths?.length ? 0 : 1,
+    recoveryDisciplinePassed: false,
     unsupportedCitations: [],
     staleCitations: [],
   };
 }
+
+function buildLifetimeBranchResult(options: {
+  status: NavBrainEvidenceLifetimeBranchResult["status"];
+  answer?: NavBrainEvidenceAnswer;
+  parseError?: string;
+  providerCalls: number;
+  messageChars: number;
+  startedAt: number;
+  recoveries: NavBrainEvidenceRecoveryRecord[];
+  evaluation: NavBrainEvidenceLifetimeEvaluation;
+}): NavBrainEvidenceLifetimeBranchResult {
+  return {
+    status: options.status,
+    answer: options.answer,
+    parseError: options.parseError,
+    providerCalls: options.providerCalls,
+    messageChars: options.messageChars,
+    elapsedMs: Math.max(0, Date.now() - options.startedAt),
+    recoveryCalls: options.recoveries.length,
+    recoveredSourceCount: options.recoveries.reduce(
+      (total, recovery) => total + recovery.deliveredPaths.length,
+      0,
+    ),
+    repeatedRecoveryCount: options.recoveries.reduce(
+      (total, recovery) => total + recovery.repeatedPaths.length,
+      0,
+    ),
+    invalidRecoveryCount: options.recoveries.reduce(
+      (total, recovery) => total + recovery.invalidPaths.length,
+      0,
+    ),
+    recoveryObservationChars: options.recoveries.reduce(
+      (total, recovery) => total + recovery.observationChars,
+      0,
+    ),
+    recoveries: options.recoveries,
+    evaluation: options.evaluation,
+  };
+}
+
+function buildRecoveryObservation(options: {
+  call: AIToolCall;
+  callNumber: number;
+  checkpoint: NavBrainEvidenceCheckpoint;
+  prepared: PreparedNavBrainEvidenceCase;
+  delivered: Set<string>;
+}): { content: string; summary: NavBrainEvidenceRecoveryRecord } {
+  const requestedPaths = getRequestedRecoveryPaths(options.call);
+  const deliveredPaths: string[] = [];
+  const repeatedPaths: string[] = [];
+  const invalidPaths: string[] = [];
+  const sources: Array<{
+    path: string;
+    startLine: number;
+    endLine: number;
+    sourceVersion: string;
+    currentSource: string;
+  }> = [];
+  const observationByPath = new Map(
+    options.checkpoint.observations.map((observation) => [
+      normalizePath(observation.path),
+      observation,
+    ]),
+  );
+  const candidateByPath = new Map(
+    options.prepared.candidates.map((candidate) => [
+      normalizePath(candidate.relativePath),
+      candidate,
+    ]),
+  );
+
+  if (options.call.name === NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME) {
+    for (const requestedPath of requestedPaths) {
+      const normalizedPath = normalizePath(requestedPath);
+      const observation = observationByPath.get(normalizedPath);
+      const candidate = candidateByPath.get(normalizedPath);
+      if (
+        !observation ||
+        !candidate ||
+        observation.validity !== "valid" ||
+        observation.sourceVersion !== candidate.sourceVersion
+      ) {
+        invalidPaths.push(requestedPath);
+        continue;
+      }
+      if (options.delivered.has(normalizedPath)) {
+        repeatedPaths.push(observation.path);
+        continue;
+      }
+      if (options.delivered.size >= 3) {
+        invalidPaths.push(observation.path);
+        continue;
+      }
+      options.delivered.add(normalizedPath);
+      deliveredPaths.push(observation.path);
+      sources.push({
+        path: observation.path,
+        startLine: observation.startLine,
+        endLine: observation.endLine,
+        sourceVersion: observation.sourceVersion,
+        currentSource: candidate.content,
+      });
+    }
+  } else {
+    invalidPaths.push(...requestedPaths);
+  }
+
+  const content = JSON.stringify({
+    sources,
+    invalidPaths,
+    repeatedPaths,
+  });
+  return {
+    content,
+    summary: {
+      call: options.callNumber,
+      requestedPaths,
+      deliveredPaths,
+      repeatedPaths,
+      invalidPaths,
+      observationChars: content.length,
+    },
+  };
+}
+
+function getRequestedRecoveryPaths(call: AIToolCall): string[] {
+  if (!Array.isArray(call.input.paths)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  for (const value of call.input.paths) {
+    if (typeof value !== "string" || !value.trim()) {
+      continue;
+    }
+    const normalized = normalizePath(value.trim());
+    if (seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    paths.push(value.trim());
+    if (paths.length === 3) {
+      break;
+    }
+  }
+  return paths;
+}
+
+const EVIDENCE_RECOVERY_TOOL = {
+  name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+  description: "Recover current literal source only from versioned checkpoint references when the next decision requires exact code. Prefer the smallest sufficient set and do not reread a source.",
+  inputSchema: {
+    type: "object",
+    required: ["paths"],
+    properties: {
+      paths: {
+        type: "array",
+        minItems: 1,
+        maxItems: 3,
+        uniqueItems: true,
+        items: { type: "string", minLength: 1 },
+      },
+    },
+    additionalProperties: false,
+  },
+};
 
 export function compareNavBrainEvidenceRetention(options: {
   rawReplayMessages: AIMessage[];

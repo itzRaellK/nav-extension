@@ -5,41 +5,47 @@ import { fileURLToPath } from "node:url";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, "..", "..");
+const batchId = normalizeBatchId(
+  process.argv.slice(2).find((argument) => !argument.startsWith("--")),
+);
+const listOnly = process.argv.includes("--list");
+const startPort = integerOption("--start-port", 9_340);
+const explicitCallCap = integerOption("--max-provider-calls", undefined);
+const maxNewCells = integerOption("--max-cells", undefined);
+const protocol = stringOption("--protocol", "evidence-v1");
+const protocolConfig = resolveProtocolConfig(protocol);
 const artifactRoot = path.join(
   repository,
   "artifacts",
   "navbrain-discovery",
-  "evidence-v1",
+  protocolConfig.artifactDirectory,
 );
 const preparer = path.join(
   repository,
   "scripts",
   "test",
-  "prepare-navbrain-evidence-experiment.mjs",
+  protocolConfig.preparer,
 );
 const extensionTestsPath = path.join(
   repository,
   "out",
   "test",
-  "navBrainEvidenceAcquisition.live.js",
+  protocolConfig.extensionTest,
 );
-
-const batchId = normalizeBatchId(process.argv[2]);
-const listOnly = process.argv.includes("--list");
-const startPort = integerOption("--start-port", 9_340);
-const explicitCallCap = integerOption("--max-provider-calls", undefined);
 
 if (!batchId) {
   throw new Error(
     "Usage: run-navbrain-evidence-batch <batch-id> [--list] " +
-      "[--start-port=9340] [--max-provider-calls=72]",
+      "[--protocol=evidence-v1|evidence-lifetime-v2] " +
+      "[--start-port=9340] [--max-provider-calls=72] [--max-cells=1]",
   );
 }
 
 const attempts = await discoverAttempts(batchId);
-if (attempts.length !== 24) {
+if (attempts.length !== protocolConfig.expectedCells) {
   throw new Error(
-    `Batch ${batchId} has ${attempts.length} prepared cells; expected 24.`,
+    `Batch ${batchId} has ${attempts.length} prepared cells; ` +
+      `expected ${protocolConfig.expectedCells}.`,
   );
 }
 const targets = [...new Set(attempts.map(({ manifest }) => manifest.targetId))];
@@ -56,13 +62,20 @@ if (callCap > frozenCallCap) {
     `Call cap ${callCap} exceeds the frozen batch maximum ${frozenCallCap}.`,
   );
 }
+if (maxNewCells !== undefined && maxNewCells > attempts.length) {
+  throw new Error(
+    `--max-cells cannot exceed the prepared cell count ${attempts.length}.`,
+  );
+}
 
 console.log(JSON.stringify({
   event: "batch.ready",
+  protocol,
   batchId,
   targetId: targets[0],
   cells: attempts.length,
   callCap,
+  maxNewCells: maxNewCells ?? "all",
 }, null, 2));
 
 await access(extensionTestsPath);
@@ -72,13 +85,14 @@ if (listOnly) {
   for (const { manifest } of attempts) {
     console.log(
       `${manifest.repetition}.${manifest.order.ordinalWithinRepetition} ` +
-        `${manifest.case.id} ${manifest.variant}`,
+        `${manifest.case.id} ${manifest.variant ?? manifest.order.branchOrder.join("->")}`,
     );
   }
   process.exit(0);
 }
 let observedProviderCalls = 0;
 let completedCells = 0;
+let launchedCells = 0;
 
 for (const [index, attempt] of attempts.entries()) {
   validatePrepared(attempt.parent);
@@ -93,6 +107,9 @@ for (const [index, attempt] of attempts.entries()) {
     completedCells += 1;
     reportCell("cell.skipped", attempt.manifest, existing, observedProviderCalls);
     continue;
+  }
+  if (maxNewCells !== undefined && launchedCells >= maxNewCells) {
+    break;
   }
 
   if (
@@ -114,6 +131,7 @@ for (const [index, attempt] of attempts.entries()) {
     port,
   }));
   launchCode(codeLauncher, attempt, port);
+  launchedCells += 1;
   const inspector = await waitForInspector(port, 45_000);
   await resumeInspector(inspector.webSocketDebuggerUrl);
   const summary = await waitForSummary(
@@ -133,6 +151,20 @@ for (const [index, attempt] of attempts.entries()) {
   }
   completedCells += 1;
   reportCell("cell.passed", attempt.manifest, summary, observedProviderCalls);
+}
+
+if (completedCells < attempts.length) {
+  console.log(JSON.stringify({
+    event: "batch.paused",
+    protocol,
+    batchId,
+    completedCells,
+    launchedCells,
+    remainingCells: attempts.length - completedCells,
+    observedProviderCalls,
+    callCap,
+  }));
+  process.exit(0);
 }
 
 const aggregation = spawnSync(
@@ -157,6 +189,7 @@ if (aggregation.status !== 0 && batchSummary.status !== "failed") {
 }
 console.log(JSON.stringify({
   event: "batch.finished",
+  protocol,
   batchId,
   targetId: targets[0],
   completedCells,
@@ -285,7 +318,7 @@ function verifyCodeLauncher(launcher) {
 
 function launchCode(launcher, attempt, port) {
   const args = [
-    `--debugId=nav-evidence-${attempt.manifest.attemptId}`,
+    `--debugId=nav-${protocol}-${attempt.manifest.attemptId}`,
     `--inspect-brk-extensions=${port}`,
     "--disable-updates",
     "--skip-welcome",
@@ -409,13 +442,15 @@ function reportCell(event, manifest, summary, cumulativeCalls) {
     attemptId: manifest.attemptId,
     caseId: manifest.case.id,
     variant: manifest.variant,
+    branchOrder: manifest.order.branchOrder,
     repetition: manifest.repetition,
     status: summary.status,
     providerCalls: providerCalls(summary),
     cumulativeCalls,
     inputTokens: summary.providerTelemetry?.totals?.usage?.inputTokens ??
       "unavailable",
-    elapsedMs: summary.session?.metrics?.elapsedMs ?? "unavailable",
+    elapsedMs: summary.session?.metrics?.elapsedMs ??
+      summary.providerTelemetry?.totals?.providerDurationMs ?? "unavailable",
   }));
 }
 
@@ -445,6 +480,34 @@ function integerOption(name, fallback) {
     throw new Error(`${name} must be a positive integer up to 65535.`);
   }
   return value;
+}
+
+function stringOption(name, fallback) {
+  const prefix = `${name}=`;
+  const argument = process.argv.find((value) => value.startsWith(prefix));
+  return argument ? argument.slice(prefix.length) : fallback;
+}
+
+function resolveProtocolConfig(value) {
+  if (value === "evidence-v1") {
+    return {
+      artifactDirectory: "evidence-v1",
+      preparer: "prepare-navbrain-evidence-experiment.mjs",
+      extensionTest: "navBrainEvidenceAcquisition.live.js",
+      expectedCells: 24,
+    };
+  }
+  if (value === "evidence-lifetime-v2") {
+    return {
+      artifactDirectory: "evidence-lifetime-v2",
+      preparer: "prepare-navbrain-evidence-lifetime-experiment.mjs",
+      extensionTest: "navBrainEvidenceLifetime.live.js",
+      expectedCells: 12,
+    };
+  }
+  throw new Error(
+    "--protocol must be evidence-v1 or evidence-lifetime-v2.",
+  );
 }
 
 function delay(milliseconds) {

@@ -204,16 +204,19 @@ Roteiro desta frente, separado da avaliação de contexto seletivo:
 - [ ] Avaliar localizadores pequenos, relações estruturais e ativação progressiva como capacidades distintas, preservando a busca lexical/semântica já existente.
   - [x] Congelar a separação das três hipóteses e implementar `LocatorPacket v1` de forma isolada, mantendo consulta, ranking e runtime inalterados. O pacote contém source-set, path/range, `sourceVersion` e sinais lexicais da própria query, sem código, resumo ou claim. Cinco testes determinísticos cobrem proveniência, stale omission, deduplicação, limite, honestidade semântica e redução estrutural para menos de 25% da fixture de snippets.
   - [x] Versionar tarefas e gabaritos de fontes exigidas e passar o gate offline de representação. Quatro tarefas congeladas obtiveram 4/4 de recall completo das fontes exigidas, 4/4 de paridade no ranking e redução mediana de 72,7% dos caracteres contra os mesmos resultados em snippets completos (faixa de 67,2% a 74,8%). O avaliador reutiliza a busca lexical e projeta o mesmo ranking nos dois formatos, sem chamar modelo, embeddings ou runtime da extensão. Aquisição real de evidência, leituras adicionais, latência, custo total e qualidade final permanecem para a comparação controlada seguinte.
-  - [ ] Comparar, em execução isolada e com ranking congelado, a aquisição de evidência usando snippets completos versus somente localizadores. O protocolo `navbrain-evidence-v1`, runner, ordem contrabalanceada de 24 células, manifests e agregador estão implementados e validados sem provedor; o lote pago ainda não iniciou. O gate usa custo acumulado de input, não somente o pacote inicial, e rejeita citação de locator sem leitura atual.
-  - [ ] Prototipar relações estruturais em índice derivado/versionado, com gold de edges e sem usar similaridade semântica como relação de programa.
-  - [ ] Comparar top-k fixo com frontier progressiva somente depois das duas avaliações anteriores, sob budgets explícitos e sem antecipar NavNeuron.
+  - [x] Comparar, em execução isolada e com ranking congelado, a aquisição de evidência usando snippets completos versus somente localizadores. Os lotes de 24 células passaram qualidade, provenance e disciplina de leitura nos dois alvos, mas localizadores aumentaram a mediana pareada de input em 83,4% no Z.AI e 70,8% no DeepSeek. O gate de custo rejeitou a política locator-only sob o replay atual sem invalidar a redução inicial de 72,7%.
+  - [x] Implementar o primeiro checkpoint determinístico de Evidence Lifetime/Replay v2. Depois de uma aquisição aceita, o harness compara replay bruto com claim compacto, provenance versionada e recuperação literal limitada, sem alterar Chat, Shadow, Agent ou `navbrain.search`.
+  - [x] Implementar manifests imutáveis, runner isolado de 12 células, agregador e telemetria separada para aquisição, replay bruto, projeção do checkpoint e recuperação. Fixtures, criação/validação de manifests e listagem contrabalanceada do batch passaram sem chamada a provider.
+  - [ ] Executar a calibração live v2 em revisão limpa, primeiro em um alvo explicitamente autorizado e depois reproduzir no segundo alvo sem misturar resultados.
+  - [ ] Prototipar relações estruturais em índice derivado/versionado, com gold de edges e sem usar similaridade semântica como relação de programa, somente depois de resolver ou adiar explicitamente lifetime/replay.
+  - [ ] Comparar top-k fixo com frontier progressiva somente depois das avaliações anteriores, sob budgets explícitos e sem antecipar NavNeuron.
 - [ ] Integrar o NavNeuron mínimo sobre fontes versionadas, observações, provenance e eventos; um grafo estrutural completo não é pré-requisito para validar `Observation → Claim → needs_revalidation`.
 
 A v3 usou recuperação lexical no runner isolado, não embeddings. Essa frente não explica retroativamente suas falhas, não altera seus artefatos e não substitui a recalibração de confiabilidade pré-v4 descrita adiante.
 
 Detalhes das três entregas e limites estão na [validação da reconciliação](architecture/context-pipeline.md#implementation-and-validation--2026-09-20), na [validação do reuso vetorial incremental](architecture/context-pipeline.md#incremental-vector-reuse--2026-09-20) e no [contrato de eventos versionados](architecture/context-pipeline.md#versioned-source-change-events--2026-09-20). A verificação faz duas passagens pelas fontes; não é zero leitura nem comprovação de latência em repositórios grandes. O estado pode ser inspecionado no comando de status; manifesto persistido e sucesso de uma sessão anterior não substituem nova verificação.
 
-O [protocolo de avaliação de descoberta](diagnostics/navbrain-discovery-evaluation.md) mantém três perguntas independentes. Localizadores testam representação; relações estruturais testam conhecimento verificável da estrutura do programa; ativação progressiva testa política de exploração. O primeiro slice existe apenas como contrato e teste offline em [`navBrainLocators.ts`](../src/core/navBrain/navBrainLocators.ts). O gate de representação passou nas quatro tarefas versionadas. O microbenchmark seguinte agora está implementado para medir aquisição, replay e qualidade ponta a ponta, mas nenhuma célula paga foi executada; Chat, Shadow, Agent e `navbrain.search` continuam no comportamento anterior.
+O [protocolo de avaliação de descoberta](diagnostics/navbrain-discovery-evaluation.md) mantém perguntas independentes. Localizadores testam representação; aquisição testa o custo de converter localização em evidência; lifetime testa quanto dessa evidência continua ativo; relações estruturais testam conhecimento verificável da estrutura do programa; ativação progressiva testa política de exploração. O gate de representação passou, e os lotes pagos de aquisição terminaram nos dois modelos com qualidade preservada e custo líquido negativo. O checkpoint v2 permanece test-only; Chat, Shadow, Agent e `navbrain.search` continuam no comportamento anterior.
 
 ### Direção associativa e epistemológica
 
@@ -232,6 +235,39 @@ objetivo
 Essa recuperação iterativa difere de um RAG top-k de uma única rodada. Cada salto deve possuir provenance, motivo e limites de profundidade, ramificação, caracteres, chamadas e tempo. Verificações de novidade e utilidade precisam interromper ciclos e exploração sem redução de incerteza. Arquivos e artefatos versionados continuam como evidência autoritativa; NavBrain localiza candidatos, ProjectMemory preserva fatos duráveis, o condensador consolida relações úteis e a working memory mantém somente o necessário para a decisão corrente.
 
 O contrato conceitual oficial está em [Epistemic Memory Architecture](architecture/epistemic-memory.md). Ele congela NavBrain como subsistema de memória/recuperação; NavNeuron como futuro motor de ativação, provenance, validade e lifetime; EpistemicGraph como estado rastreável; WorkingSet como conhecimento ligado a decisões abertas; e PromptProjection como representação mínima por chamada. O status é aceito conceitualmente e ainda não implementado.
+
+### Arquitetura cognitiva funcional
+
+O Nav adota sistemas biológicos como fonte de hipóteses de engenharia, não como taxonomia de classes. A arquitetura não tenta reproduzir um cérebro. Cada inspiração deve ser convertida em problema computacional, hipótese falseável, proprietário arquitetural, experimento isolado e somente então eventual componente de produção.
+
+```text
+memória recuperável ampla
+  != WorkingSet pequeno ligado a decisões abertas
+  != PromptProjection ainda menor para a inferência atual
+```
+
+O ciclo funcional pretendido é:
+
+```text
+objetivo e restrições
+  → decisão aberta
+  → incerteza atual
+  → saliência escolhe ativação esparsa
+  → WorkingSet
+  → PromptProjection mínima
+  → ação permitida
+  → observação versionada
+  → verificação do resultado esperado
+  → nova investigação, consolidação ou invalidação
+```
+
+NavBrain responde **onde pode existir evidência**. NavNeuron coordena **o que foi ativado, observado, suportado, retido ou invalidado**. Saliência decide **o que merece atenção para uma decisão nomeada**. O controle executivo pergunta **o que falta saber, qual evidência pode mudar a decisão, quanto custa obtê-la e quando parar**. AgentRuntime continua sendo o único executor de tools sob budgets, permissões, change sets e verificação.
+
+Atenção não altera verdade, autoridade ou validade. Fechar uma decisão remove o motivo de retenção de evidência transitória, salvo quando outra decisão, receipt dependente ou verificação imediata ainda a consome. Esquecer significa retirar da atenção mantendo recuperabilidade; consolidar significa substituir locator, tool turn, fonte literal e reasoning por claim suportado, identidade/versionamento da fonte e referência de recuperação.
+
+A política futura será adaptativa: poucos candidatos provavelmente necessários podem justificar snippets; muitos candidatos e baixa seletividade favorecem locators; fatos atuais podem usar claim com provenance; edições exatas exigem trecho literal temporário; mudança de SHA bloqueia projeção até revalidação. O objetivo não é minimizar tokens isoladamente, mas custo de atenção, aquisição, raciocínio, latência, erro e retrabalho sob correção, provenance, freshness, segurança e verificação obrigatórias.
+
+Indexação por pistas, separação/completion de padrões, ativação esparsa, esquecimento ativo, consolidação, memória `what/where/when`, coordenação por marcas no ambiente e controle distribuído permanecem hipóteses. Cada uma exige métricas de qualidade, provenance, segurança, tokens, caracteres, latência, releituras e correções antes de integração. O contrato detalhado e normativo está na seção [Functional Cognitive Architecture](architecture/epistemic-memory.md#functional-cognitive-architecture).
 
 Código: [`src/core/navBrain/`](../src/core/navBrain/).
 

@@ -13,6 +13,8 @@ This document owns the stable boundaries between UI, orchestration, providers, c
 
 Detailed agent behavior belongs in [`agent-runtime.md`](agent-runtime.md). Implemented multi-file decomposition and its remaining validation belong in [`subtask-orchestration.md`](subtask-orchestration.md). Context continuity belongs in [`context-pipeline.md`](context-pipeline.md). Benchmarks and investigations belong in [`../diagnostics/`](../diagnostics/).
 
+The functional cognitive architecture belongs in [`epistemic-memory.md`](epistemic-memory.md). It separates recoverable memory, epistemic activation, decision-scoped attention, prompt projection, executive policy, action and consolidation. Biological systems are used there only to derive falsifiable engineering hypotheses; they are not component names or evidence that a mechanism works.
+
 ## Current State
 
 Nav is a VS Code extension that can chat with configured AI models and run an agent workflow against the current workspace.

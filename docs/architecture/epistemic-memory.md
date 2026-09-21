@@ -1,7 +1,7 @@
 # Epistemic Memory Architecture
 
 Status: accepted conceptual architecture; experimental lifetime checkpoint implemented, production NavNeuron not implemented
-Updated: 2026-09-20
+Updated: 2026-09-21
 
 ## Purpose
 
@@ -45,6 +45,169 @@ ProjectMemory    = what deserves to survive across runs
 NavBrain remains the umbrella memory and retrieval subsystem. NavNeuron is a future component inside that conceptual subsystem but should have a separate implementation boundary because it coordinates state beyond indexing and search.
 
 NavNeuron is not an oracle. It does not determine truth, edit files, grant permissions or choose the final repository mutation. It coordinates activation, provenance, lifetime and validity transitions based on typed observations and explicit graph relationships.
+
+## Functional Cognitive Architecture
+
+Nav uses biological systems as a source of engineering hypotheses, not as an implementation taxonomy. The architecture does not attempt to reproduce a brain and should not introduce components named after anatomical structures. Each inspiration must be translated through the following chain:
+
+```text
+biological mechanism
+  -> computational problem
+  -> falsifiable Nav hypothesis
+  -> existing architectural owner
+  -> isolated experiment
+  -> production component only after evidence
+```
+
+The central architectural distinction is between available memory and active attention. Repository knowledge may remain addressable through NavBrain, ProjectMemory, receipts or artifacts without being present in the current provider request. Context is therefore a temporary projection assembled from multiple memory systems, not a synonym for memory itself.
+
+```text
+large recoverable memory != small active WorkingSet != smaller PromptProjection
+```
+
+### Functional layers
+
+| Function | Question | Nav owner or intended boundary |
+| --- | --- | --- |
+| Environment | What is the current external state? | Workspace, Git, terminal, diagnostics, browser, web and provider-visible tools. |
+| Perception | What changed or was just observed? | Context sources, tool observations, workspace/version events and verifier output. |
+| Retrieval | Where might relevant evidence exist? | NavBrain indexing, lexical/vector search, locators and source reconciliation. |
+| Epistemic activation | What does the evidence support, and is it still valid? | Future NavNeuron `ActivationSession`, typed nodes/edges, provenance and validity propagation. |
+| Salience | Which available items can materially affect the current decision? | Decision-scoped attention policy over the EpistemicGraph and runtime state. |
+| Working memory | What must remain active while a decision is unresolved? | WorkingSet and bounded runtime memory. |
+| Prompt projection | What is the minimum representation needed for this inference? | PromptProjection plus provider-specific transport. |
+| Executive control | What is missing, what is worth acquiring, and when should investigation stop? | A policy boundary adjacent to AgentRuntime; not NavBrain search and not NavNeuron truth. |
+| Action selection | Which permitted operation should happen next? | Model decision under AgentRuntime tools, budgets, approvals and change-set invariants. |
+| Error correction | How did observed results differ from the expected consequence? | Verifier, diagnostics, tests, reviewer and correction loop. |
+| Consolidation | Which transient experience should become a compact claim, receipt or durable fact? | Evidence lifetime policy, receipts and explicit ProjectMemory promotion. |
+
+These are functional responsibilities, not a requirement for one class per row. Early implementations may keep policy inside existing runtime modules while preserving the boundaries in types, telemetry and tests.
+
+### Cognitive control loop
+
+```text
+goal and constraints
+  -> open decision
+  -> current uncertainty
+  -> salience selects a sparse WorkingSet
+  -> PromptProjection renders the minimum active representation
+  -> model selects a permitted action
+  -> tool or environment returns a versioned observation
+  -> verifier compares expected and observed consequences
+  -> state is updated
+       |- uncertainty remains: retrieve or act again
+       |- decision closes: consolidate and expire transient evidence
+       `- support changed: invalidate and reactivate targeted evidence
+```
+
+The controller should not ask only which information is semantically related. It should ask:
+
+1. Which decision is currently open?
+2. Which uncertainty prevents that decision?
+3. Which available or obtainable evidence would reduce that uncertainty?
+4. What is the cost and authority of acquiring it?
+5. Could it change the selected action?
+6. Is current evidence already sufficient?
+7. Which evidence can leave active attention after the decision closes?
+
+This creates bounded curiosity. Investigation continues while new evidence can materially change a decision and stops when the decision is sufficiently supported under its risk level. A high-risk mutation may require literal current source and verification; a low-risk explanatory answer may be supportable from a current compact claim.
+
+### Salience and sparse attention
+
+Salience is dynamic and decision-scoped. It is not a second static embedding score. An item can become more or less salient when a diagnostic appears, a test passes, a dependency changes, a decision closes or a source becomes stale.
+
+Initial salience policy should use categorical, inspectable factors rather than a fabricated universal confidence number:
+
+- relevance to the named open decision;
+- expected uncertainty reduction;
+- source authority and current validity;
+- direct dependency on the planned action;
+- surprise, failure or contradiction signals;
+- cost of recovery or reacquisition;
+- whether another active item already provides equivalent support;
+- whether the item has a current consumer and retention reason.
+
+The intended result is sparse activation: a repository may expose thousands of recoverable items while only a few participate in the current decision. Closing the decision removes its retention reason unless another open decision, dependent receipt or immediate verification still consumes the evidence.
+
+### Memory classes
+
+The following classes describe different lifecycle needs. They do not require separate databases in the first implementation.
+
+| Memory class | Example | Intended treatment |
+| --- | --- | --- |
+| Sensory/transient | raw tool output, diagnostic batch, literal source just read | Short-lived; validate, extract relevant observations and expire or move to an artifact. |
+| Working | exact code for the current edit, active constraint, unresolved failure | Small, decision-scoped and directly projectable. |
+| Episodic | this run changed X, then test Y failed, then correction Z passed | Bounded run history or receipt; retain consequences rather than the complete transcript. |
+| Semantic | this project uses `AuthResult` for authentication outcomes | Curated supported claim, eligible for explicit ProjectMemory promotion. |
+| Procedural | after changing this generated schema, run script X and typecheck Y | Future validated workflow knowledge; never infer a durable procedure from one unverified episode. |
+
+ProjectMemory remains the current durable curated store. The table does not authorize automatic promotion or imply that the existing store already implements typed episodic, semantic and procedural subsystems.
+
+### Adaptive evidence delivery
+
+No single context policy is optimal for every evidence regime. The controller should eventually choose among representations using measured selectivity, uncertainty and acquisition cost:
+
+| Situation | Candidate representation |
+| --- | --- |
+| Few candidates, all likely necessary | Current bounded snippets may be cheaper than an extra inference. |
+| Many candidates, few likely necessary | Compact locators followed by selective reads. |
+| Current supported fact, exact syntax not needed | Claim plus provenance and recovery reference. |
+| Exact edit, numeric boundary or literal identifier required | Temporary current source range. |
+| Source version changed | Block the stale claim and perform targeted revalidation. |
+| Large terminal, test or web result | Bounded preview plus artifact reference and targeted recovery. |
+
+This makes `full snippets` versus `locators` a policy choice, not an ideology. Dense and sparse candidate regimes must be measured independently. Evidence retention must also remain independent from candidate selectivity: avoiding thirteen candidates and expiring one acquired observation are different mechanisms with different metrics.
+
+### Consolidation and reversible forgetting
+
+Consolidation replaces retention of the acquisition path with the smallest supported state that preserves the next decision and auditability:
+
+```text
+locator + read request + literal result + provider reasoning
+  -> supported claim + source identity/version + recovery reference
+```
+
+Forgetting means removal from active attention, not destruction of recoverability. Provider reasoning, obsolete locators and consumed tool transcripts can expire once their supported consequence is represented. Literal evidence may also expire after mutation and immediate verification, while its path, range and source version remain available for targeted recovery.
+
+Consolidation must not silently convert summaries into authority. A compact claim preserves explicit support edges; if its source version changes, projection is blocked until revalidation. Durable promotion to ProjectMemory remains explicit and selective.
+
+### Biological inspirations as testable hypotheses
+
+| Inspiration | Engineering interpretation | Candidate Nav experiment |
+| --- | --- | --- |
+| Hippocampal indexing | Retain an address that can reactivate distributed evidence instead of retaining all literal content. | Locator/checkpoint versus literal replay with equal provenance. |
+| Pattern separation | Distinguish implementation, test, legacy and similarly named sources before association. | Measure wrong-source activation under near-duplicate candidates. |
+| Pattern completion | Recover a larger verified dependency chain from a partial clue. | Progressive activation versus fixed top-k after lifetime is controlled. |
+| Sparse coding | Activate a very small task-conditioned subset of a large repository. | Dense versus sparse evidence regimes with acquisition precision. |
+| Active forgetting | Remove consumed evidence from attention to reduce interference. | Decision-scoped expiry versus recency-only history. |
+| Replay/consolidation | Reprocess completed experience into fewer durable consequences. | Raw run transcript versus claim/receipt projection on continuation. |
+| Stigmergy | Coordinate through durable consequences left in the environment. | Subtask receipts versus inherited child transcripts. |
+| What/where/when memory | Bind a fact to source identity and observed version. | Claim/path/sourceVersion freshness and targeted revalidation. |
+| Distributed control | Let bounded children solve local work and export compact consequences. | Scoped child autonomy with receipt-based parent coordination. |
+
+These analogies are explanatory only. A mechanism is accepted because it improves measured coding-agent behavior, not because it resembles a biological system.
+
+### Optimization objective
+
+The objective is not minimum tokens in isolation. Nav should minimize the combined cost of attention, retrieval, reasoning, latency, error and rework subject to hard quality constraints:
+
+```text
+minimize:
+  active-context cost
+  + evidence-acquisition cost
+  + reasoning/replay cost
+  + latency
+  + error and rework cost
+
+subject to:
+  correctness
+  provenance
+  freshness
+  safety and permissions
+  required verification
+```
+
+Spending more context is correct when it prevents a costly error or an unnecessary inference. Every new cognitive policy must therefore report quality, provenance, safety, tokens, request characters, latency, rereads and corrective work rather than optimizing a single proxy.
 
 ## Canonical Flow
 
@@ -245,7 +408,7 @@ The checkpoint retains no source contents, tool-call transcript or provider reas
 
 The harness also reports selectivity independently from retention: candidate count, acquired count, avoided count and acquisition ratio are separate from raw-replay versus checkpoint serialized characters. This permits later dense and sparse evidence regimes without treating a replay improvement as a retrieval improvement.
 
-This is not a production NavNeuron, automatic expiry policy or live token result. The transient native continuation exists only in memory long enough to construct the raw control branch and is never included in the returned result. Deterministic coverage passes as part of the 481-test suite; the four-task live protocol, recovery-on-demand branch and paid calibration remain pending.
+This is not a production NavNeuron, automatic expiry policy or live token result. The transient native continuation exists only in memory long enough to construct the raw control branch and is never included in the returned result. Recovery-on-demand is bounded to three already-supported, current references; invalid or repeated recovery fails read discipline, and recovered literal text is absent from the returned result. Dense follow-up decisions and counterbalanced branch orders are frozen for all four evidence tasks. Immutable manifests, phase-specific telemetry, the 12-cell Extension Host runner and batch summarizer are implemented and offline-validated. Deterministic coverage passes as part of the 486-test suite; clean-revision provider calibration and separate sparse-regime fixtures remain pending.
 
 ## Responsibility Boundaries
 
@@ -253,8 +416,10 @@ This is not a production NavNeuron, automatic expiry policy or live token result
 | --- | --- | --- |
 | NavBrain index/search | chunks, lexical/vector lookup, source versions and candidate retrieval | truth, decisions or write authority |
 | NavNeuron | activation frontier, epistemic nodes/edges, validity transitions and lifetime | repository mutation, hidden permissions or autonomous truth |
+| Salience policy | decision-scoped priority over valid, recoverable knowledge | source authority, mutation authority or durable promotion |
 | Working memory | bounded active set for current runtime work | durable repository truth |
 | Prompt projection | minimal provider-facing rendering | persistence or epistemic promotion |
+| Executive control | uncertainty, acquisition-value and stopping policy | treating relevance as truth or bypassing runtime invariants |
 | AgentRuntime | tool choice, execution, approvals and verification loop | silent durable-memory promotion |
 | Orchestrator | graph scheduling, dependency checks and receipts | provider reasoning as cross-task state |
 | ProjectMemory | curated durable facts, decisions and conventions | ephemeral activation traces or complete transcripts |
@@ -271,6 +436,9 @@ This is not a production NavNeuron, automatic expiry policy or live token result
 8. Stored knowledge does not automatically enter the WorkingSet.
 9. WorkingSet membership does not automatically enter the current prompt.
 10. NavNeuron does not edit, execute tools, grant permissions or expand mutation scope.
+11. Salience changes attention, not authority or validity.
+12. A closed decision removes its retention reason unless another explicit consumer remains.
+13. Biological analogies do not create implementation requirements without a measurable hypothesis.
 
 ## Relationship To Selective-Context v3
 
@@ -294,8 +462,11 @@ Keep this foundation work independent of the lexical-only v3 experiment. Increme
 4. Introduce in-memory `ActivationSession`, `ObservationNode`, `ClaimNode`, `supports` and `dependsOn` contracts.
 5. Implement `valid`, `stale` and `needs_revalidation` propagation from source versions.
 6. Add explicit WorkingSet and bounded PromptProjection with recovery references.
-7. Export selected consequences to existing receipts; keep ProjectMemory promotion explicit.
-8. Evaluate associative frontier expansion separately against static/top-k retrieval.
+7. Add named open decisions, categorical salience reasons and explicit evidence consumers.
+8. Add a bounded executive policy for evidence acquisition, sufficiency and stopping.
+9. Export selected consequences to existing receipts; keep ProjectMemory promotion explicit.
+10. Evaluate adaptive full-snippet/locator/claim/literal projection policies.
+11. Evaluate associative frontier expansion separately against static/top-k retrieval.
 
 Later features such as generalized contradiction resolution, numeric confidence, universal semantic relations, artifact-backed tool outputs, extractive compression and specialized explorer models remain separate hypotheses.
 

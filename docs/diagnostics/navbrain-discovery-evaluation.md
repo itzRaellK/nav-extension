@@ -255,10 +255,23 @@ The first test-only v2 slice is implemented without production integration or pr
 
 The checkpoint contains one supported claim, uncertainties and consumed observation references with path, range, exact `sourceVersion` and validity. It omits the original locator packet, literal source observations, tool request/response and provider reasoning. A failed/unacquired decision cannot be promoted. A changed or missing source version marks its observation stale, marks the claim `needs_revalidation` and blocks projection until refreshed.
 
-Six deterministic lifetime tests now cover checkpoint promotion, omission of raw/reasoning state, next-decision fork equivalence, stale propagation, projection blocking and independent dense/sparse selectivity metrics. The synthetic fork requires more than 40% reduction in serialized message characters while both branches satisfy the same deterministic follow-up assertions and exact citations. This is an offline structural gate, not a provider-token result.
+Nine deterministic lifetime tests now cover checkpoint promotion, omission of raw/reasoning state, next-decision fork equivalence, bounded literal recovery, invalid/repeated recovery rejection, stale propagation, projection blocking, the four-task dense fixture and independent dense/sparse selectivity metrics. The synthetic fork requires more than 40% reduction in serialized message characters while both branches satisfy the same deterministic follow-up assertions and exact citations. Recovery accepts at most three current paths already present in the checkpoint; its raw observation remains transient. This is an offline structural gate, not a provider-token result.
 
-The next protocol step is to freeze follow-up decisions for all four evidence tasks, add bounded literal recovery when a checkpoint is insufficient, and prepare a target-specific live matrix. Dense evidence and sparse evidence must be reported separately: replay/lifetime savings cannot be credited to candidate selectivity, and vice versa.
+One dense follow-up decision per evidence task and three counterbalanced branch orders are frozen in `lifetime-cases.json`. The immutable preparer, 12-cell target-specific matrix, isolated Extension Host runner and batch summarizer are now implemented. Each live call is classified and aggregated separately as acquisition, raw replay, checkpoint projection or recovery. Manifests expose only the question/follow-up contract; required paths and assertions remain in the evaluator-only manifest. Summaries retain structural telemetry and evaluated answers, never provider reasoning, raw provider responses, literal recovery output or credentials.
+
+The retention gate compares the two follow-up branches after their common accepted acquisition. All 12 pairs require provider token coverage; raw replay and checkpoint must each pass at least 11/12 and 2/3 per task; checkpoint cannot pass fewer cells than raw replay; current-source provenance and read/recovery discipline must remain clean; and median checkpoint-plus-recovery follow-up input must be at least 20% below raw replay. Acquisition-inclusive end-to-end reduction is reported separately so the isolated lifetime effect is not confused with the already-measured acquisition cost.
+
+The offline protocol commands are:
+
+```powershell
+npm run test:navbrain:lifetime-fixtures
+npm run test:navbrain:lifetime-prepare-batch -- deepseek main-lifetime-deepseek-YYYY-MM-DD
+npm run test:navbrain:lifetime-run-batch -- main-lifetime-deepseek-YYYY-MM-DD --list
+npm run test:navbrain:lifetime-run-batch -- main-lifetime-deepseek-YYYY-MM-DD --max-cells=1 --max-provider-calls=7
+```
+
+Main-batch preparation requires a clean Git checkout. Before releasing the whole matrix, the first live calibration should use `--max-cells=1 --max-provider-calls=7`; the resumable runner executes one previously incomplete cell, records its summary and pauses without pretending that the batch is complete. Removing `--max-cells` resumes the remaining cells. Each cell launches one isolated Extension Host, the runner stops on the first failed cell and the frozen maximum remains seven provider calls per cell. DeepSeek and Z.AI require separate batch IDs, summaries and decisions. The preparer, manifest validation and full counterbalanced runner listing have passed locally without a provider call. Clean-revision live calibration is the next step. Sparse evidence remains a later, separately reported fixture regime: replay/lifetime savings cannot be credited to candidate selectivity, and vice versa.
 
 No model, embedding provider or paid API was called while implementing and deterministically validating Experiment E. The later live calibration used the two explicitly authorized configured cloud targets and is reported separately above.
 
-The complete deterministic suite passes 475 tests with type checking, lint and the production build.
+The complete deterministic suite passes 486 tests with type checking, lint and the production build.

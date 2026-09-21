@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "navbrain-evidence-lifetime-v2",
+  "evidenceRegime": "dense",
+  "branchOrders": [
+    ["raw-replay", "checkpoint"],
+    ["checkpoint", "raw-replay"],
+    ["raw-replay", "checkpoint"]
+  ],
+  "cases": [
+    {
+      "caseId": "auth-result-contract",
+      "followUp": {
+        "id": "rejected-second-factor",
+        "question": "Decide whether requiresSecondFactor returns true or false for a rejected AuthResult and explain why.",
+        "requiredPaths": [
+          "src/auth/authService.ts",
+          "src/auth/authTypes.ts"
+        ],
+        "answerAssertions": [
+          {
+            "id": "decision",
+            "patterns": ["requiresSecondFactor", "false", "rejected", "requiresMfa"]
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "login-mfa-consumer",
+      "followUp": {
+        "id": "mfa-callback-decision",
+        "question": "If authenticate returns an MFA-required result, decide which callback receives which value and whether the authenticated or rejected branches continue.",
+        "requiredPaths": [
+          "src/ui/LoginForm.tsx"
+        ],
+        "answerAssertions": [
+          {
+            "id": "mfa-callback",
+            "patterns": ["onMfaRequired", "challengeId"]
+          },
+          {
+            "id": "branch-stop",
+            "patterns": ["return", "onAuthenticated", "(?:not|does not|isn't|is not)"]
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "order-receipt-total",
+      "followUp": {
+        "id": "oversized-discount-receipt",
+        "question": "Decide what total is formatted when discountCents exceeds the subtotal and identify the receipt field and currency used for that value.",
+        "requiredPaths": [
+          "src/orders/orderReceipt.ts",
+          "src/orders/orderTotals.ts"
+        ],
+        "answerAssertions": [
+          {
+            "id": "bounded-total",
+            "patterns": ["(?:0|zero)", "totalCents", "totalLabel", "BRL"]
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "checkout-rollout-flag",
+      "followUp": {
+        "id": "regional-shipping-boundary",
+        "question": "Decide the shipping mode when regionalShipping is enabled at 100 percent and the customer bucket is 100, and contrast it with bucket 99.",
+        "requiredPaths": [
+          "src/config/featureFlags.ts",
+          "src/orders/checkoutFlow.ts"
+        ],
+        "answerAssertions": [
+          {
+            "id": "boundary",
+            "patterns": ["100", "99", "standard", "regional", "(?:less than|<)"]
+          }
+        ]
+      }
+    }
+  ]
+}
