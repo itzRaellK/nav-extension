@@ -207,7 +207,24 @@ Request characters also increased after acquisition/replay: 4,983 -> 7,229 (+45.
 
 The first Z.AI launch failed authentication before producing a response or usage and is excluded from the valid pair. After the operator replaced the key, the newly prepared clean-revision attempt passed. No credential value was exported or persisted in experiment artifacts.
 
-The completed offline results still concern representation size, source recall and ranking invariants; the new live calibration adds only operational and single-pair evidence. General claims about live quality, net tokens, latency or verified task cost remain pending the complete target-specific batch.
+### Z.AI main batch -- 2026-09-21
+
+Batch `main-2026-09-21-zai-v2` completed all 24 cells and 12 pairs on the clean revision `561d71e`. One Extension Host did not expose its local inspector before any attempt/provider start; the resumable runner revalidated the untouched cell, changed the local port range and continued without repeating the 17 completed cells. This infrastructure interruption is not a model attempt and contributed no usage.
+
+| Metric | Full snippets | Locators | Paired/result |
+| --- | ---: | ---: | ---: |
+| Passed cells | 12/12 | 12/12 | quality non-inferiority passed |
+| Provider calls | 12 | 25 | 37 total; cap 72 |
+| Total input tokens | 14,841 | 29,758 | locator +100.5% total |
+| Median input tokens/cell | 1,266.5 | 2,259.5 | paired median **+83.4%** |
+| Total request characters | 57,807 | 110,273 | locator +90.8% total |
+| Median request characters/cell | 4,977 | 8,070.5 | paired median **+71.3%** |
+| Median elapsed time | 23,621 ms | 29,718 ms | locator +25.8% |
+| Median locator read precision | n/a | 1.0 | read-discipline gate passed |
+
+All 12 pairs had provider token usage. Both arms passed all three repetitions of every task. Locator attempts acquired and cited every required current source, produced no unsupported/stale/unacquired citation and never reread a candidate. One `login-mfa-consumer` locator attempt used the allowed third provider call to load rank 3 after ranks 1--2; it still passed with read precision 2/3, but consumed 5,281 input tokens. The median result remains negative without depending on that outlier.
+
+The Z.AI decision status is **failed** solely because `netInputTokenReduction` failed; completeness, quality, provenance and read discipline passed. Under the current two/three-round acquisition and replay policy, locator-only loading is therefore rejected as a Z.AI runtime candidate. This does not reject the 72.7% smaller locator representation. It establishes that representation savings alone do not survive current evidence acquisition/replay, exactly the distinction Experiment E was designed to test. A complete DeepSeek batch remains an independent replication, not a prerequisite for interpreting the Z.AI result.
 
 No model, embedding provider or paid API was called while implementing and deterministically validating Experiment E. The later live calibration used the two explicitly authorized configured cloud targets and is reported separately above.
 
