@@ -80,7 +80,9 @@ The live microbenchmark is now frozen as `navbrain-evidence-v1`. It uses the fou
 | `full-snippets` | Ranked metadata plus current source text | Included text is available evidence; reading again is optional and measured. |
 | `locators` | The same ordered path/range, source version and query signals, without source text | Metadata is orientation only. Required sources must be loaded through `evidence.readCandidates` before they count as acquired. |
 
-Both variants receive the same question, model, system instruction, JSON answer contract, tool schema, candidate order and budgets. Each attempt permits at most three provider calls with a frozen 2,048-token output ceiling. The experimental read tool accepts only ranks from the frozen candidate set, returns current text plus `sourceVersion`, allows at most three ranks per call and five unique candidates per attempt, and performs no write. This isolates representation and selective loading; it does not evaluate open-ended repository discovery.
+Both variants within a batch receive the same question, model, system instruction, JSON answer contract, tool schema, candidate order and budgets. Each attempt permits at most three provider calls with a frozen 2,048-token output ceiling. The experimental read tool accepts only ranks from the frozen candidate set, returns current text plus `sourceVersion`, allows at most three ranks per call and five unique candidates per attempt, and performs no write. This isolates representation and selective loading; it does not evaluate open-ended repository discovery.
+
+A batch has exactly one frozen target. The supported targets are `deepseek` (`deepseek-v4-flash`) and `zai` (`glm-5.3-flash` through the configured OpenAI-compatible Z.AI endpoint). Each target receives its own 24-cell batch and summary. Attempts from different targets must never share a batch ID or be pooled into the primary paired metrics; a second target is an independent replication, not extra repetitions of the first.
 
 The runner preserves native assistant/reasoning replay for provider protocol correctness but does not persist reasoning. Its artifacts contain the structured answer, source/version citations, read ranks, hashes, elapsed time and provider size/usage telemetry. An apparently correct locator answer fails if it cites required files without first reading them. Unsupported paths, stale versions and any fixture mutation also fail.
 
@@ -172,21 +174,22 @@ npm run test:navbrain:discovery-fixtures
 npm run test:navbrain:evidence-fixtures
 ```
 
-To prepare the whole batch without calling a provider:
+To prepare a whole target-specific batch without calling a provider:
 
 ```powershell
-npm run test:navbrain:evidence-prepare-batch -- main-YYYY-MM-DD
+npm run test:navbrain:evidence-prepare-batch -- deepseek main-deepseek-YYYY-MM-DD
+npm run test:navbrain:evidence-prepare-batch -- zai main-zai-YYYY-MM-DD
 ```
 
-Each prepared `workspace/` is then run explicitly with the VS Code profile that owns the configured model/key, `--extensionDevelopmentPath=<repo>` and `--extensionTestsPath=<repo>/out/test/navBrainEvidenceAcquisition.live.js`. After all cells, aggregate only that batch:
+Prepare only the target authorized for the current run. Each prepared `workspace/` is then run explicitly with the VS Code profile that owns the configured model/key, `--extensionDevelopmentPath=<repo>` and `--extensionTestsPath=<repo>/out/test/navBrainEvidenceAcquisition.live.js`. After all cells, aggregate only that target's batch:
 
 ```powershell
-npm run test:navbrain:evidence-summarize -- main-YYYY-MM-DD
+npm run test:navbrain:evidence-summarize -- main-zai-YYYY-MM-DD
 ```
 
 Preparation and deterministic validation do not start VS Code, access Secret Storage or call a provider. Main-batch preparation also requires a clean Git checkout. The live command must not be started until its paid-call budget is explicitly accepted.
 
-This is evidence about representation size, source recall and ranking invariants only. The fixture evaluator does not ask an agent to acquire evidence from the locators. No claim is made yet about live agent quality, total tokens, confirming reads, latency or verified task cost. Those belong to the next bounded full-snippet versus locator-only comparison.
+The completed results so far concern representation size, source recall and ranking invariants only. The fixture evaluator does not ask an agent to acquire evidence from the locators. The live harness for that next bounded comparison is ready, but no claim is made yet about live agent quality, total tokens, confirming reads, latency or verified task cost because no paid cell has run.
 
 No model, embedding provider or paid API was called while implementing and validating Experiment E.
 

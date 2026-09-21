@@ -33,11 +33,8 @@ const artifactRoot = path.join(
   "navbrain-discovery",
   "evidence-v1",
 );
-const protocol = {
+const protocolBase = {
   version: "navbrain-evidence-v1",
-  provider: "deepseek",
-  model: "deepseek-v4-flash",
-  contextWindow: 64_000,
   maxOutputTokens: 2_048,
   callTimeoutMs: 120_000,
   attemptDeadlineMs: 360_000,
@@ -45,6 +42,17 @@ const protocol = {
   maxCandidateReads: 5,
   maxCharsPerSnippet: 1_400,
 };
+const targets = Object.freeze({
+  deepseek: Object.freeze({
+    provider: "deepseek",
+    model: "deepseek-v4-flash",
+    expectedContextWindow: 64_000,
+  }),
+  zai: Object.freeze({
+    provider: "openai",
+    model: "glm-5.3-flash",
+  }),
+});
 const variants = new Set(["full-snippets", "locators"]);
 const encoder = new TextEncoder();
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
@@ -118,24 +126,31 @@ async function validateFixtures() {
 
   console.log(json({
     passed: true,
-    protocolVersion: protocol.version,
+    protocolVersion: protocolBase.version,
     medianInitialCharacterReduction: medianReduction,
     cases: reports,
   }));
 }
 
-async function prepare(caseId, variant, repetitionText) {
+async function prepare(
+  caseId,
+  variant,
+  repetitionText,
+  batchArgument,
+  targetArgument,
+) {
   const repetition = Number(repetitionText);
+  const targetId = normalizeTargetId(targetArgument);
   const { definition, files } = await loadFixture();
   const testCase = definition.cases.find((candidate) => candidate.id === caseId);
   if (!testCase || !variants.has(variant) || ![1, 2, 3].includes(repetition)) {
     throw new Error(
-      "Usage: prepare <case-id> <full-snippets|locators> <1|2|3>",
+      "Usage: prepare <case-id> <full-snippets|locators> <1|2|3> [batch-id] [deepseek|zai]",
     );
   }
 
-  const batchId = normalizeBatchId(process.argv[6]) ??
-    `calibration-${timestamp()}`;
+  const batchId = normalizeBatchId(batchArgument) ??
+    `calibration-${targetId}-${timestamp()}`;
   await prepareAttempt({
     definition,
     files,
@@ -143,12 +158,15 @@ async function prepare(caseId, variant, repetitionText) {
     variant,
     repetition,
     batchId,
+    targetId,
   });
 }
 
-async function prepareBatch(batchArgument) {
+async function prepareBatch(targetArgument, batchArgument) {
   const { definition, files } = await loadFixture();
-  const batchId = normalizeBatchId(batchArgument) ?? `main-${timestamp()}`;
+  const targetId = normalizeTargetId(targetArgument);
+  const batchId = normalizeBatchId(batchArgument) ??
+    `main-${targetId}-${timestamp()}`;
   const repositoryState = gitState();
   if (repositoryState.dirty !== false) {
     throw new Error("A frozen main batch requires a clean Git checkout.");
@@ -163,15 +181,27 @@ async function prepareBatch(batchArgument) {
           variant,
           repetition,
           batchId,
+          targetId,
         });
       }
     }
   }
-  console.log(`Prepared frozen 24-cell batch (no provider call): ${batchId}`);
+  console.log(
+    `Prepared frozen 24-cell ${targetId} batch (no provider call): ${batchId}`,
+  );
 }
 
 async function prepareAttempt(options) {
-  const { definition, files, caseId, variant, repetition, batchId } = options;
+  const {
+    definition,
+    files,
+    caseId,
+    variant,
+    repetition,
+    batchId,
+    targetId,
+  } = options;
+  const runtime = runtimeFor(targetId);
   const testCase = definition.cases.find((candidate) => candidate.id === caseId);
   if (!testCase) {
     throw new Error(`Unknown evidence case: ${caseId}.`);
@@ -192,6 +222,7 @@ async function prepareAttempt(options) {
   const compactVariant = variant === "full-snippets" ? "F" : "L";
   const attemptId = [
     batchId,
+    targetId,
     `r${repetition}`,
     String(order.ordinalWithinRepetition).padStart(2, "0"),
     caseId,
@@ -208,7 +239,8 @@ async function prepareAttempt(options) {
   );
   const manifest = {
     schemaVersion: 1,
-    protocolVersion: protocol.version,
+    protocolVersion: runtime.version,
+    targetId,
     batchId,
     attemptId,
     preparedAt: new Date().toISOString(),
@@ -232,14 +264,14 @@ async function prepareAttempt(options) {
       bytes: encoder.encode(prepared.initialContext).byteLength,
       hash: hash(prepared.initialContext),
     },
-    runtime: protocol,
-    runtimeHash: canonicalHash(protocol),
+    runtime,
+    runtimeHash: canonicalHash(runtime),
     evaluatorManifestFile: "evaluator-manifest.json",
     status: "prepared-not-started",
   };
   const evaluatorManifest = {
     schemaVersion: 1,
-    protocolVersion: protocol.version,
+    protocolVersion: runtime.version,
     caseId: prepared.caseId,
     requiredPaths: prepared.requiredPaths,
     answerAssertions: prepared.answerAssertions,
@@ -258,8 +290,9 @@ async function prepareAttempt(options) {
   await appendAttemptIndex({
     event: "attempt.prepared",
     at: manifest.preparedAt,
-    protocolVersion: protocol.version,
+    protocolVersion: runtime.version,
     batchId,
+    targetId,
     attemptId,
     caseId,
     variant,
@@ -305,11 +338,23 @@ async function summarizeBatch(batchArgument) {
     } catch {
       summary = undefined;
     }
+    if (summary && summary.targetId !== manifest.targetId) {
+      throw new Error(
+        `Summary target does not match manifest for ${manifest.attemptId}.`,
+      );
+    }
     attempts.push({ manifest, summary });
   }
 
   const expectedCells = 4 * 2 * 3;
   const completed = attempts.filter((attempt) => attempt.summary);
+  const targetIds = [...new Set(
+    attempts.map((attempt) => attempt.manifest.targetId),
+  )];
+  if (targetIds.length > 1) {
+    throw new Error("One batch ID cannot aggregate multiple model targets.");
+  }
+  const targetId = targetIds[0] ?? "unavailable";
   const byVariant = Object.fromEntries(
     [...variants].map((variant) => [
       variant,
@@ -421,8 +466,9 @@ async function summarizeBatch(batchArgument) {
   };
   const report = {
     schemaVersion: 1,
-    protocolVersion: protocol.version,
+    protocolVersion: protocolBase.version,
     batchId,
+    targetId,
     status: !complete
       ? "incomplete"
       : Object.values(gates).every(Boolean) ? "passed" : "failed",
@@ -481,9 +527,10 @@ async function validatePrepared(argument) {
   const evaluator = JSON.parse(
     await readFile(path.join(parent, manifest.evaluatorManifestFile), "utf8"),
   );
+  const runtime = runtimeFor(manifest.targetId);
   if (
-    manifest.protocolVersion !== protocol.version ||
-    manifest.runtimeHash !== canonicalHash(protocol)
+    manifest.protocolVersion !== protocolBase.version ||
+    manifest.runtimeHash !== canonicalHash(runtime)
   ) {
     throw new Error("Prepared runtime does not match the frozen protocol.");
   }
@@ -621,6 +668,24 @@ function normalizeBatchId(value) {
   return value;
 }
 
+function normalizeTargetId(value = "deepseek") {
+  if (!Object.hasOwn(targets, value)) {
+    throw new Error("Target must be deepseek or zai.");
+  }
+  return value;
+}
+
+function runtimeFor(targetId) {
+  const target = targets[normalizeTargetId(targetId)];
+  return Object.freeze({
+    ...protocolBase,
+    targetId,
+    provider: target.provider,
+    model: target.model,
+    expectedContextWindow: target.expectedContextWindow,
+  });
+}
+
 function timestamp() {
   return new Date().toISOString().replace(/[:.]/g, "-");
 }
@@ -643,8 +708,8 @@ function usage() {
   console.log([
     "Commands:",
     "  validate-fixtures",
-    "  prepare <case-id> <full-snippets|locators> <1|2|3> [batch-id]",
-    "  prepare-batch [batch-id]",
+    "  prepare <case-id> <full-snippets|locators> <1|2|3> [batch-id] [deepseek|zai]",
+    "  prepare-batch <deepseek|zai> [batch-id]",
     "  validate-prepared <attempt-directory|workspace>",
     "  summarize <batch-id>",
   ].join("\n"));
@@ -655,9 +720,15 @@ try {
   if (command === "validate-fixtures") {
     await validateFixtures();
   } else if (command === "prepare") {
-    await prepare(process.argv[3], process.argv[4], process.argv[5]);
+    await prepare(
+      process.argv[3],
+      process.argv[4],
+      process.argv[5],
+      process.argv[6],
+      process.argv[7],
+    );
   } else if (command === "prepare-batch") {
-    await prepareBatch(process.argv[3]);
+    await prepareBatch(process.argv[3], process.argv[4]);
   } else if (command === "validate-prepared") {
     const manifest = await validatePrepared(process.argv[3]);
     console.log(json({ passed: true, attemptId: manifest.attemptId }));

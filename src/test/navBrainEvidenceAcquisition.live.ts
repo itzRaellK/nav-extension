@@ -31,6 +31,7 @@ interface ExperimentManifest {
   schemaVersion: 1;
   protocolVersion: string;
   batchId: string;
+  targetId: string;
   attemptId: string;
   case: { id: string; query: string; question: string };
   variant: NavBrainEvidenceVariant;
@@ -42,9 +43,10 @@ interface ExperimentManifest {
   context: { file: string; chars: number; bytes: number; hash: string };
   runtime: {
     version: string;
+    targetId: string;
     provider: string;
     model: string;
-    contextWindow: number;
+    expectedContextWindow?: number;
     maxOutputTokens: number;
     callTimeoutMs: number;
     attemptDeadlineMs: number;
@@ -75,10 +77,7 @@ export async function run(): Promise<void> {
   ) as ExperimentManifest;
   assert.strictEqual(manifest.schemaVersion, 1);
   assert.strictEqual(manifest.protocolVersion, manifest.runtime.version);
-  assert.deepStrictEqual(
-    [manifest.runtime.provider, manifest.runtime.model],
-    ["deepseek", "deepseek-v4-flash"],
-  );
+  assert.strictEqual(manifest.targetId, manifest.runtime.targetId);
   const initialContext = await fs.readFile(
     path.join(parent, manifest.context.file),
     "utf8",
@@ -98,7 +97,16 @@ export async function run(): Promise<void> {
     manifest.runtime.model,
   );
   assert.ok(profile, "The frozen provider profile is unavailable.");
-  assert.strictEqual(profile.contextWindow, manifest.runtime.contextWindow);
+  assert.ok(
+    profile.capabilities.includes("tool-use"),
+    "The frozen provider profile does not declare tool-use capability.",
+  );
+  if (manifest.runtime.expectedContextWindow !== undefined) {
+    assert.strictEqual(
+      profile.contextWindow,
+      manifest.runtime.expectedContextWindow,
+    );
+  }
   const effectiveProfile: ModelProfile = {
     ...profile,
     maxTokens: manifest.runtime.maxOutputTokens,
@@ -167,6 +175,7 @@ export async function run(): Promise<void> {
       schemaVersion: 1,
       protocolVersion: manifest.protocolVersion,
       batchId: manifest.batchId,
+      targetId: manifest.targetId,
       status: passed ? "passed" : "failed",
       attemptId: manifest.attemptId,
       caseId: manifest.case.id,
@@ -204,6 +213,7 @@ export async function run(): Promise<void> {
         schemaVersion: 1,
         protocolVersion: manifest.protocolVersion,
         batchId: manifest.batchId,
+        targetId: manifest.targetId,
         status: "failed",
         attemptId: manifest.attemptId,
         caseId: manifest.case.id,
@@ -317,6 +327,7 @@ async function appendIndex(
       schemaVersion: 1,
       protocolVersion: manifest.protocolVersion,
       batchId: manifest.batchId,
+      targetId: manifest.targetId,
       attemptId: manifest.attemptId,
       caseId: manifest.case.id,
       variant: manifest.variant,
