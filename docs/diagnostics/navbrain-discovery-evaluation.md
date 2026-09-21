@@ -1,6 +1,6 @@
 # NavBrain Discovery Evaluation
 
-Status: live evidence protocol implemented; paid batch not started; no runtime adoption
+Status: Experiment E complete on Z.AI and DeepSeek; locator-only rejected under v1 acquisition/replay; no runtime adoption
 Updated: 2026-09-21
 
 ## Purpose
@@ -144,6 +144,8 @@ Progressive activation does not imply NavNeuron. It can first be an experimental
 
 Mixing these steps would make a reduction or regression scientifically ambiguous.
 
+Experiment E completed step 4 with the same negative net-cost result on both configured targets. Before adding another discovery mechanism, the next scoped experiment is Evidence Lifetime/Replay v2: preserve the compact locator orientation, load current evidence on demand, and prevent acquired source text plus obsolete assistant/tool history from being replayed after the supporting decision closes. It requires its own versioned protocol and fresh calibration. Structural relations remain separate and do not begin until this measured replay/lifetime bottleneck is addressed or explicitly deferred.
+
 ## Current Result
 
 The isolated LocatorPacket contract and five deterministic unit tests are implemented. The synthetic five-result test renders the packet at less than 25% of the corresponding full-snippet payload while preserving current source versions.
@@ -224,7 +226,28 @@ Batch `main-2026-09-21-zai-v2` completed all 24 cells and 12 pairs on the clean 
 
 All 12 pairs had provider token usage. Both arms passed all three repetitions of every task. Locator attempts acquired and cited every required current source, produced no unsupported/stale/unacquired citation and never reread a candidate. One `login-mfa-consumer` locator attempt used the allowed third provider call to load rank 3 after ranks 1--2; it still passed with read precision 2/3, but consumed 5,281 input tokens. The median result remains negative without depending on that outlier.
 
-The Z.AI decision status is **failed** solely because `netInputTokenReduction` failed; completeness, quality, provenance and read discipline passed. Under the current two/three-round acquisition and replay policy, locator-only loading is therefore rejected as a Z.AI runtime candidate. This does not reject the 72.7% smaller locator representation. It establishes that representation savings alone do not survive current evidence acquisition/replay, exactly the distinction Experiment E was designed to test. A complete DeepSeek batch remains an independent replication, not a prerequisite for interpreting the Z.AI result.
+The Z.AI decision status is **failed** solely because `netInputTokenReduction` failed; completeness, quality, provenance and read discipline passed. Under the current two/three-round acquisition and replay policy, locator-only loading is therefore rejected as a Z.AI runtime candidate. This does not reject the 72.7% smaller locator representation. It establishes that representation savings alone do not survive current evidence acquisition/replay, exactly the distinction Experiment E was designed to test.
+
+### DeepSeek main batch -- 2026-09-21
+
+Batch `main-2026-09-21-deepseek-v1` completed all 24 cells and 12 pairs on clean revision `40ca068`. All cells ran once, without infrastructure retry, and used 36 of the authorized 72-call cap.
+
+| Metric | Full snippets | Locators | Paired/result |
+| --- | ---: | ---: | ---: |
+| Passed cells | 12/12 | 12/12 | quality non-inferiority passed |
+| Provider calls | 12 | 24 | 36 total; cap 72 |
+| Total input tokens | 16,449 | 27,497 | locator +67.2% total |
+| Median input tokens/cell | 1,416 | 2,245.5 | paired median **+70.8%** |
+| Total request characters | 57,807 | 86,599 | locator +49.8% total |
+| Median request characters/cell | 4,977 | 7,192 | paired median **+53.4%** |
+| Median elapsed time | 2,622.5 ms | 3,676.5 ms | locator +40.2% |
+| Median locator read precision | n/a | 2/3 | read-discipline gate passed |
+
+All 12 pairs had provider token usage. Both arms passed all three repetitions of every task. Every locator attempt acquired and cited all required current sources, with no unsupported, stale or unacquired citation, no invalid candidate read and no reread. Every locator cell completed in exactly two provider calls. The model usually loaded one extra non-required candidate on three of the four tasks, yielding the exact allowed 2/3 median read precision; this did not affect correctness or the provenance gate.
+
+The DeepSeek decision status is **failed** solely because `netInputTokenReduction` failed. The independent result agrees with Z.AI on direction and decision: locator-only loading preserves measured answer quality and provenance but costs materially more under the current acquisition/replay policy. Experiment E is therefore closed for both configured targets. Locators remain a valid compact orientation format, but they are not a runtime candidate until a separately versioned lifetime/replay policy demonstrates a positive end-to-end cost result.
+
+The cross-model result identifies the next bounded question rather than authorizing production integration: can the system discard acquired literal evidence and obsolete round history from active attention after a decision closes, while retaining a versioned recovery path and the same verification quality? That is the Evidence Lifetime/Replay v2 experiment; it must not reuse these v1 attempts as repetitions.
 
 No model, embedding provider or paid API was called while implementing and deterministically validating Experiment E. The later live calibration used the two explicitly authorized configured cloud targets and is reported separately above.
 
