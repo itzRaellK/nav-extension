@@ -400,7 +400,7 @@ Evidence: deterministic projection marks `requiresSecondFactor` when absent from
 
 ### ADR-2026-09-21-25: Preserve Counterfactual Evidence And Canonicalize Bounded Source Locators
 
-Date: 2026-09-21. Status: accepted experimental revision; new Z.AI batch pending.
+Date: 2026-09-21. Status: accepted experimental revision; Z.AI matrix passed, forced-gap completion pending.
 
 Context: the first Z.AI checkpoint-revision-3 batch failed its frozen gate for four heterogeneous reasons. Two semantically correct raw answers used `never`, which evaluator revision 4 did not recognize. One correct checkpoint answer appended line ranges to two canonical evidence paths and was rejected as unsupported despite exact current source versions. One provider call returned only reasoning and no visible answer, and another exhausted the 2,048-token allowance before producing parseable JSON. The thrown provider error also discarded an already-completed sibling branch from the structured result. The same batch successfully completed two bounded recoveries, showing that recovery is operational but can cost more than raw replay in dense evidence.
 
@@ -424,7 +424,7 @@ Alternatives: requiring the model to request all references in parallel is cheap
 
 Consequences: the theoretical full-batch cap becomes 108 calls, although normal no-recovery cells still use four calls total. Sequential recovery can now complete a grounded answer, and its full token cost is charged to the checkpoint branch. Repeated, stale or unsupported recovery still fails. This revision remains test-only and requires a new immutable batch.
 
-Evidence: the v3 calibration made five calls: two acquisition, one successful raw replay and two sequential checkpoint recovery calls. `checkpointProjectionGaps` contained only `requiresSecondFactor`; recovery delivered exactly the two current auth references and stopped at `call_budget_exhausted`. A deterministic regression now reproduces two sequential recoveries followed by a sixth total provider call that must pass the final assertion and provenance checks. The complete 493-test suite, type checking, lint and production build pass.
+Evidence: the v3 calibration made five calls: two acquisition, one successful raw replay and two sequential checkpoint recovery calls. `checkpointProjectionGaps` contained only `requiresSecondFactor`; recovery delivered exactly the two current auth references and stopped at `call_budget_exhausted`. A deterministic regression reproduces two sequential recoveries followed by a sixth total provider call that must pass the final assertion and provenance checks. The complete revision-5 Z.AI matrix passed 12/12 in both branches and all gates across 50 calls, reducing median follow-up input by 55.2% and acquisition-inclusive input by 28.5%. Its only recovery cell fetched two current references in one turn and passed, but no cell exposed a support gap; live completion of the sequential gap path therefore remains pending. The complete 493-test suite, type checking, lint and production build pass.
 
 ## Open Work
 
