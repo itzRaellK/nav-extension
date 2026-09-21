@@ -35,7 +35,8 @@ const artifactRoot = path.join(
 );
 const protocolBase = Object.freeze({
   version: "navbrain-evidence-lifetime-v2",
-  evaluatorRevision: 3,
+  evaluatorRevision: 4,
+  checkpointRevision: 2,
   evidenceRegime: "dense",
   maxOutputTokens: 2_048,
   callTimeoutMs: 120_000,
@@ -216,6 +217,7 @@ async function prepareAttempt(options) {
     schemaVersion: 1,
     protocolVersion: runtime.version,
     evaluatorRevision: runtime.evaluatorRevision,
+    checkpointRevision: runtime.checkpointRevision,
     targetId,
     batchId,
     attemptId,

@@ -45,6 +45,7 @@ interface LifetimeExperimentManifest {
   schemaVersion: 1;
   protocolVersion: string;
   evaluatorRevision: number;
+  checkpointRevision: number;
   batchId: string;
   targetId: string;
   attemptId: string;
@@ -78,6 +79,7 @@ interface LifetimeExperimentManifest {
     maxCandidateReads: number;
     maxCharsPerSnippet: number;
     evaluatorRevision: number;
+    checkpointRevision: number;
   };
   evaluatorManifestFile: string;
 }
@@ -136,6 +138,10 @@ export async function run(): Promise<void> {
   assert.strictEqual(
     manifest.evaluatorRevision,
     manifest.runtime.evaluatorRevision,
+  );
+  assert.strictEqual(
+    manifest.checkpointRevision,
+    manifest.runtime.checkpointRevision,
   );
   assert.strictEqual(manifest.targetId, manifest.runtime.targetId);
   assert.strictEqual(evaluator.protocolVersion, manifest.protocolVersion);

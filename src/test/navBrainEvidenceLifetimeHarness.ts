@@ -13,6 +13,7 @@ export const NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL =
   "navbrain-evidence-lifetime-v2" as const;
 export const NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME =
   "evidence.recoverSources" as const;
+const MAX_CHECKPOINT_SUPPORT_SUMMARY_CHARS = 240;
 
 export type NavBrainEvidenceValidity =
   | "valid"
@@ -25,12 +26,13 @@ export interface NavBrainEvidenceCheckpointObservation {
   startLine: number;
   endLine: number;
   sourceVersion: string;
+  supportSummary: string;
   validity: "valid" | "stale";
   lifetime: "consumed-reference";
 }
 
 export interface NavBrainEvidenceCheckpoint {
-  schemaVersion: 1;
+  schemaVersion: 2;
   protocolVersion: typeof NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL;
   closedDecisionId: string;
   sourceSetFingerprint: string;
@@ -181,6 +183,7 @@ export function createNavBrainEvidenceCheckpoint(options: {
       startLine: candidate.startLine,
       endLine: candidate.endLine,
       sourceVersion: candidate.sourceVersion,
+      supportSummary: compactCheckpointSupportSummary(citation.supports),
       validity: "valid" as const,
       lifetime: "consumed-reference" as const,
     }];
@@ -197,7 +200,7 @@ export function createNavBrainEvidenceCheckpoint(options: {
     : [...deliveredRanks];
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     protocolVersion: NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
     closedDecisionId: options.closedDecisionId,
     sourceSetFingerprint: options.prepared.sourceSetFingerprint,
@@ -341,6 +344,7 @@ export function buildNavBrainEvidenceCheckpointProjection(options: {
       content: [
         "Continue from the supplied evidence checkpoint.",
         "The supported claim may guide the next decision, but recovery references are not literal source text.",
+        "Each derived support summary identifies what its versioned reference contributed; cite every contributing reference needed for the answer.",
         `Use ${NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME} only if exact source text is materially required.`,
         "Do not invent source contents or treat provider reasoning as evidence.",
         "Return only the requested JSON and preserve every cited sourceVersion exactly.",
@@ -801,6 +805,7 @@ export function formatNavBrainEvidenceCheckpoint(
   for (const observation of checkpoint.observations) {
     lines.push(
       `[${observation.id}] ${observation.path}:${observation.startLine}-${observation.endLine} @ ${observation.sourceVersion} (${observation.validity})`,
+      `  Derived support summary: ${observation.supportSummary}`,
     );
   }
   lines.push(
@@ -811,6 +816,17 @@ export function formatNavBrainEvidenceCheckpoint(
     "Literal evidence is not active; recover it from the versioned references if the next decision requires exact source text.",
   );
   return lines.join("\n");
+}
+
+function compactCheckpointSupportSummary(value: string): string {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  if (!normalized) {
+    throw new Error("Checkpoint support summaries must not be empty.");
+  }
+  if (normalized.length <= MAX_CHECKPOINT_SUPPORT_SUMMARY_CHARS) {
+    return normalized;
+  }
+  return `${normalized.slice(0, MAX_CHECKPOINT_SUPPORT_SUMMARY_CHARS - 1).trimEnd()}…`;
 }
 
 function serializedMessageChars(messages: AIMessage[]): number {

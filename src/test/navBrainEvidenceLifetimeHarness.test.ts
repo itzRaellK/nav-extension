@@ -35,7 +35,7 @@ suite("NavBrain evidence lifetime experiment", () => {
       "navbrain-evidence-lifetime-v2",
     );
     assert.strictEqual(lifetimeFixture.evidenceRegime, "dense");
-    assert.strictEqual(lifetimeFixture.evaluatorRevision, 3);
+    assert.strictEqual(lifetimeFixture.evaluatorRevision, 4);
     assert.deepStrictEqual(lifetimeFixture.branchOrders, [
       ["raw-replay", "checkpoint"],
       ["checkpoint", "raw-replay"],
@@ -70,6 +70,22 @@ suite("NavBrain evidence lifetime experiment", () => {
       "Because of that return, neither the authenticated branch " +
       "(onAuthenticated(result.user.id)) nor the rejected branch " +
       '(setError("Não foi possível entrar.")) executes for an MFA-required result.';
+    for (const assertion of login.followUp.answerAssertions) {
+      for (const pattern of assertion.patterns) {
+        assert.match(answer, new RegExp(pattern, "i"));
+      }
+    }
+  });
+
+  test("accepts semantic branch labels without spelling the callback identifier", () => {
+    const login = lifetimeFixture.cases.find((item) =>
+      item.caseId === "login-mfa-consumer"
+    );
+    assert.ok(login);
+    const answer =
+      "If authenticate returns an MFA-required result, LoginForm.submit calls " +
+      "onMfaRequired(result.challengeId) and returns, so the authenticated branch " +
+      "and rejected branch do not continue. The callback receives challengeId.";
     for (const assertion of login.followUp.answerAssertions) {
       for (const pattern of assertion.patterns) {
         assert.match(answer, new RegExp(pattern, "i"));
@@ -184,6 +200,7 @@ suite("NavBrain evidence lifetime experiment", () => {
       closedDecisionId: "understand-auth-contract",
     });
 
+    assert.strictEqual(checkpoint.schemaVersion, 2);
     assert.strictEqual(checkpoint.claim.validity, "valid");
     assert.strictEqual(checkpoint.claim.authority, "derived-from-current-source");
     assert.deepStrictEqual(
@@ -193,6 +210,10 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(checkpoint.observations.every((observation) =>
       observation.lifetime === "consumed-reference"
     ));
+    assert.deepStrictEqual(
+      checkpoint.observations.map((observation) => observation.supportSummary),
+      answer.evidence.map((evidence) => evidence.supports),
+    );
     assert.deepStrictEqual(checkpoint.selectivity, {
       candidateCount: 3,
       acquiredCandidateCount: 2,
@@ -206,6 +227,35 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(!serialized.includes("credentials.email.trim"));
     assert.ok(serialized.includes(prepared.requiredPaths[0]));
     assert.ok(serialized.includes(prepared.requiredPaths[1]));
+  });
+
+  test("bounds derived support summaries without retaining raw evidence", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const answer = authAnswer(prepared);
+    answer.evidence[0].supports = `Service support ${"x".repeat(500)}`;
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "read-for-bounded-support",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(answer) },
+    ]);
+    const run = await runNavBrainEvidenceSession({ provider, prepared });
+    const evaluation = evaluateNavBrainEvidenceRun(prepared, run);
+    const checkpoint = createNavBrainEvidenceCheckpoint({
+      prepared,
+      run,
+      evaluation,
+      closedDecisionId: "bound-support-summary",
+    });
+
+    assert.strictEqual(checkpoint.observations[0].supportSummary.length, 240);
+    assert.ok(checkpoint.observations[0].supportSummary.endsWith("…"));
+    assert.ok(!JSON.stringify(checkpoint).includes("credentials.email.trim"));
   });
 
   test("projects a smaller next-decision prompt without raw evidence replay", async () => {
@@ -275,6 +325,8 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(!projected.includes("read-auth-contract"));
     assert.ok(!projected.includes("credentials.email.trim"));
     assert.ok(projected.includes(answer.answer));
+    assert.ok(projected.includes("Derived support summary"));
+    assert.ok(projected.includes(answer.evidence[0].supports));
     assert.ok(projected.includes(prepared.requiredPaths[0]));
     assert.ok(projected.includes("Literal evidence is not active"));
   });
@@ -638,7 +690,7 @@ function loadFixture(): {
 interface LifetimeFixture {
   schemaVersion: 1;
   protocolVersion: "navbrain-evidence-lifetime-v2";
-  evaluatorRevision: 3;
+  evaluatorRevision: 4;
   evidenceRegime: "dense";
   branchOrders: Array<["raw-replay" | "checkpoint", "raw-replay" | "checkpoint"]>;
   cases: Array<{
