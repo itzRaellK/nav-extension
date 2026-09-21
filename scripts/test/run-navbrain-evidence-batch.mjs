@@ -12,6 +12,9 @@ const listOnly = process.argv.includes("--list");
 const startPort = integerOption("--start-port", 9_340);
 const explicitCallCap = integerOption("--max-provider-calls", undefined);
 const maxNewCells = integerOption("--max-cells", undefined);
+const continueOnCellFailure = process.argv.includes(
+  "--continue-on-cell-failure",
+);
 const protocol = stringOption("--protocol", "evidence-v1");
 const protocolConfig = resolveProtocolConfig(protocol);
 const artifactRoot = path.join(
@@ -37,7 +40,8 @@ if (!batchId) {
   throw new Error(
     "Usage: run-navbrain-evidence-batch <batch-id> [--list] " +
       "[--protocol=evidence-v1|evidence-lifetime-v2] " +
-      "[--start-port=9340] [--max-provider-calls=72] [--max-cells=1]",
+      "[--start-port=9340] [--max-provider-calls=72] [--max-cells=1] " +
+      "[--continue-on-cell-failure]",
   );
 }
 
@@ -76,6 +80,7 @@ console.log(JSON.stringify({
   cells: attempts.length,
   callCap,
   maxNewCells: maxNewCells ?? "all",
+  continueOnCellFailure,
 }, null, 2));
 
 await access(extensionTestsPath);
@@ -99,12 +104,22 @@ for (const [index, attempt] of attempts.entries()) {
   const existing = await readSummary(attempt.parent);
   if (existing) {
     observedProviderCalls += providerCalls(existing);
-    if (existing.status !== "passed") {
-      throw new Error(
-        `Refusing to continue past failed existing cell ${attempt.manifest.attemptId}.`,
-      );
-    }
     completedCells += 1;
+    if (existing.status !== "passed") {
+      reportCell(
+        "cell.skipped-failed",
+        attempt.manifest,
+        existing,
+        observedProviderCalls,
+      );
+      if (!continueOnCellFailure) {
+        throw new Error(
+          `Refusing to continue past failed existing cell ${attempt.manifest.attemptId}; ` +
+            "pass --continue-on-cell-failure only after reviewing it.",
+        );
+      }
+      continue;
+    }
     reportCell("cell.skipped", attempt.manifest, existing, observedProviderCalls);
     continue;
   }
@@ -146,8 +161,12 @@ for (const [index, attempt] of attempts.entries()) {
     );
   }
   if (summary.status !== "passed") {
+    completedCells += 1;
     reportCell("cell.failed", attempt.manifest, summary, observedProviderCalls);
-    throw new Error(`Cell failed: ${attempt.manifest.attemptId}.`);
+    if (!continueOnCellFailure) {
+      throw new Error(`Cell failed: ${attempt.manifest.attemptId}.`);
+    }
+    continue;
   }
   completedCells += 1;
   reportCell("cell.passed", attempt.manifest, summary, observedProviderCalls);
