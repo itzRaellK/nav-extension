@@ -1,6 +1,6 @@
 # Epistemic Memory Architecture
 
-Status: accepted conceptual architecture; decision-state, cross-model forced-gap and experimental RetentionLease gates passed; decision-oriented WorkingSet is next; production NavNeuron not implemented
+Status: accepted conceptual architecture; decision-state, cross-model forced-gap, RetentionLease and decision-oriented WorkingSet gates passed; PromptProjection is next; production NavNeuron not implemented
 Updated: 2026-09-21
 
 ## Purpose
@@ -619,6 +619,10 @@ The same node can be projected differently according to the current decision:
 
 Projection never changes authority or validity. It is a rendering of existing state, not a new source of truth. The WorkingSet may exceed the prompt because recoverability does not imply conscious presence.
 
+The experimental [`navBrainWorkingSetHarness.ts`](../../src/test/navBrainWorkingSetHarness.ts) now builds a pure derived view over the lease registry. It reports stored nodes, deduplicated working nodes, valid lease identities, consumer identities, retention reasons and orphan identities. It copies or promotes no evidence and owns no lifecycle state. A separate accounting function accepts an externally chosen projected subset only when every id is unique and already belongs to the WorkingSet. This records `stored`, `working` and `projected` counts without deciding representation, ordering or prompt text; those remain the next PromptProjection gate.
+
+Five deterministic regressions prove three-layer accounting, shared-node deduplication with consumer preservation, orphan exclusion, WorkingSet shrinkage after closure without storage deletion, and rejection of inactive or duplicate projected nodes.
+
 ## Evidence Lifecycle
 
 ```text
@@ -711,13 +715,13 @@ Keep this foundation work independent of the lexical-only v3 experiment. Increme
 
 The locator and lifetime experiments have already established the empirical foundation: compact locator representation, correct bounded acquisition, support-aware checkpoint projection and positive cross-model retention economics. The remaining work must proceed through the following gates; a later layer does not enter production merely because its types exist.
 
-Current progress: stages 1 through 4 are complete in the experimental harness. The reducer owns lifecycle authority; the lexical detector produces only `GapSignal`; recovery produces only a versioned observation; an admitted `DecisionSupport` must cover required contracts and any mandatory gap used by the outcome. Decision-state salience orders references without evaluator knowledge, and deterministic provenance admission requires every outcome support's current observations before commitment. On the final common revision, Z.AI and DeepSeek each passed 3/3 with exact single recovery, current linked support, complete provenance, semantic verification, closed lifecycle, token coverage and unchanged workspaces. Experimental leases now keep nodes active through explicit consumers rather than age or prompt capacity, release decision ownership only at `closed`, preserve shared consumers and exclude orphans. Twenty-two focused decision/lifetime regressions and the full 515-test suite pass. Stage 5, decision-oriented WorkingSet, is now unblocked.
+Current progress: stages 1 through 5 are complete in the experimental harness. The reducer owns lifecycle authority; acquisition, support and provenance remain deterministic gates; and the cross-model forced-gap batches pass 3/3. Experimental leases keep nodes active through explicit consumers, release decision ownership only at `closed`, preserve shared consumers and exclude orphans. The WorkingSet is derived solely from valid leases, reports storage/attention/projection separately and refuses projection of inactive nodes. Twenty-seven focused decision/lifetime/attention regressions and the full 520-test suite pass. Stage 6, measured PromptProjection, is now unblocked.
 
 1. **Minimum `DecisionState` in the harness -- implemented.** Identity, question, lifecycle status, supports, gaps, source validity, required contracts and structured sufficiency now have a deterministic reducer and transition trace.
 2. **Typed `MaterialGap` and `SufficiencyAssessment` -- implemented.** Lexical detection remains one signal; mandatory and optional gaps, missing contracts, critical conflicts, stale support, support coverage and closure state are separately inspectable without numeric confidence.
 3. **Forced-gap live gate -- complete on both targets.** Public/private manifests, exact projection hashes, capped two-call execution, post-response evaluation and three-repetition summaries are implemented. On commit `68dea16`, Z.AI and DeepSeek independently completed 3/3 through `open -> gap -> bounded recovery -> versioned observation -> support update -> sufficient -> grounded decision -> verification -> closed`, without evaluator-only requirements entering model input. All quality, exact-recovery, provenance, lifecycle, workspace and token gates passed.
 4. **Experimental `RetentionLease` -- implemented.** Observation and claim nodes can be retained by explicit decision, verification, subtask or receipt consumers. Decision snapshots are synchronized from the authoritative reducer; leases survive commitment/verification and release only at closure. Shared consumers, partial release, last-consumer eviction, verifier independence and orphan exclusion have deterministic coverage.
-5. **Decision-oriented WorkingSet.** Build active membership from valid leases and current decision needs rather than recency alone. Report stored, working and projected node counts separately.
+5. **Decision-oriented WorkingSet -- implemented.** Active membership is derived only from valid leases; shared nodes are deduplicated without losing consumer/reason metadata; orphans are excluded; and closure updates attention without deleting recoverable storage. Stored, working and externally declared projected subsets are reported independently.
 6. **PromptProjection boundary.** Render only the representation needed by the current inference: supported claim, source-bound summary, provenance, gaps and recovery references. Literal code, consumed locators, raw tool turns and provider reasoning enter only under an explicit current need.
 7. **Lifecycle-driven `DecisionCheckpoint` and invalidation.** Replace the test-specific closed-decision envelope with an immutable checkpoint emitted by a valid lifecycle transition. Preserve historical content while a separate current-validity assessment can block projection and open revalidation.
 8. **Complete experimental `ActivationSession`.** Combine decisions, observations, claims, minimum typed edges, gaps, leases, WorkingSet and budgets in memory for one run or bounded investigation. Exercise shared evidence, differently timed closures and mid-session invalidation.
