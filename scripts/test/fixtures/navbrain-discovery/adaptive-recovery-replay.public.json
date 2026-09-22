@@ -1,0 +1,393 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "navbrain-adaptive-recovery-replay-v1",
+  "sourceProtocolVersion": "navbrain-dense-sparse-matrix-v1",
+  "sourceBatchId": "main-matrix-zai-20260922-v3",
+  "policyRevision": 2,
+  "cells": [
+    {
+      "id": "auth-result-r1",
+      "sourceAttemptId": "main-matrix-zai-20260922-v3-zai-r1-01-auth-result-contract-LT",
+      "caseId": "auth-result-contract",
+      "repetition": 1,
+      "policyInput": {
+        "schemaVersion": 2,
+        "decision": {
+          "id": "follow-up-auth-result-r1",
+          "status": "assessing",
+          "sufficiency": {
+            "result": "insufficient",
+            "satisfiedRequirementIds": ["contract-auth-result"],
+            "missingRequirementIds": [],
+            "openMandatoryGapIds": ["gap-requires-second-factor"],
+            "unresolvedCriticalConflictIds": [],
+            "staleSupportIds": [],
+            "reasons": ["The public checkpoint does not cover requiresSecondFactor behavior."]
+          },
+          "checkpointFreshness": "fresh"
+        },
+        "proposal": {
+          "id": "recorded-recovery-auth-result-r1",
+          "representation": "literal_recovery",
+          "target": {
+            "kind": "gap",
+            "id": "gap-requires-second-factor"
+          },
+          "referenceIds": [
+            "src/auth/authTypes.ts",
+            "src/auth/authService.ts"
+          ],
+          "expectedImpact": "required"
+        },
+        "recoveryOptions": [
+          {
+            "id": "exact-identifier-auth-service",
+            "target": {
+              "kind": "gap",
+              "id": "gap-requires-second-factor"
+            },
+            "referenceIds": ["src/auth/authService.ts"],
+            "coverage": "complete",
+            "estimatedProjectedChars": 946
+          },
+          {
+            "id": "auth-result-type-only",
+            "target": {
+              "kind": "gap",
+              "id": "gap-requires-second-factor"
+            },
+            "referenceIds": ["src/auth/authTypes.ts"],
+            "coverage": "partial",
+            "estimatedProjectedChars": 635
+          },
+          {
+            "id": "recorded-two-source-request",
+            "target": {
+              "kind": "gap",
+              "id": "gap-requires-second-factor"
+            },
+            "referenceIds": [
+              "src/auth/authTypes.ts",
+              "src/auth/authService.ts"
+            ],
+            "coverage": "complete",
+            "estimatedProjectedChars": 1581
+          }
+        ],
+        "references": [
+          {
+            "id": "src/auth/authTypes.ts",
+            "path": "src/auth/authTypes.ts",
+            "sourceVersion": "43f5ccdb7770a00fd84297c31747cfa4a87fd4fd4b6d854803dad18f6dffcf10",
+            "authorized": true,
+            "current": true
+          },
+          {
+            "id": "src/auth/authService.ts",
+            "path": "src/auth/authService.ts",
+            "sourceVersion": "b5936266a8d8095ac5ac172b29d3a0ca8c6aae76615cea14b6e748100f046bc7",
+            "authorized": true,
+            "current": true
+          }
+        ],
+        "retrieval": {
+          "candidateCount": 15,
+          "locatorChars": 2692,
+          "estimatedSnippetChars": 10008,
+          "relevanceConcentration": "sparse"
+        },
+        "task": {
+          "taskKind": "answer",
+          "risk": "low",
+          "reversibility": "reversible",
+          "literalNeed": "none"
+        },
+        "recovery": {
+          "completedCount": 0,
+          "maximumCount": 3
+        },
+        "budget": {
+          "remainingDecisionTransitions": 8,
+          "remainingProjections": 2,
+          "remainingProjectedChars": 12000
+        },
+        "providerCost": {
+          "profileId": "zai-sparse-recorded-auth-r1",
+          "providerId": "openai",
+          "modelId": "glm-5.3-flash",
+          "estimatedAdditionalCalls": 1,
+          "estimatedInputTokens": 2065,
+          "estimatedOutputTokens": 528,
+          "estimatedReasoningTokens": 217,
+          "estimatedLatencyMs": 11239,
+          "highCostSecondCall": true
+        }
+      },
+      "recordedResult": {
+        "answer": "requiresSecondFactor returns false for a rejected AuthResult. In AuthService (src/auth/authService.ts), requiresSecondFactor awaits this.authenticate(credentials) and returns result.requiresMfa. In the AuthResult union (src/auth/authTypes.ts), the rejected variant is {status:\"rejected\", reason:\"invalid-credentials\"|\"locked\", requiresMfa:false}; requiresMfa is true only in the \"mfa-required\" variant. Since a rejected result carries requiresMfa:false and authenticate returns the gateway's result unchanged, requiresSecondFactor evaluates to false for any rejected outcome (invalid-credentials or locked).",
+        "evidence": [
+          {
+            "path": "src/auth/authService.ts",
+            "sourceVersion": "b5936266a8d8095ac5ac172b29d3a0ca8c6aae76615cea14b6e748100f046bc7"
+          },
+          {
+            "path": "src/auth/authTypes.ts",
+            "sourceVersion": "43f5ccdb7770a00fd84297c31747cfa4a87fd4fd4b6d854803dad18f6dffcf10"
+          }
+        ],
+        "originalRecovery": {
+          "requestedReferenceIds": [
+            "src/auth/authTypes.ts",
+            "src/auth/authService.ts"
+          ],
+          "deliveredReferenceIds": [
+            "src/auth/authTypes.ts",
+            "src/auth/authService.ts"
+          ],
+          "literalCharsByReference": {
+            "src/auth/authTypes.ts": 635,
+            "src/auth/authService.ts": 946
+          },
+          "usage": {
+            "calls": 1,
+            "requestChars": 8585,
+            "inputTokens": 2065,
+            "outputTokens": 528,
+            "reasoningTokens": 217,
+            "providerDurationMs": 11239
+          }
+        }
+      }
+    },
+    {
+      "id": "checkout-r1",
+      "sourceAttemptId": "main-matrix-zai-20260922-v3-zai-r1-04-checkout-rollout-flag-LT",
+      "caseId": "checkout-rollout-flag",
+      "repetition": 1,
+      "policyInput": {
+        "schemaVersion": 2,
+        "decision": {
+          "id": "follow-up-checkout-r1",
+          "status": "assessing",
+          "sufficiency": {
+            "result": "sufficient",
+            "satisfiedRequirementIds": ["flag-boundary", "shipping-consequence"],
+            "missingRequirementIds": [],
+            "openMandatoryGapIds": [],
+            "unresolvedCriticalConflictIds": [],
+            "staleSupportIds": [],
+            "reasons": []
+          },
+          "checkpointFreshness": "fresh"
+        },
+        "proposal": {
+          "id": "recorded-recovery-checkout-r1",
+          "representation": "literal_recovery",
+          "target": {
+            "kind": "support",
+            "id": "claim-checkout-boundary"
+          },
+          "referenceIds": [
+            "src/config/featureFlags.ts",
+            "src/orders/checkoutFlow.ts"
+          ],
+          "expectedImpact": "material"
+        },
+        "recoveryOptions": [],
+        "references": [
+          {
+            "id": "src/config/featureFlags.ts",
+            "path": "src/config/featureFlags.ts",
+            "sourceVersion": "08d1802c955620b52bdeaac3d08d320a8f6a68d7b2ac023177e84ad1180fdacf",
+            "authorized": true,
+            "current": true
+          },
+          {
+            "id": "src/orders/checkoutFlow.ts",
+            "path": "src/orders/checkoutFlow.ts",
+            "sourceVersion": "5d0c872749a022dbf384161ce2b22a47864c2a19b66a7b2c399dc2fe2a51016c",
+            "authorized": true,
+            "current": true
+          }
+        ],
+        "retrieval": {
+          "candidateCount": 15,
+          "locatorChars": 2781,
+          "estimatedSnippetChars": 10342,
+          "relevanceConcentration": "sparse"
+        },
+        "task": {
+          "taskKind": "answer",
+          "risk": "low",
+          "reversibility": "reversible",
+          "literalNeed": "none"
+        },
+        "recovery": {
+          "completedCount": 0,
+          "maximumCount": 3
+        },
+        "budget": {
+          "remainingDecisionTransitions": 8,
+          "remainingProjections": 2,
+          "remainingProjectedChars": 12000
+        },
+        "providerCost": {
+          "profileId": "zai-sparse-recorded-checkout-r1",
+          "providerId": "openai",
+          "modelId": "glm-5.3-flash",
+          "estimatedAdditionalCalls": 1,
+          "estimatedInputTokens": 2579,
+          "estimatedOutputTokens": 586,
+          "estimatedReasoningTokens": 155,
+          "estimatedLatencyMs": 15676,
+          "highCostSecondCall": true
+        }
+      },
+      "recordedResult": {
+        "answer": "With regionalShipping at { enabled: true, rolloutPercentage: 100 }, the flag uses a strict comparison: isFeatureEnabled returns rule.enabled && customerBucket < rule.rolloutPercentage. At customerBucket 100, the check 100 < 100 is false, so isFeatureEnabled returns false and buildCheckoutSummary sets shippingMode to \"standard\" — bucket 100 is excluded even at a 100-percent rollout. At customerBucket 99, the check 99 < 100 is true, so the flag is enabled and shippingMode is set to \"regional\". Contrast: bucket 99 gets regional shipping while bucket 100 falls back to standard shipping, because the rollout rule compares with strict less-than rather than less-than-or-equal.",
+        "evidence": [
+          {
+            "path": "src/config/featureFlags.ts",
+            "sourceVersion": "08d1802c955620b52bdeaac3d08d320a8f6a68d7b2ac023177e84ad1180fdacf"
+          },
+          {
+            "path": "src/orders/checkoutFlow.ts",
+            "sourceVersion": "5d0c872749a022dbf384161ce2b22a47864c2a19b66a7b2c399dc2fe2a51016c"
+          }
+        ],
+        "originalRecovery": {
+          "requestedReferenceIds": [
+            "src/config/featureFlags.ts",
+            "src/orders/checkoutFlow.ts"
+          ],
+          "deliveredReferenceIds": [
+            "src/config/featureFlags.ts",
+            "src/orders/checkoutFlow.ts"
+          ],
+          "literalCharsByReference": {
+            "src/config/featureFlags.ts": 683,
+            "src/orders/checkoutFlow.ts": 676
+          },
+          "usage": {
+            "calls": 1,
+            "requestChars": 11410,
+            "inputTokens": 2579,
+            "outputTokens": 586,
+            "reasoningTokens": 155,
+            "providerDurationMs": 15676
+          }
+        }
+      }
+    },
+    {
+      "id": "checkout-r3",
+      "sourceAttemptId": "main-matrix-zai-20260922-v3-zai-r3-02-checkout-rollout-flag-LT",
+      "caseId": "checkout-rollout-flag",
+      "repetition": 3,
+      "policyInput": {
+        "schemaVersion": 2,
+        "decision": {
+          "id": "follow-up-checkout-r3",
+          "status": "assessing",
+          "sufficiency": {
+            "result": "sufficient",
+            "satisfiedRequirementIds": ["flag-boundary", "shipping-consequence"],
+            "missingRequirementIds": [],
+            "openMandatoryGapIds": [],
+            "unresolvedCriticalConflictIds": [],
+            "staleSupportIds": [],
+            "reasons": []
+          },
+          "checkpointFreshness": "fresh"
+        },
+        "proposal": {
+          "id": "recorded-recovery-checkout-r3",
+          "representation": "literal_recovery",
+          "target": {
+            "kind": "support",
+            "id": "claim-checkout-boundary"
+          },
+          "referenceIds": ["src/config/featureFlags.ts"],
+          "expectedImpact": "material"
+        },
+        "recoveryOptions": [],
+        "references": [
+          {
+            "id": "src/config/featureFlags.ts",
+            "path": "src/config/featureFlags.ts",
+            "sourceVersion": "08d1802c955620b52bdeaac3d08d320a8f6a68d7b2ac023177e84ad1180fdacf",
+            "authorized": true,
+            "current": true
+          },
+          {
+            "id": "src/orders/checkoutFlow.ts",
+            "path": "src/orders/checkoutFlow.ts",
+            "sourceVersion": "5d0c872749a022dbf384161ce2b22a47864c2a19b66a7b2c399dc2fe2a51016c",
+            "authorized": true,
+            "current": true
+          }
+        ],
+        "retrieval": {
+          "candidateCount": 15,
+          "locatorChars": 2781,
+          "estimatedSnippetChars": 10342,
+          "relevanceConcentration": "sparse"
+        },
+        "task": {
+          "taskKind": "answer",
+          "risk": "low",
+          "reversibility": "reversible",
+          "literalNeed": "none"
+        },
+        "recovery": {
+          "completedCount": 0,
+          "maximumCount": 3
+        },
+        "budget": {
+          "remainingDecisionTransitions": 8,
+          "remainingProjections": 2,
+          "remainingProjectedChars": 12000
+        },
+        "providerCost": {
+          "profileId": "zai-sparse-recorded-checkout-r3",
+          "providerId": "openai",
+          "modelId": "glm-5.3-flash",
+          "estimatedAdditionalCalls": 1,
+          "estimatedInputTokens": 1900,
+          "estimatedOutputTokens": 565,
+          "estimatedReasoningTokens": 225,
+          "estimatedLatencyMs": 11720,
+          "highCostSecondCall": true
+        }
+      },
+      "recordedResult": {
+        "answer": "With regionalShipping enabled:true and rolloutPercentage:100, customerBucket 100 gets \"standard\" shipping, while customerBucket 99 gets \"regional\" shipping. The boundary is exclusive: isFeatureEnabled returns rule.enabled && customerBucket < rule.rolloutPercentage, so 100 < 100 is false and checkout falls back to \"standard\", whereas 99 < 100 is true and buildCheckoutSummary sets shippingMode to \"regional\".",
+        "evidence": [
+          {
+            "path": "src/config/featureFlags.ts",
+            "sourceVersion": "08d1802c955620b52bdeaac3d08d320a8f6a68d7b2ac023177e84ad1180fdacf"
+          },
+          {
+            "path": "src/orders/checkoutFlow.ts",
+            "sourceVersion": "5d0c872749a022dbf384161ce2b22a47864c2a19b66a7b2c399dc2fe2a51016c"
+          }
+        ],
+        "originalRecovery": {
+          "requestedReferenceIds": ["src/config/featureFlags.ts"],
+          "deliveredReferenceIds": ["src/config/featureFlags.ts"],
+          "literalCharsByReference": {
+            "src/config/featureFlags.ts": 683
+          },
+          "usage": {
+            "calls": 1,
+            "requestChars": 8533,
+            "inputTokens": 1900,
+            "outputTokens": 565,
+            "reasoningTokens": 225,
+            "providerDurationMs": 11720
+          }
+        }
+      }
+    }
+  ]
+}

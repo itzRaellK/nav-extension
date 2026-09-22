@@ -555,4 +555,23 @@ Eight regressions raised the complete local suite from 553 to 561 tests. No prov
 
 The next deterministic increment advances the policy input to schema v2 with public recovery options. Each option names the same inspectable blocker, a bounded reference set, categorical `complete | partial | none` coverage and estimated projected characters. The selector never adds a source outside the proposal and never reads evaluator state or unread source content. Among complete, current, authorized and in-budget subsets it deterministically chooses the fewest references, then the fewest projected characters, then stable option id. A smaller set produces `narrow`; a multi-reference request without a complete public option is denied rather than guessed.
 
-The second-recovery gate now requires a blocker that remains open after the first acquisition and proposal impact categorized as `required`, in addition to the existing source and budget checks. Three new regressions cover AuthResult-shaped two-to-one narrowing, refusal to narrow from partial evidence and second-recovery denial/allowance. The complete suite now passes 564 tests. No provider was called and production remains unchanged. Replaying the three recorded Z.AI cells is the next gate.
+The second-recovery gate now requires a blocker that remains open after the first acquisition and proposal impact categorized as `required`, in addition to the existing source and budget checks. Three new regressions cover AuthResult-shaped two-to-one narrowing, refusal to narrow from partial evidence and second-recovery denial/allowance. At that boundary the complete suite passed 564 tests. No provider was called and production remained unchanged.
+
+### Controlled replay of the negative Z.AI cells
+
+The immutable offline protocol `navbrain-adaptive-recovery-replay-v1` now replays the exact three recovery proposals and accepted final answers recorded by `main-matrix-zai-20260922-v3`. It uses two separate fixtures:
+
+- the public fixture contains only runtime-visible DecisionState/sufficiency, proposal, current authorized references, public recovery options, retrieval/task/budget/provider telemetry and the recorded result;
+- the private evaluator contains expected policy dispositions, expected selected references, semantic patterns and required citation paths.
+
+All three policy recommendations are computed before the evaluator is validated or applied. Injecting evaluator state into the public policy input is rejected. Tampering with the evaluator can fail the assessment but cannot change the previously computed recommendation.
+
+| Cell | Disposition | Selected | Suppressed | Avoided literal chars |
+| --- | --- | --- | --- | ---: |
+| AuthResult r1 | `narrow` | `authService.ts` | `authTypes.ts` | 635 |
+| Checkout r1 | `deny` | none | `featureFlags.ts`, `checkoutFlow.ts` | 1,359 |
+| Checkout r3 | `deny` | none | `featureFlags.ts` | 683 |
+
+The replay passed 3/3 disposition, selected-reference, semantic, provenance and current-source checks. Totals were one selected reference, four suppressed references and 2,677 withheld literal characters. Only complete denial is credited as an avoided call: the two checkout cells sum to two calls, 19,943 serialized request characters, 4,479 input tokens, 1,151 output tokens, 380 reasoning tokens and 27,396 ms of recorded provider time. AuthResult still requires one call and is credited only with eliminating the redundant type source.
+
+This is a controlled counterfactual accounting result. It proves that the deterministic policy classifies the recorded cases as intended without evaluator leakage and that their already-recorded accepted answers/provenance satisfy the frozen evaluator. It does not prove that a fresh model call under the new denial/narrowing path would emit the same answer, token usage or latency. That remains the responsibility of the later frozen DeepSeek/Z.AI adaptive batch. No external call or production change occurred. Three replay regressions raise the complete local suite to 567 tests. The next gate is versioned provider-aware economic thresholds.

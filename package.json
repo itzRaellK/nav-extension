@@ -570,6 +570,7 @@
     "test:navbrain:matrix-prepare-batch": "npm run compile-tests && node scripts/test/prepare-navbrain-evidence-lifetime-experiment.mjs prepare-batch --matrix-sparse",
     "test:navbrain:matrix-run-batch": "node scripts/test/run-navbrain-evidence-batch.mjs --protocol=dense-sparse-matrix-v1",
     "test:navbrain:matrix-summarize": "node scripts/test/prepare-navbrain-evidence-lifetime-experiment.mjs summarize --matrix-sparse",
+    "test:navbrain:adaptive-replay": "npm run compile-tests && node scripts/test/run-navbrain-adaptive-recovery-replay.mjs",
     "test:navbrain:decision-fixtures": "npm run compile-tests && node scripts/test/prepare-navbrain-decision-state-experiment.mjs validate-fixtures",
     "test:navbrain:decision-prepare": "npm run compile-tests && node scripts/test/prepare-navbrain-decision-state-experiment.mjs prepare",
     "test:navbrain:decision-prepare-calibration": "npm run compile-tests && node scripts/test/prepare-navbrain-decision-state-experiment.mjs prepare-calibration",

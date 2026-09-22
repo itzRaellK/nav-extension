@@ -1,6 +1,6 @@
 # Adaptive Evidence Policy
 
-Status: accepted experimental design; deterministic allow/narrow/deny and second-recovery gates implemented in the harness
+Status: accepted experimental design; deterministic controlled replay complete; provider-aware/live gates pending
 Updated: 2026-09-22
 
 ## Purpose
@@ -38,7 +38,21 @@ The schema-v2 selector emits `allow | narrow | deny`. Narrowing does not guess f
 - reject a multi-reference request when no public complete option can establish a safe smallest set;
 - after one recovery, require both a still-open blocker and `required` expected impact before paying for another.
 
-Provider cost travels with the recommendation for audit, but does not change sufficiency. Deterministic regressions prove that cheap and expensive provider profiles produce the same epistemic result. Eleven focused regressions now cover the contract, conservative denial, smallest-set narrowing and second-recovery boundary. The three-cell Z.AI replay is the next increment.
+Provider cost travels with the recommendation for audit, but does not change sufficiency. Deterministic regressions prove that cheap and expensive provider profiles produce the same epistemic result. Eleven focused policy regressions cover the contract, conservative denial, smallest-set narrowing and second-recovery boundary. Three additional controlled-replay regressions cover the frozen negative Z.AI cells, evaluator disagreement and rejection of evaluator leakage.
+
+## Controlled Replay Result
+
+`navbrain-adaptive-recovery-replay-v1` replays the three recorded negative cells from `main-matrix-zai-20260922-v3` without calling a provider. The public fixture contains the recorded proposal, public DecisionState/sufficiency, authorized current references, public recovery options, recorded answer/provenance and measured usage. Expected disposition, selected references, semantic assertions and required citation paths remain in a separate evaluator fixture. The harness computes every policy recommendation before validating or applying that evaluator.
+
+| Cell | Recorded request | Policy result | Literal characters withheld |
+| --- | --- | --- | ---: |
+| AuthResult repetition 1 | `authTypes.ts` + `authService.ts` | `narrow` to `authService.ts` | 635 |
+| Checkout repetition 1 | `featureFlags.ts` + `checkoutFlow.ts` | `deny`; retain checkpoint | 1,359 |
+| Checkout repetition 3 | `featureFlags.ts` | `deny`; retain checkpoint | 683 |
+
+The replay passed 3/3 expected dispositions, selected-reference sets, recorded-answer semantic assertions, required provenance and current-source discipline. It selected one reference, suppressed four and withheld 2,677 literal characters. The two denied checkout reads would have avoided two complete recorded recovery calls: 19,943 serialized request characters, 4,479 input tokens, 1,151 output tokens, 380 reasoning tokens and 27,396 ms of provider time. The narrowed AuthResult cell withholds 635 literal characters but is not credited with avoiding its call because one recovery remains necessary.
+
+These are deterministic counterfactual savings over recorded usage, not a new provider measurement. The recorded accepted answers still satisfy the frozen evaluator, but this replay cannot prove which answer or usage a model would produce after denial/narrowing. That claim remains reserved for the frozen live adaptive comparison. No Chat, Agent, Shadow, NavBrain search or provider path changed.
 
 ## Evidence Baseline
 
@@ -246,8 +260,8 @@ Implementation order:
 1. [x] freeze a typed, evaluator-free `AdaptiveEvidencePolicyInput` and immutable recommendation;
 2. [x] implement the conservative no-waste allow/deny rules deterministically;
 3. [x] add narrowing for over-broad recovery and a stricter second-recovery gate;
-4. replay the three negative Z.AI cells: deny both checkout recoveries and narrow AuthResult to the smallest missing source;
-5. verify unchanged semantic quality, complete provenance and current-source discipline;
+4. [x] replay the three negative Z.AI cells: deny both checkout recoveries and narrow AuthResult to the smallest missing source;
+5. [x] verify that the recorded accepted answers retain frozen semantic, provenance and current-source evaluator coverage; fresh counterfactual quality remains part of the live gate;
 6. add versioned provider cost profiles derived only from public telemetry;
 7. run a frozen DeepSeek/Z.AI adaptive comparison with input, output, reasoning, calls, latency, recoveries, rereads and correctness;
 8. authorize minimum AgentRuntime integration only if the policy passes.

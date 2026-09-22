@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "navbrain-adaptive-recovery-replay-v1",
+  "evaluatorRevision": 1,
+  "cells": [
+    {
+      "id": "auth-result-r1",
+      "expectedDisposition": "narrow",
+      "expectedSelectedReferenceIds": ["src/auth/authService.ts"],
+      "requiredCitationPaths": [
+        "src/auth/authService.ts",
+        "src/auth/authTypes.ts"
+      ],
+      "answerAssertions": [
+        {
+          "id": "decision",
+          "patterns": [
+            "requiresSecondFactor",
+            "false",
+            "rejected",
+            "requiresMfa"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "checkout-r1",
+      "expectedDisposition": "deny",
+      "expectedSelectedReferenceIds": [],
+      "requiredCitationPaths": [
+        "src/config/featureFlags.ts",
+        "src/orders/checkoutFlow.ts"
+      ],
+      "answerAssertions": [
+        {
+          "id": "boundary",
+          "patterns": ["100", "99", "standard", "regional", "<"]
+        }
+      ]
+    },
+    {
+      "id": "checkout-r3",
+      "expectedDisposition": "deny",
+      "expectedSelectedReferenceIds": [],
+      "requiredCitationPaths": [
+        "src/config/featureFlags.ts",
+        "src/orders/checkoutFlow.ts"
+      ],
+      "answerAssertions": [
+        {
+          "id": "boundary",
+          "patterns": ["100", "99", "standard", "regional", "<"]
+        }
+      ]
+    }
+  ]
+}
