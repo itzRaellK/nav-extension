@@ -488,12 +488,16 @@ async function resolveAttempt(argument) {
 
 function runtimeFor(targetId) {
   const target = targets[normalizeTargetId(targetId)];
+  if (!Number.isInteger(target.maxOutputTokens) || target.maxOutputTokens <= 0) {
+    throw new Error(`Target ${targetId} must define a positive output-token ceiling.`);
+  }
   return Object.freeze({
     ...protocolBase,
     targetId,
     provider: target.provider,
     model: target.model,
     expectedContextWindow: target.expectedContextWindow,
+    maxOutputTokens: target.maxOutputTokens,
     allowUnavailableProfile: target.allowUnavailableProfile ?? false,
   });
 }
