@@ -160,7 +160,7 @@ This keeps Bring Your Own Key cloud providers such as DeepSeek, Qwen/DashScope a
 - [`agent-runtime.md`](agent-runtime.md): concrete agent loop, tools, safety and validation.
 - [`subtask-orchestration.md`](subtask-orchestration.md): graph decomposition, child execution, receipt aggregation and pending validation.
 - [`context-pipeline.md`](context-pipeline.md): context condensation, NavBrain references and continuity.
-- [`epistemic-memory.md`](epistemic-memory.md): accepted conceptual architecture for NavNeuron, provenance, validity, evidence lifetime, WorkingSet and PromptProjection; not yet implemented.
+- [`epistemic-memory.md`](epistemic-memory.md): accepted conceptual architecture for NavNeuron, provenance, validity, evidence lifetime, WorkingSet, PromptProjection and executive control. DecisionState, RetentionLease, WorkingSet, PromptProjection, lifecycle-driven DecisionCheckpoint, run-scoped ActivationSession and the minimum Executive Controller have test-only experimental slices; production NavNeuron is not implemented.
 - [`../product/vision.md`](../product/vision.md): product direction.
 - [`../product/decisions.md`](../product/decisions.md): durable decisions.
 - [`../product/roadmap-to-codex-like.md`](../product/roadmap-to-codex-like.md): closed checklist to finish the foundation.

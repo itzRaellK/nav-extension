@@ -29,7 +29,9 @@ import {
   PreparedNavBrainEvidenceCase,
 } from "./navBrainEvidenceAcquisitionHarness";
 import {
+  NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
   NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
+  NavBrainEvidenceLifetimeProtocol,
   NavBrainEvidenceLifetimeBranch,
   NavBrainEvidenceLifetimeFollowUp,
   runNavBrainEvidenceLifetimeFork,
@@ -49,7 +51,7 @@ interface LifetimeExperimentManifest {
   batchId: string;
   targetId: string;
   attemptId: string;
-  evidenceRegime: "dense";
+  evidenceRegime: "dense" | "sparse";
   case: { id: string; query: string; question: string };
   followUp: { id: string; question: string };
   repetition: number;
@@ -130,9 +132,10 @@ export async function run(): Promise<void> {
     ),
   ) as LifetimeEvaluatorManifest;
   assert.strictEqual(manifest.schemaVersion, 1);
-  assert.strictEqual(
-    manifest.protocolVersion,
-    NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
+  assert.ok(
+    manifest.protocolVersion === NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL ||
+      manifest.protocolVersion === NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
+    "Unknown evidence lifetime protocol.",
   );
   assert.strictEqual(manifest.protocolVersion, manifest.runtime.version);
   assert.strictEqual(
@@ -227,6 +230,7 @@ export async function run(): Promise<void> {
       provider,
       prepared,
       followUp,
+      protocolVersion: manifest.protocolVersion as NavBrainEvidenceLifetimeProtocol,
       branchOrder: manifest.order.branchOrder,
       maxAcquisitionCalls: manifest.runtime.maxAcquisitionCalls,
       maxCandidateReads: manifest.runtime.maxCandidateReads,

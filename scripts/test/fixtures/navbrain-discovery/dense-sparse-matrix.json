@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "navbrain-dense-sparse-matrix-v1",
+  "evaluatorRevision": 1,
+  "checkpointRevision": 6,
+  "evidenceRegime": "sparse",
+  "candidateCount": 15,
+  "maxCharsPerSnippet": 1400,
+  "branchOrders": [
+    ["raw-replay", "checkpoint"],
+    ["checkpoint", "raw-replay"],
+    ["raw-replay", "checkpoint"]
+  ],
+  "cases": [
+    {
+      "id": "auth-result-contract",
+      "query": "authenticate AuthResult requiresMfa",
+      "question": "Explain the AuthResult variants, when requiresMfa is true, and what AuthService.authenticate does before returning its result.",
+      "requiredPaths": ["src/auth/authService.ts", "src/auth/authTypes.ts"],
+      "answerAssertions": [
+        { "id": "variants", "patterns": ["authenticated", "mfa-required", "rejected"] },
+        { "id": "mfa-condition", "patterns": ["requiresMfa", "true", "mfa-required"] },
+        { "id": "service-flow", "patterns": ["trim", "lower", "gateway", "audit", "return"] }
+      ],
+      "candidateOrder": [
+        { "path": "src/auth/authService.test.ts", "matchedTerms": ["authService"] },
+        { "path": "src/auth/authService.ts", "matchedTerms": ["authenticate", "AuthResult"] },
+        { "path": "docs/domain-overview.md", "matchedTerms": ["authentication"] },
+        { "path": "src/ui/LoginForm.test.tsx", "matchedTerms": ["credentials"] },
+        { "path": "src/auth/authSession.ts", "matchedTerms": ["auth"] },
+        { "path": "docs/testing.md", "matchedTerms": ["authentication"] },
+        { "path": "src/ui/LoginForm.tsx", "matchedTerms": ["authenticate", "requiresMfa"] },
+        { "path": "src/config/featureFlagAdmin.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderHistory.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderReceipt.test.ts", "matchedTerms": [] },
+        { "path": "src/auth/authTypes.ts", "matchedTerms": ["AuthResult", "requiresMfa"] },
+        { "path": "src/orders/orderReceipt.ts", "matchedTerms": [] },
+        { "path": "src/config/featureFlags.ts", "matchedTerms": [] },
+        { "path": "src/orders/checkoutFlow.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderTotals.ts", "matchedTerms": [] }
+      ],
+      "followUp": {
+        "id": "rejected-second-factor",
+        "question": "Decide whether requiresSecondFactor returns true or false for a rejected AuthResult and explain why.",
+        "requiredPaths": ["src/auth/authService.ts", "src/auth/authTypes.ts"],
+        "answerAssertions": [{ "id": "decision", "patterns": ["requiresSecondFactor", "false", "rejected", "requiresMfa"] }]
+      }
+    },
+    {
+      "id": "login-mfa-consumer",
+      "query": "LoginForm submit authenticate requiresMfa",
+      "question": "Describe the LoginForm submit flow after authentication, including the MFA, authenticated, and rejected outcomes.",
+      "requiredPaths": ["src/ui/LoginForm.tsx", "src/auth/authService.ts"],
+      "answerAssertions": [
+        { "id": "authentication-call", "patterns": ["authenticate", "credentials"] },
+        { "id": "mfa-branch", "patterns": ["requiresMfa", "onMfaRequired", "challengeId"] },
+        { "id": "authenticated-branch", "patterns": ["authenticated", "onAuthenticated", "user.id"] },
+        { "id": "rejected-branch", "patterns": ["error"] }
+      ],
+      "candidateOrder": [
+        { "path": "src/ui/LoginForm.test.tsx", "matchedTerms": ["LoginForm"] },
+        { "path": "docs/testing.md", "matchedTerms": ["authentication"] },
+        { "path": "src/auth/authTypes.ts", "matchedTerms": ["requiresMfa"] },
+        { "path": "src/auth/authSession.ts", "matchedTerms": ["auth"] },
+        { "path": "src/ui/LoginForm.tsx", "matchedTerms": ["LoginForm", "submit", "authenticate", "requiresMfa"] },
+        { "path": "docs/domain-overview.md", "matchedTerms": ["login", "authentication"] },
+        { "path": "src/config/featureFlags.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderReceipt.test.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderHistory.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderTotals.ts", "matchedTerms": [] },
+        { "path": "src/auth/authService.test.ts", "matchedTerms": ["authService"] },
+        { "path": "src/config/featureFlagAdmin.ts", "matchedTerms": [] },
+        { "path": "src/auth/authService.ts", "matchedTerms": ["authenticate"] },
+        { "path": "src/orders/checkoutFlow.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderReceipt.ts", "matchedTerms": [] }
+      ],
+      "followUp": {
+        "id": "mfa-callback-decision",
+        "question": "If authenticate returns an MFA-required result, decide which callback receives which value and whether the authenticated or rejected branches continue.",
+        "requiredPaths": ["src/ui/LoginForm.tsx"],
+        "answerAssertions": [
+          { "id": "mfa-callback", "patterns": ["onMfaRequired", "challengeId"] },
+          { "id": "branch-stop", "patterns": ["return", "(?:onAuthenticated|authenticated branch)", "(?:not|does not|isn't|is not|never|neither[\\s\\S]{0,300}\\bnor\\b)"] }
+        ]
+      }
+    },
+    {
+      "id": "order-receipt-total",
+      "query": "format order receipt totalCents currency",
+      "question": "Explain how order totals are calculated and bounded, then how formatOrderReceipt turns those totals into its item and total labels.",
+      "requiredPaths": ["src/orders/orderReceipt.ts", "src/orders/orderTotals.ts"],
+      "answerAssertions": [
+        { "id": "totals", "patterns": ["quantity", "unitPriceCents", "subtotalCents", "totalCents"] },
+        { "id": "discount-bound", "patterns": ["discount", "(?:0|zero)", "subtotal"] },
+        { "id": "receipt-labels", "patterns": ["itemLabel", "totalLabel", "BRL"] }
+      ],
+      "candidateOrder": [
+        { "path": "src/orders/orderReceipt.test.ts", "matchedTerms": ["receipt"] },
+        { "path": "docs/domain-overview.md", "matchedTerms": ["order", "receipt", "total"] },
+        { "path": "src/orders/orderHistory.ts", "matchedTerms": ["order"] },
+        { "path": "src/orders/orderReceipt.ts", "matchedTerms": ["format", "receipt", "totalCents", "currency"] },
+        { "path": "src/orders/checkoutFlow.ts", "matchedTerms": ["totalCents"] },
+        { "path": "docs/testing.md", "matchedTerms": ["receipt"] },
+        { "path": "src/config/featureFlagAdmin.ts", "matchedTerms": [] },
+        { "path": "src/ui/LoginForm.test.tsx", "matchedTerms": [] },
+        { "path": "src/auth/authService.test.ts", "matchedTerms": [] },
+        { "path": "src/auth/authSession.ts", "matchedTerms": [] },
+        { "path": "src/config/featureFlags.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderTotals.ts", "matchedTerms": ["order", "totalCents"] },
+        { "path": "src/ui/LoginForm.tsx", "matchedTerms": [] },
+        { "path": "src/auth/authTypes.ts", "matchedTerms": [] },
+        { "path": "src/auth/authService.ts", "matchedTerms": [] }
+      ],
+      "followUp": {
+        "id": "oversized-discount-receipt",
+        "question": "Decide what total is formatted when discountCents exceeds the subtotal and identify the receipt field and currency used for that value.",
+        "requiredPaths": ["src/orders/orderReceipt.ts", "src/orders/orderTotals.ts"],
+        "answerAssertions": [{ "id": "bounded-total", "patterns": ["(?:0|zero)", "totalCents", "totalLabel", "BRL"] }]
+      }
+    },
+    {
+      "id": "checkout-rollout-flag",
+      "query": "checkout regionalShipping feature flag rollout enabled",
+      "question": "Explain exactly when checkout selects regional shipping and how the regionalShipping flag configuration affects that decision.",
+      "requiredPaths": ["src/config/featureFlags.ts", "src/orders/checkoutFlow.ts"],
+      "answerAssertions": [
+        { "id": "flag-rule", "patterns": ["regionalShipping", "enabled", "100"] },
+        { "id": "rollout-check", "patterns": ["customerBucket", "rolloutPercentage"] },
+        { "id": "shipping-mode", "patterns": ["regional", "standard"] }
+      ],
+      "candidateOrder": [
+        { "path": "src/config/featureFlagAdmin.ts", "matchedTerms": ["feature", "flag"] },
+        { "path": "docs/domain-overview.md", "matchedTerms": ["checkout", "feature", "flag"] },
+        { "path": "src/orders/orderHistory.ts", "matchedTerms": [] },
+        { "path": "docs/testing.md", "matchedTerms": ["checkout", "feature-flag"] },
+        { "path": "src/orders/orderReceipt.ts", "matchedTerms": [] },
+        { "path": "src/auth/authSession.ts", "matchedTerms": [] },
+        { "path": "src/ui/LoginForm.test.tsx", "matchedTerms": [] },
+        { "path": "src/config/featureFlags.ts", "matchedTerms": ["regionalShipping", "flag", "rollout", "enabled"] },
+        { "path": "src/orders/orderReceipt.test.ts", "matchedTerms": [] },
+        { "path": "src/auth/authService.test.ts", "matchedTerms": [] },
+        { "path": "src/auth/authTypes.ts", "matchedTerms": [] },
+        { "path": "src/orders/orderTotals.ts", "matchedTerms": [] },
+        { "path": "src/auth/authService.ts", "matchedTerms": [] },
+        { "path": "src/orders/checkoutFlow.ts", "matchedTerms": ["checkout", "regionalShipping"] },
+        { "path": "src/ui/LoginForm.tsx", "matchedTerms": [] }
+      ],
+      "followUp": {
+        "id": "regional-shipping-boundary",
+        "question": "Decide the shipping mode when regionalShipping is enabled at 100 percent and the customer bucket is 100, and contrast it with bucket 99.",
+        "requiredPaths": ["src/config/featureFlags.ts", "src/orders/checkoutFlow.ts"],
+        "answerAssertions": [{ "id": "boundary", "patterns": ["100", "99", "standard", "regional", "(?:less than|<)"] }]
+      }
+    }
+  ]
+}

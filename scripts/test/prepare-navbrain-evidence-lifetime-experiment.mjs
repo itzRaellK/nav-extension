@@ -15,8 +15,14 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const { prepareNavBrainEvidenceCase } = require(
+const {
+  formatNavBrainEvidenceContext,
+  prepareNavBrainEvidenceCase,
+} = require(
   "../../out/test/navBrainEvidenceAcquisitionHarness.js",
+);
+const { getSnippet } = require(
+  "../../out/core/navBrain/navBrainText.js",
 );
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const fixtureRoot = path.join(
@@ -26,28 +32,33 @@ const fixtureRoot = path.join(
   "fixtures",
   "navbrain-discovery",
 );
+const sparseMatrix = process.argv.includes("--matrix-sparse");
 const sourceWorkspace = path.join(fixtureRoot, "workspace");
+const sparseDistractorRoot = path.join(fixtureRoot, "matrix-distractors");
 const artifactRoot = path.join(
   repository,
   "artifacts",
   "navbrain-discovery",
-  "evidence-lifetime-v2",
+  sparseMatrix ? "dense-sparse-matrix-v1" : "evidence-lifetime-v2",
 );
 const protocolBase = Object.freeze({
-  version: "navbrain-evidence-lifetime-v2",
-  evaluatorRevision: 5,
-  checkpointRevision: 5,
-  evidenceRegime: "dense",
+  version: sparseMatrix
+    ? "navbrain-dense-sparse-matrix-v1"
+    : "navbrain-evidence-lifetime-v2",
+  evaluatorRevision: sparseMatrix ? 1 : 5,
+  checkpointRevision: sparseMatrix ? 6 : 5,
+  evidenceRegime: sparseMatrix ? "sparse" : "dense",
   maxOutputTokens: 4_096,
   callTimeoutMs: 120_000,
   attemptDeadlineMs: 480_000,
   maxProviderCalls: 9,
   maxAcquisitionCalls: 3,
   maxBranchCalls: 3,
-  maxCandidateReads: 5,
+  maxCandidateReads: sparseMatrix ? 3 : 5,
   maxCharsPerSnippet: 1_400,
   minimumMedianFollowUpInputReduction: 0.2,
 });
+const maximumMedianAcquisitionRatio = sparseMatrix ? 0.2 : 1;
 const targets = Object.freeze({
   deepseek: Object.freeze({
     provider: "deepseek",
@@ -66,6 +77,41 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const canonicalHash = (value) => hash(JSON.stringify(value));
 
 async function loadFixtures() {
+  if (sparseMatrix) {
+    const [matrix, sourceFiles, distractorFiles] = await Promise.all([
+      readFile(
+        path.join(fixtureRoot, "dense-sparse-matrix.json"),
+        "utf8",
+      ).then(JSON.parse),
+      readFiles(sourceWorkspace),
+      readFiles(sparseDistractorRoot),
+    ]);
+    const definition = {
+      schemaVersion: 2,
+      maxResults: matrix.candidateCount,
+      maxCharsPerSnippet: matrix.maxCharsPerSnippet,
+      cases: matrix.cases.map((item) => ({
+        id: item.id,
+        query: item.query,
+        question: item.question,
+        requiredPaths: item.requiredPaths,
+        answerAssertions: item.answerAssertions,
+      })),
+    };
+    const lifetime = {
+      ...matrix,
+      cases: matrix.cases.map((item) => ({
+        caseId: item.id,
+        candidateOrder: item.candidateOrder,
+        followUp: item.followUp,
+      })),
+    };
+    return {
+      definition,
+      lifetime,
+      files: { ...sourceFiles, ...distractorFiles },
+    };
+  }
   const [definition, lifetime, files] = await Promise.all([
     readFile(path.join(fixtureRoot, "cases.json"), "utf8").then(JSON.parse),
     readFile(path.join(fixtureRoot, "lifetime-cases.json"), "utf8").then(JSON.parse),
@@ -74,16 +120,75 @@ async function loadFixtures() {
   return { definition, lifetime, files };
 }
 
+function prepareEvidenceCase(definition, lifetime, files, caseId) {
+  if (!sparseMatrix) {
+    return prepareNavBrainEvidenceCase(
+      definition,
+      files,
+      caseId,
+      "locators",
+    );
+  }
+  const definitionCase = definition.cases.find((item) => item.id === caseId);
+  const lifetimeCase = lifetime.cases.find((item) => item.caseId === caseId);
+  if (!definitionCase || !lifetimeCase) {
+    throw new Error(`Unknown sparse matrix case: ${caseId}.`);
+  }
+  const candidates = lifetimeCase.candidateOrder.map((candidate, index) => {
+    const content = files[candidate.path];
+    if (typeof content !== "string") {
+      throw new Error(`${caseId}: missing candidate source ${candidate.path}.`);
+    }
+    return {
+      rank: index + 1,
+      relativePath: candidate.path,
+      startLine: 1,
+      endLine: content.split(/\r?\n/).length,
+      sourceVersion: hash(content),
+      matchedTerms: [...candidate.matchedTerms],
+      content: getSnippet(content.trim(), definition.maxCharsPerSnippet),
+    };
+  });
+  const sourceSetFingerprint = canonicalHash(
+    candidates
+      .map(({ relativePath, sourceVersion }) => ({
+        relativePath,
+        sourceVersion,
+      }))
+      .sort((left, right) => left.relativePath.localeCompare(right.relativePath)),
+  );
+  return {
+    schemaVersion: 1,
+    caseId,
+    query: definitionCase.query,
+    question: definitionCase.question,
+    variant: "locators",
+    sourceSetFingerprint,
+    initialContext: formatNavBrainEvidenceContext({
+      variant: "locators",
+      query: definitionCase.query,
+      sourceSetFingerprint,
+      candidates,
+    }),
+    candidates,
+    requiredPaths: [...definitionCase.requiredPaths],
+    answerAssertions: definitionCase.answerAssertions.map((assertion) => ({
+      id: assertion.id,
+      patterns: [...assertion.patterns],
+    })),
+  };
+}
+
 async function validateFixtures() {
   const { definition, lifetime, files } = await loadFixtures();
   assertLifetimeFixture(definition, lifetime);
   const reports = [];
   for (const item of lifetime.cases) {
-    const prepared = prepareNavBrainEvidenceCase(
+    const prepared = prepareEvidenceCase(
       definition,
+      lifetime,
       files,
       item.caseId,
-      "locators",
     );
     const candidatePaths = new Set(
       prepared.candidates.map((candidate) => candidate.relativePath),
@@ -100,6 +205,13 @@ async function validateFixtures() {
       caseId: item.caseId,
       candidateCount: prepared.candidates.length,
       acquisitionRequiredPathCount: prepared.requiredPaths.length,
+      acquisitionRatio: prepared.requiredPaths.length /
+        prepared.candidates.length,
+      requiredRanks: prepared.candidates
+        .filter((candidate) => prepared.requiredPaths.includes(
+          candidate.relativePath,
+        ))
+        .map((candidate) => candidate.rank),
       followUpRequiredPathCount: item.followUp.requiredPaths.length,
       initialContextChars: prepared.initialContext.length,
     });
@@ -184,11 +296,11 @@ async function prepareAttempt(options) {
   if (!lifetimeCase) {
     throw new Error(`Unknown lifetime case: ${caseId}.`);
   }
-  const prepared = prepareNavBrainEvidenceCase(
+  const prepared = prepareEvidenceCase(
     definition,
+    lifetime,
     files,
     caseId,
-    "locators",
   );
   const taskOrder = orderFor(
     lifetime.cases.map((item) => item.caseId),
@@ -208,11 +320,20 @@ async function prepareAttempt(options) {
   const workspace = path.join(parent, "workspace");
   await mkdir(parent, { recursive: true });
   await cp(sourceWorkspace, workspace, { recursive: true, errorOnExist: true });
+  if (sparseMatrix) {
+    await cp(sparseDistractorRoot, workspace, { recursive: true });
+  }
   const baselineHashes = await fileHashes(workspace);
   const contextFile = "initial-context.txt";
   const candidates = prepared.candidates.map(({ content: _content, ...candidate }) =>
     candidate
   );
+  const fullSnippetContext = formatNavBrainEvidenceContext({
+    variant: "full-snippets",
+    query: prepared.query,
+    sourceSetFingerprint: prepared.sourceSetFingerprint,
+    candidates: prepared.candidates,
+  });
   const manifest = {
     schemaVersion: 1,
     protocolVersion: runtime.version,
@@ -244,6 +365,16 @@ async function prepareAttempt(options) {
     expectedFileSet: Object.keys(baselineHashes).sort(),
     sourceSetFingerprint: prepared.sourceSetFingerprint,
     candidates,
+    selectionBaseline: {
+      candidateCount: prepared.candidates.length,
+      materialSourceCount: prepared.requiredPaths.length,
+      locatorChars: prepared.initialContext.length,
+      fullSnippetChars: fullSnippetContext.length,
+      initialCharacterReduction: reduction(
+        fullSnippetContext.length,
+        prepared.initialContext.length,
+      ),
+    },
     context: {
       file: contextFile,
       chars: prepared.initialContext.length,
@@ -336,6 +467,13 @@ async function summarizeBatch(batchArgument) {
       caseId: manifest.case.id,
       repetition: manifest.repetition,
       branchOrder: manifest.order.branchOrder,
+      selectivity: {
+        ...summary.result?.checkpoint?.selectivity,
+        fullSnippetChars: manifest.selectionBaseline?.fullSnippetChars,
+        locatorChars: manifest.selectionBaseline?.locatorChars,
+        initialCharacterReduction:
+          manifest.selectionBaseline?.initialCharacterReduction,
+      },
       inputTokens: acquisitionTokens !== undefined &&
           rawTokens !== undefined && compactTokens !== undefined
         ? {
@@ -422,6 +560,16 @@ async function summarizeBatch(batchArgument) {
   const charReductions = pairs.map((pair) =>
     pair.requestChars.followUpReduction
   );
+  const acquisitionRatios = pairs.flatMap((pair) =>
+    typeof pair.selectivity.acquisitionRatio === "number"
+      ? [pair.selectivity.acquisitionRatio]
+      : []
+  );
+  const initialCharacterReductions = pairs.flatMap((pair) =>
+    typeof pair.selectivity.initialCharacterReduction === "number"
+      ? [pair.selectivity.initialCharacterReduction]
+      : []
+  );
   const complete = attempts.length === expectedCells &&
     completed.length === expectedCells;
   const qualityGate = rawPasses >= 11 && checkpointPasses >= 11 &&
@@ -434,6 +582,9 @@ async function summarizeBatch(batchArgument) {
     provenance: provenanceClean,
     readAndRecoveryDiscipline: disciplineClean,
     tokenCoverage: tokenCoverageComplete,
+    sparseSelectivity: !sparseMatrix ||
+      (acquisitionRatios.length === expectedCells &&
+        median(acquisitionRatios) <= maximumMedianAcquisitionRatio),
     netFollowUpInputReduction: tokenCoverageComplete &&
       median(tokenReductions) >= protocolBase.minimumMedianFollowUpInputReduction,
   };
@@ -466,6 +617,13 @@ async function summarizeBatch(batchArgument) {
       medianFollowUpRequestCharacterReduction: pairs.length === expectedCells
         ? median(charReductions)
         : "incomplete",
+      medianAcquisitionRatio: acquisitionRatios.length === expectedCells
+        ? median(acquisitionRatios)
+        : "incomplete",
+      medianInitialCharacterReduction:
+        initialCharacterReductions.length === expectedCells
+          ? median(initialCharacterReductions)
+          : "incomplete",
       pairs,
     },
     gates,
@@ -473,6 +631,9 @@ async function summarizeBatch(batchArgument) {
       quality: "Raw replay and checkpoint must each pass >= 11/12 and >= 2/3 per task; checkpoint passes must be no fewer than raw replay passes.",
       provenance: "Acquisition and both follow-up branches must cite every required current source without unsupported or stale citations.",
       discipline: "Acquisition cannot reread or request invalid candidates; checkpoint recovery cannot repeat, exceed or escape supported current references.",
+      selectivity: sparseMatrix
+        ? "All cells expose exactly 15 candidates, acquire at most three, and the median acquired-candidate ratio must be <= 20%."
+        : "The dense v2 control reports selectivity but does not gate it.",
       netCost: "All 12 pairs need provider usage and median checkpoint-plus-recovery follow-up input must be at least 20% below raw replay.",
       endToEnd: "Acquisition-inclusive reduction is reported separately and is not substituted for the isolated retention gate.",
     },
@@ -517,7 +678,7 @@ async function validatePrepared(argument) {
   ) {
     throw new Error("Evaluator manifest belongs to another lifetime case.");
   }
-  const { definition, lifetime } = await loadFixtures();
+  const { definition, lifetime, files } = await loadFixtures();
   assertLifetimeFixture(definition, lifetime);
   const expectedOrder = lifetime.branchOrders[manifest.repetition - 1];
   if (canonicalHash(expectedOrder) !== canonicalHash(manifest.order.branchOrder)) {
@@ -535,6 +696,55 @@ async function validatePrepared(argument) {
   if (canonicalHash(actualHashes) !== canonicalHash(manifest.baselineHashes)) {
     throw new Error("Prepared workspace differs from its baseline hashes.");
   }
+  if (
+    manifest.fixtureHash !== canonicalHash({
+      definition,
+      lifetime,
+      baselineHashes: actualHashes,
+    })
+  ) {
+    throw new Error("Prepared fixture hash differs from the frozen inputs.");
+  }
+  const expectedPrepared = prepareEvidenceCase(
+    definition,
+    lifetime,
+    files,
+    manifest.case.id,
+  );
+  const expectedCandidates = expectedPrepared.candidates.map(
+    ({ content: _content, ...candidate }) => candidate,
+  );
+  if (
+    canonicalHash(expectedCandidates) !== canonicalHash(manifest.candidates) ||
+    expectedPrepared.sourceSetFingerprint !== manifest.sourceSetFingerprint ||
+    expectedPrepared.initialContext !== context.toString("utf8")
+  ) {
+    throw new Error("Prepared candidates or context differ from the frozen case.");
+  }
+  if (sparseMatrix) {
+    const fullSnippetContext = formatNavBrainEvidenceContext({
+      variant: "full-snippets",
+      query: expectedPrepared.query,
+      sourceSetFingerprint: expectedPrepared.sourceSetFingerprint,
+      candidates: expectedPrepared.candidates,
+    });
+    const expectedSelectionBaseline = {
+      candidateCount: expectedPrepared.candidates.length,
+      materialSourceCount: expectedPrepared.requiredPaths.length,
+      locatorChars: expectedPrepared.initialContext.length,
+      fullSnippetChars: fullSnippetContext.length,
+      initialCharacterReduction: reduction(
+        fullSnippetContext.length,
+        expectedPrepared.initialContext.length,
+      ),
+    };
+    if (
+      canonicalHash(expectedSelectionBaseline) !==
+        canonicalHash(manifest.selectionBaseline)
+    ) {
+      throw new Error("Sparse selection baseline differs from frozen evidence.");
+    }
+  }
   return manifest;
 }
 
@@ -546,7 +756,9 @@ function assertLifetimeFixture(definition, lifetime) {
     lifetime.evidenceRegime !== protocolBase.evidenceRegime ||
     lifetime.branchOrders.length !== 3
   ) {
-    throw new Error("Lifetime fixture does not match the v2 dense protocol.");
+    throw new Error(
+      `Lifetime fixture does not match ${protocolBase.version}.`,
+    );
   }
   const acquisitionIds = definition.cases.map((item) => item.id).sort();
   const lifetimeIds = lifetime.cases.map((item) => item.caseId).sort();
@@ -569,6 +781,41 @@ function assertLifetimeFixture(definition, lifetime) {
     }
     if (!(item.followUp.answerAssertions?.length > 0)) {
       throw new Error(`${item.caseId}: follow-up assertions are empty.`);
+    }
+    if (sparseMatrix) {
+      if (lifetime.checkpointRevision !== protocolBase.checkpointRevision) {
+        throw new Error("Sparse checkpoint revision differs from the protocol.");
+      }
+      const paths = item.candidateOrder?.map((candidate) => candidate.path) ?? [];
+      if (
+        paths.length !== lifetime.candidateCount ||
+        new Set(paths).size !== lifetime.candidateCount
+      ) {
+        throw new Error(
+          `${item.caseId}: sparse regime requires ${lifetime.candidateCount} unique candidates.`,
+        );
+      }
+      if (
+        acquisitionPaths.size < 1 ||
+        acquisitionPaths.size > protocolBase.maxCandidateReads
+      ) {
+        throw new Error(
+          `${item.caseId}: sparse regime requires 1-${protocolBase.maxCandidateReads} material sources.`,
+        );
+      }
+      if (![...acquisitionPaths].every((value) => paths.includes(value))) {
+        throw new Error(
+          `${item.caseId}: required evidence is absent from sparse candidates.`,
+        );
+      }
+      const requiredRanks = [...acquisitionPaths].map((value) =>
+        paths.indexOf(value) + 1
+      );
+      if (requiredRanks.every((rank) => rank <= acquisitionPaths.size)) {
+        throw new Error(
+          `${item.caseId}: material evidence must not collapse to a trivial top-k prefix.`,
+        );
+      }
     }
   }
 }
@@ -751,23 +998,26 @@ function usage() {
   ].join("\n"));
 }
 
-const command = process.argv[2];
+const positionalArguments = process.argv
+  .slice(2)
+  .filter((argument) => argument !== "--matrix-sparse");
+const command = positionalArguments[0];
 if (command === "validate-fixtures") {
   await validateFixtures();
 } else if (command === "prepare") {
   await prepare(
-    process.argv[3],
-    process.argv[4],
-    process.argv[5],
-    process.argv[6],
+    positionalArguments[1],
+    positionalArguments[2],
+    positionalArguments[3],
+    positionalArguments[4],
   );
 } else if (command === "prepare-batch") {
-  await prepareBatch(process.argv[3], process.argv[4]);
+  await prepareBatch(positionalArguments[1], positionalArguments[2]);
 } else if (command === "validate-prepared") {
-  const manifest = await validatePrepared(process.argv[3]);
+  const manifest = await validatePrepared(positionalArguments[1]);
   console.log(json({ passed: true, attemptId: manifest.attemptId }));
 } else if (command === "summarize") {
-  await summarizeBatch(process.argv[3]);
+  await summarizeBatch(positionalArguments[1]);
 } else {
   usage();
   if (command) process.exitCode = 1;

@@ -12,6 +12,7 @@ const listOnly = process.argv.includes("--list");
 const startPort = integerOption("--start-port", 9_340);
 const explicitCallCap = integerOption("--max-provider-calls", undefined);
 const maxNewCells = integerOption("--max-cells", undefined);
+const calibration = process.argv.includes("--calibration");
 const continueOnCellFailure = process.argv.includes(
   "--continue-on-cell-failure",
 );
@@ -39,17 +40,21 @@ const extensionTestsPath = path.join(
 if (!batchId) {
   throw new Error(
     "Usage: run-navbrain-evidence-batch <batch-id> [--list] " +
-      "[--protocol=evidence-v1|evidence-lifetime-v2|decision-state-forced-gap-v1] " +
+      "[--protocol=evidence-v1|evidence-lifetime-v2|dense-sparse-matrix-v1|decision-state-forced-gap-v1] " +
       "[--start-port=9340] [--max-provider-calls=72] [--max-cells=1] " +
-      "[--continue-on-cell-failure]",
+      "[--calibration] [--continue-on-cell-failure]",
   );
 }
 
 const attempts = await discoverAttempts(batchId);
-if (attempts.length !== protocolConfig.expectedCells) {
+const expectedCells = calibration ? 1 : protocolConfig.expectedCells;
+if (calibration && !batchId.startsWith("calibration-")) {
+  throw new Error("--calibration requires a batch ID beginning with calibration-.");
+}
+if (attempts.length !== expectedCells) {
   throw new Error(
     `Batch ${batchId} has ${attempts.length} prepared cells; ` +
-      `expected ${protocolConfig.expectedCells}.`,
+      `expected ${expectedCells}.`,
   );
 }
 const targets = [...new Set(attempts.map(({ manifest }) => manifest.targetId))];
@@ -81,6 +86,7 @@ console.log(JSON.stringify({
   callCap,
   maxNewCells: maxNewCells ?? "all",
   continueOnCellFailure,
+  calibration,
 }, null, 2));
 
 await access(extensionTestsPath);
@@ -189,9 +195,22 @@ if (completedCells < attempts.length) {
   process.exit(0);
 }
 
+if (calibration) {
+  console.log(JSON.stringify({
+    event: "calibration.finished",
+    protocol,
+    batchId,
+    targetId: targets[0],
+    completedCells,
+    observedProviderCalls,
+    callCap,
+  }));
+  process.exit(0);
+}
+
 const aggregation = spawnSync(
   process.execPath,
-  [preparer, "summarize", batchId],
+  [preparer, "summarize", batchId, ...(protocolConfig.preparerArgs ?? [])],
   { cwd: repository, encoding: "utf8", windowsHide: true },
 );
 if (aggregation.stdout) {
@@ -253,7 +272,12 @@ async function discoverAttempts(expectedBatchId) {
 function validatePrepared(parent) {
   const validation = spawnSync(
     process.execPath,
-    [preparer, "validate-prepared", parent],
+    [
+      preparer,
+      "validate-prepared",
+      parent,
+      ...(protocolConfig.preparerArgs ?? []),
+    ],
     { cwd: repository, encoding: "utf8", windowsHide: true },
   );
   if (validation.status !== 0) {
@@ -535,6 +559,15 @@ function resolveProtocolConfig(value) {
       expectedCells: 12,
     };
   }
+  if (value === "dense-sparse-matrix-v1") {
+    return {
+      artifactDirectory: "dense-sparse-matrix-v1",
+      preparer: "prepare-navbrain-evidence-lifetime-experiment.mjs",
+      preparerArgs: ["--matrix-sparse"],
+      extensionTest: "navBrainEvidenceLifetime.live.js",
+      expectedCells: 12,
+    };
+  }
   if (value === "decision-state-forced-gap-v1") {
     return {
       artifactDirectory: "decision-state-forced-gap-v1",
@@ -544,7 +577,7 @@ function resolveProtocolConfig(value) {
     };
   }
   throw new Error(
-    "--protocol must be evidence-v1, evidence-lifetime-v2 or decision-state-forced-gap-v1.",
+    "--protocol must be evidence-v1, evidence-lifetime-v2, dense-sparse-matrix-v1 or decision-state-forced-gap-v1.",
   );
 }
 

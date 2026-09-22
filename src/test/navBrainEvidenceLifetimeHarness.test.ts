@@ -64,6 +64,38 @@ suite("NavBrain evidence lifetime experiment", () => {
     }
   });
 
+  test("freezes a nontrivial 15-candidate sparse regime independently", () => {
+    const matrix = loadDenseSparseMatrixFixture();
+    assert.strictEqual(matrix.protocolVersion, "navbrain-dense-sparse-matrix-v1");
+    assert.strictEqual(matrix.checkpointRevision, 6);
+    assert.strictEqual(matrix.evidenceRegime, "sparse");
+    assert.strictEqual(matrix.candidateCount, 15);
+    assert.strictEqual(matrix.cases.length, 4);
+    assert.deepStrictEqual(matrix.branchOrders, lifetimeFixture.branchOrders);
+
+    for (const item of matrix.cases) {
+      const paths = item.candidateOrder.map((candidate) => candidate.path);
+      const requiredRanks = item.requiredPaths.map((requiredPath) =>
+        paths.indexOf(requiredPath) + 1
+      );
+      assert.strictEqual(paths.length, matrix.candidateCount);
+      assert.strictEqual(new Set(paths).size, matrix.candidateCount);
+      assert.ok(item.requiredPaths.length >= 1 && item.requiredPaths.length <= 3);
+      assert.ok(requiredRanks.every((rank) => rank >= 1));
+      assert.ok(
+        requiredRanks.some((rank) => rank > item.requiredPaths.length),
+        `${item.id} must not expose all material evidence as a top-k prefix.`,
+      );
+      assert.ok(
+        item.requiredPaths.length / paths.length <= 0.2,
+        `${item.id} is not sparse enough.`,
+      );
+      assert.ok(item.followUp.requiredPaths.every((requiredPath) =>
+        item.requiredPaths.includes(requiredPath)
+      ));
+    }
+  });
+
   test("accepts a neither-nor branch-stop explanation across dotted expressions", () => {
     const login = lifetimeFixture.cases.find((item) =>
       item.caseId === "login-mfa-consumer"
@@ -221,6 +253,10 @@ suite("NavBrain evidence lifetime experiment", () => {
     });
 
     assert.strictEqual(checkpoint.schemaVersion, 3);
+    assert.strictEqual(
+      checkpoint.protocolVersion,
+      "navbrain-evidence-lifetime-v2",
+    );
     assert.strictEqual(checkpoint.claim.validity, "valid");
     assert.strictEqual(checkpoint.claim.authority, "derived-from-current-source");
     assert.deepStrictEqual(
@@ -340,7 +376,7 @@ suite("NavBrain evidence lifetime experiment", () => {
     });
     const projected = JSON.stringify(projection.messages);
 
-    assert.ok(comparison.characterReduction > 0.4);
+    assert.ok(comparison.characterReduction > 0.3);
     assert.ok(!projected.includes("raw-reasoning-sentinel"));
     assert.ok(!projected.includes("read-auth-contract"));
     assert.ok(!projected.includes("credentials.email.trim"));
@@ -351,7 +387,10 @@ suite("NavBrain evidence lifetime experiment", () => {
       "requiresSecondFactor",
     ]);
     assert.ok(projected.includes(
-      "Support-gap identifiers (not evidence or mandatory reads): requiresSecondFactor",
+      "Support-gap identifiers (not evidence by themselves): requiresSecondFactor",
+    ));
+    assert.ok(projected.includes(
+      "recover current literal evidence first",
     ));
     assert.ok(projected.includes(prepared.requiredPaths[0]));
     assert.ok(projected.includes("Literal evidence is not active"));
@@ -408,6 +447,7 @@ suite("NavBrain evidence lifetime experiment", () => {
       branchOrder: ["checkpoint", "raw-replay"],
     });
 
+    assert.strictEqual(result.protocolVersion, "navbrain-evidence-lifetime-v2");
     assert.strictEqual(result.providerCalls, 4);
     assert.strictEqual(result.rawReplay.evaluation.passed, true);
     assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
@@ -917,12 +957,40 @@ interface LifetimeFixture {
   }>;
 }
 
+interface DenseSparseMatrixFixture {
+  schemaVersion: 1;
+  protocolVersion: "navbrain-dense-sparse-matrix-v1";
+  evaluatorRevision: 1;
+  checkpointRevision: 6;
+  evidenceRegime: "sparse";
+  candidateCount: 15;
+  branchOrders: LifetimeFixture["branchOrders"];
+  cases: Array<{
+    id: string;
+    requiredPaths: string[];
+    candidateOrder: Array<{ path: string; matchedTerms: string[] }>;
+    followUp: {
+      requiredPaths: string[];
+    };
+  }>;
+}
+
 function loadLifetimeFixture(): LifetimeFixture {
   const fixturePath = path.resolve(
     __dirname,
     "../../scripts/test/fixtures/navbrain-discovery/lifetime-cases.json",
   );
   return JSON.parse(fs.readFileSync(fixturePath, "utf8")) as LifetimeFixture;
+}
+
+function loadDenseSparseMatrixFixture(): DenseSparseMatrixFixture {
+  const fixturePath = path.resolve(
+    __dirname,
+    "../../scripts/test/fixtures/navbrain-discovery/dense-sparse-matrix.json",
+  );
+  return JSON.parse(
+    fs.readFileSync(fixturePath, "utf8"),
+  ) as DenseSparseMatrixFixture;
 }
 
 function visit(

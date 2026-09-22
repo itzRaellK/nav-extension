@@ -10,6 +10,7 @@ import {
 
 export interface NavBrainWorkingSetNode {
   node: NavBrainRetentionNode;
+  leases: NavBrainRetentionLease[];
   leaseKeys: string[];
   consumerKeys: string[];
   reasons: NavBrainRetentionReason[];
@@ -54,6 +55,7 @@ export function buildNavBrainWorkingSet(
       const leases = leasesByNode.get(nodeId) ?? [];
       return [nodeId, {
         node: { ...retention.nodes[nodeId] },
+        leases: leases.map((lease) => ({ ...lease })),
         leaseKeys: leases.map(retentionLeaseKey),
         consumerKeys: unique(leases.map((lease) =>
           retentionConsumerKey(lease.consumerType, lease.consumerId)

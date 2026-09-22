@@ -18,6 +18,11 @@ import { detectNavBrainLexicalGapSignals } from "./navBrainDecisionStateHarness"
 
 export const NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL =
   "navbrain-evidence-lifetime-v2" as const;
+export const NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL =
+  "navbrain-dense-sparse-matrix-v1" as const;
+export type NavBrainEvidenceLifetimeProtocol =
+  | typeof NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL
+  | typeof NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL;
 export const NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME =
   "evidence.recoverSources" as const;
 const MAX_CHECKPOINT_SUPPORT_SUMMARY_CHARS = 240;
@@ -40,7 +45,7 @@ export interface NavBrainEvidenceCheckpointObservation {
 
 export interface NavBrainEvidenceCheckpoint {
   schemaVersion: 3;
-  protocolVersion: typeof NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL;
+  protocolVersion: NavBrainEvidenceLifetimeProtocol;
   closedDecisionId: string;
   sourceSetFingerprint: string;
   claim: {
@@ -133,7 +138,7 @@ export interface NavBrainEvidenceLifetimeEvaluation {
 }
 
 export interface NavBrainEvidenceLifetimeForkResult {
-  protocolVersion: typeof NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL;
+  protocolVersion: NavBrainEvidenceLifetimeProtocol;
   phaseOne: {
     run: NavBrainEvidenceRunResult;
     evaluation: NavBrainEvidenceEvaluation;
@@ -151,6 +156,7 @@ export function createNavBrainEvidenceCheckpoint(options: {
   run: NavBrainEvidenceRunResult;
   evaluation: NavBrainEvidenceEvaluation;
   closedDecisionId: string;
+  protocolVersion?: NavBrainEvidenceLifetimeProtocol;
 }): NavBrainEvidenceCheckpoint {
   if (
     options.run.status !== "completed" ||
@@ -215,7 +221,8 @@ export function createNavBrainEvidenceCheckpoint(options: {
 
   return {
     schemaVersion: 3,
-    protocolVersion: NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
+    protocolVersion: options.protocolVersion ??
+      NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
     closedDecisionId: options.closedDecisionId,
     sourceSetFingerprint: options.prepared.sourceSetFingerprint,
     claim: {
@@ -238,6 +245,7 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
   provider: AIProvider;
   prepared: PreparedNavBrainEvidenceCase;
   followUp: NavBrainEvidenceLifetimeFollowUp;
+  protocolVersion?: NavBrainEvidenceLifetimeProtocol;
   branchOrder?: [NavBrainEvidenceLifetimeBranch, NavBrainEvidenceLifetimeBranch];
   maxAcquisitionCalls?: number;
   maxCandidateReads?: number;
@@ -273,6 +281,7 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
     run: phaseOneRun,
     evaluation: phaseOneEvaluation,
     closedDecisionId: `acquire-${options.prepared.caseId}`,
+    protocolVersion: options.protocolVersion,
   });
   const followUpPrompt = buildFollowUpPrompt(options.followUp);
   const rawReplayMessages: AIMessage[] = [
@@ -326,7 +335,8 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
   }
 
   return {
-    protocolVersion: NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
+    protocolVersion: options.protocolVersion ??
+      NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
     phaseOne: {
       run: phaseOneRun,
       evaluation: phaseOneEvaluation,
@@ -367,6 +377,7 @@ export function buildNavBrainEvidenceCheckpointProjection(options: {
         "The supported claim may guide the next decision, but recovery references are not literal source text.",
         "Support summaries are derived; cite every contributing reference.",
         `Use ${NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME} only for the smallest current reference needed to support a missing material fact or exact text; never fill gaps from model knowledge.`,
+        "If the answer will assert the behavior of a support-gap identifier, that gap is material: recover current literal evidence for the identifier before answering.",
         "Do not invent source contents or treat provider reasoning as evidence.",
         "Copy every evidence path exactly from the checkpoint reference; do not append line numbers to the path field.",
         "Return only the requested JSON and preserve every cited sourceVersion exactly.",
@@ -896,9 +907,9 @@ function formatCheckpointSupportGaps(identifiers: string[]): string {
   if (!identifiers.length) {
     return "Support-gap identifiers: none detected (not proof of sufficiency).";
   }
-  return `Support-gap identifiers (not evidence or mandatory reads): ${
+  return `Support-gap identifiers (not evidence by themselves): ${
     identifiers.join(", ")
-  }. Recover only if material.`;
+  }. If the answer will assert one of these identifiers' behavior, recover current literal evidence first.`;
 }
 
 function serializedMessageChars(messages: AIMessage[]): number {
