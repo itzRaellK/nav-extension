@@ -344,6 +344,7 @@ export function buildNavBrainDecisionForcedGapMessages(
         "Do not recover a contract that active support already satisfies.",
         "For a behavior gap, select the locator most likely to contain the named subject's implementation.",
         "After recovery, derive one explicit support from the returned observation, then propose the grounded outcome.",
+        "Outcome evidence must cite every current source used by outcome.supportIds, including active checkpoint support and recovered support.",
         "Never invent contents, identifiers, paths, versions or observation IDs.",
         "Return only the requested JSON after evidence is sufficient.",
       ].join(" "),
@@ -471,6 +472,7 @@ export async function runNavBrainDecisionForcedGap(options: {
       aggregate = reduceNavBrainDecision(aggregate, {
         type: "sufficiency_requested",
       });
+      assertOutcomeEvidenceCoverage(aggregate, proposal.outcome);
       aggregate = reduceNavBrainDecision(aggregate, {
         type: "outcome_proposed",
         outcome: {
@@ -510,6 +512,37 @@ export async function runNavBrainDecisionForcedGap(options: {
     startedAt,
     recoveries,
   });
+}
+
+function assertOutcomeEvidenceCoverage(
+  aggregate: NavBrainDecisionAggregate,
+  outcome: NavBrainDecisionForcedGapProposal["outcome"],
+): void {
+  const citedSources = new Set(
+    outcome.evidence.map((citation) =>
+      `${citation.path}\0${citation.sourceVersion}`
+    ),
+  );
+  for (const supportId of outcome.supportIds) {
+    const support = aggregate.supports[supportId];
+    if (!support) {
+      throw new Error(`Outcome names unknown support ${supportId}.`);
+    }
+    for (const observationId of support.observationIds) {
+      const observation = aggregate.observations[observationId];
+      if (!observation) {
+        throw new Error(
+          `Support ${supportId} names unknown observation ${observationId}.`,
+        );
+      }
+      if (!citedSources.has(`${observation.path}\0${observation.sourceVersion}`)) {
+        throw new Error(
+          `Outcome evidence does not cite current source ${observation.path} ` +
+          `for support ${supportId}.`,
+        );
+      }
+    }
+  }
 }
 
 export function evaluateNavBrainDecisionForcedGap(

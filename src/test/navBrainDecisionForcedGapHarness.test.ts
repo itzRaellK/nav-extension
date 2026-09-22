@@ -33,6 +33,7 @@ suite("NavBrain decision-state forced-gap protocol", () => {
     );
     assert.ok(serialized.includes("Do not recover a contract that active support already satisfies."));
     assert.ok(serialized.includes("For a behavior gap"));
+    assert.ok(serialized.includes("Outcome evidence must cite every current source"));
     assert.ok(!serialized.includes("requiredRecoveryReferenceIds"));
     assert.ok(!serialized.includes("rejected-second-factor-decision"));
   });
@@ -160,6 +161,33 @@ suite("NavBrain decision-state forced-gap protocol", () => {
       run.decision.gaps[prepared.gapPolicy.gapId].status,
       "open",
     );
+  });
+
+  test("rejects commitment when an outcome support lacks current-source evidence", async () => {
+    const prepared = preparedCase();
+    const provider = queuedProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "call-recover-service",
+          name: "evidence.recoverDecisionSource",
+          input: {
+            decisionId: prepared.decisionId,
+            gapId: prepared.gapPolicy.gapId,
+            referenceId: "ref-auth-service",
+          },
+        }],
+      },
+      {
+        content: terminalProposal(prepared, { omitTypesCitation: true }),
+      },
+    ]);
+
+    const run = await runNavBrainDecisionForcedGap({ provider, prepared });
+
+    assert.strictEqual(run.status, "invalid_answer");
+    assert.match(run.parseError ?? "", /does not cite current source src\/auth\/authTypes\.ts/);
+    assert.strictEqual(run.decision.decision.status, "sufficient");
   });
 
   test("rejects a second recovery under the frozen single-read policy", async () => {
@@ -310,7 +338,7 @@ function evaluatorFixture(): NavBrainDecisionForcedGapEvaluatorFixture {
 
 function terminalProposal(
   prepared: ReturnType<typeof preparedCase>,
-  options: { observationId?: string } = {},
+  options: { observationId?: string; omitTypesCitation?: boolean } = {},
 ): string {
   const sourceVersion = Object.fromEntries(
     prepared.references.map((reference) => [reference.id, reference.sourceVersion]),
@@ -337,7 +365,9 @@ function terminalProposal(
           sourceVersion: sourceVersion["ref-auth-service"],
           supports: "requiresSecondFactor returns result.requiresMfa.",
         },
-      ],
+      ].filter((citation) =>
+        !options.omitTypesCitation || citation.path !== "src/auth/authTypes.ts"
+      ),
       uncertainties: [],
     },
   });
