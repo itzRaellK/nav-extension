@@ -55,7 +55,6 @@ const protocolBase = Object.freeze({
   version: NAVBRAIN_DECISION_FORCED_GAP_PROTOCOL,
   evaluatorRevision: 1,
   repetitions: 3,
-  maxOutputTokens: 2_048,
   callTimeoutMs: 120_000,
   attemptDeadlineMs: 300_000,
   maxProviderCalls: 2,
@@ -66,11 +65,13 @@ const targets = Object.freeze({
     provider: "deepseek",
     model: "deepseek-v4-flash",
     expectedContextWindow: 64_000,
+    maxOutputTokens: 2_048,
     allowUnavailableProfile: true,
   }),
   zai: Object.freeze({
     provider: "openai",
     model: "glm-5.3-flash",
+    maxOutputTokens: 4_096,
   }),
 });
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;

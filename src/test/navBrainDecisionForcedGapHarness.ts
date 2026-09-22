@@ -327,6 +327,8 @@ export function buildNavBrainDecisionForcedGapMessages(
         "Only active support is evidence; recovery references are locators, not literal source.",
         `The only available tool is ${NAVBRAIN_DECISION_RECOVERY_TOOL}.`,
         "Recover exactly one smallest authorized reference when the mandatory gap requires literal evidence.",
+        "Do not recover a contract that active support already satisfies.",
+        "For a behavior gap, select the locator most likely to contain the named subject's implementation.",
         "After recovery, derive one explicit support from the returned observation, then propose the grounded outcome.",
         "Never invent contents, identifiers, paths, versions or observation IDs.",
         "Return only the requested JSON after evidence is sufficient.",

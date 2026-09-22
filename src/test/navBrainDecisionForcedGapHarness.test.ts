@@ -27,6 +27,8 @@ suite("NavBrain decision-state forced-gap protocol", () => {
     ]);
     assert.ok(serialized.includes("ref-auth-types"));
     assert.ok(serialized.includes("ref-auth-service"));
+    assert.ok(serialized.includes("Do not recover a contract that active support already satisfies."));
+    assert.ok(serialized.includes("For a behavior gap"));
     assert.ok(!serialized.includes("requiredRecoveryReferenceIds"));
     assert.ok(!serialized.includes("rejected-second-factor-decision"));
   });
