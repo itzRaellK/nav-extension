@@ -149,7 +149,7 @@ ProjectMemory remains the current durable curated store. The table does not auth
 
 ### Adaptive evidence delivery
 
-No single context policy is optimal for every evidence regime. The controller should eventually choose among representations using measured selectivity, uncertainty and acquisition cost:
+No single context policy is optimal for every evidence regime. The completed dense x sparse matrix now authorizes the next experimental gate, specified in [`adaptive-evidence-policy.md`](adaptive-evidence-policy.md). The controller should choose among representations using measured selectivity, structured sufficiency and acquisition cost:
 
 | Situation | Candidate representation |
 | --- | --- |
@@ -161,6 +161,10 @@ No single context policy is optimal for every evidence regime. The controller sh
 | Large terminal, test or web result | Bounded preview plus artifact reference and targeted recovery. |
 
 This makes `full snippets` versus `locators` a policy choice, not an ideology. Dense and sparse candidate regimes must be measured independently. Evidence retention must also remain independent from candidate selectivity: avoiding thirteen candidates and expiring one acquired observation are different mechanisms with different metrics.
+
+The first policy is conservative rather than predictive. When a decision is sufficient, mandatory gaps and critical conflicts are absent, required support is current and the checkpoint is fresh, model-requested recovery is rejected by default. A mandatory gap, stale required support, discriminating conflict, uncovered public contract or exact mutation/verification need can justify recovery. The controller must then select the smallest authorized current reference set, narrow over-broad requests and require a remaining blocker plus sufficient expected value before a second recovery.
+
+Provider awareness is economic only. Provider/model profiles may change estimated call, output/reasoning, latency, caching and recovery thresholds. They cannot change truth, support coverage, provenance, validity, permission or verification requirements. Evaluator-only paths, assertions, material-source labels and gold answers never enter policy input. Input tokens are reported alongside output/reasoning availability, calls, latency, rereads, recovery and cost per correct decision; no economic improvement can compensate for a quality, provenance, freshness or safety regression.
 
 ### Consolidation and reversible forgetting
 

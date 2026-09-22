@@ -510,3 +510,37 @@ The frozen four-quadrant result is therefore:
 | Sparse raw vs checkpoint | Z.AI | 12/12 vs 12/12 | 13.3% of 15 | -73.1% characters | -65.8% | -29.8% |
 
 The attribution is deliberately limited. Dense batches prove that compact checkpoint retention can reduce replay even when most candidates are relevant. Sparse batches prove that the model can select only two or three of 15 locators and that checkpoint retention still saves provider input after that common acquisition. The 73.1% locator-versus-full-snippet figure is a serialized-character baseline, not an observed provider-token reduction against a live full-snippet arm. The next gate may derive an adaptive `snippet | locator | claim | literal recovery | checkpoint` policy from these measurements; production AgentRuntime integration remains blocked.
+
+## Post-Matrix Recovery And Cost Autopsy
+
+DeepSeek's 20% median acquisition ratio means three of 15 candidates, not a fractional average. It acquired three candidates in 10/12 cells and exactly two in the other two. Every third read was semantically adjacent but outside the private material set: `authTypes.ts` in all three LoginForm cells, `checkoutFlow.ts` in all three order-receipt cells, `LoginForm.tsx` in two AuthResult cells and `domain-overview.md` in two checkout cells. Those cells therefore had read precision 2/3. The correct classification is evaluator-nonmaterial but publicly plausible; provider reasoning is not persisted, so the batch cannot distinguish deliberate caution from an internal false positive. Z.AI acquired exactly two candidates in 7/12 cells and three in 5/12, explaining its 13.3% median.
+
+The three Z.AI checkpoint recoveries had different causes:
+
+| Cell | Public gaps before the call | Recovered paths | Classification |
+| --- | --- | --- | --- |
+| `auth-result-contract`, repetition 1 | `requiresSecondFactor` | `authTypes.ts`, `authService.ts` | Publicly justified but over-broad. The checkpoint covered the rejected type and `requiresMfa`; only the helper implementation remained absent. |
+| `checkout-rollout-flag`, repetition 1 | none | `featureFlags.ts`, `checkoutFlow.ts` | Cautious. The claim and summaries already contained `customerBucket < rolloutPercentage`, the 100-percent configuration and the regional/standard consequence. |
+| `checkout-rollout-flag`, repetition 3 | none | `featureFlags.ts` | Cautious. The exact strict boundary was already supported. |
+
+No private evaluator required a recovery path in these cells. Recovery remained legal because the branch tool used `toolChoice=auto` and accepted any current checkpoint reference within its read budget. The AuthResult gap came from the public uncovered-identifier detector; the checkout reads were model-initiated confirmation after structured sufficiency was already available.
+
+The input tax remained negative after the shared acquisition was included:
+
+| Cell | Raw follow-up input | Checkpoint + recovery input | Follow-up delta | Raw end-to-end input | Compact end-to-end input | End-to-end delta |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AuthResult repetition 1 | 2,985 | 3,055 | +2.3% | 6,807 | 6,877 | +1.0% |
+| Checkout repetition 1 | 3,404 | 3,696 | +8.6% | 7,362 | 7,654 | +4.0% |
+| Checkout repetition 3 | 2,874 | 2,913 | +1.4% | 6,494 | 6,533 | +0.6% |
+
+The broader operational tax was larger:
+
+| Cell | Raw output | Compact output | Raw reasoning | Compact reasoning | Raw provider time | Compact provider time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AuthResult repetition 1 | 302 | 1,162 | 92 | 810 | 10.6s | 27.0s |
+| Checkout repetition 1 | 508 | 1,612 | 205 | 1,137 | 16.0s | 47.4s |
+| Checkout repetition 3 | 438 | 1,230 | 131 | 855 | 10.3s | 28.5s |
+
+The complete sparse call accounting was 48 on DeepSeek (24 acquisition, 12 raw, 12 checkpoint, zero recovery) and 51 on Z.AI (24 acquisition, 12 raw, 12 checkpoint, three recovery). At branch median, DeepSeek raw/checkpoint provider time was 1.84s/1.82s with 260.5/298.5 output tokens; separate reasoning usage was unavailable. Z.AI raw/checkpoint-plus-recovery provider time was 12.58s/28.89s with 505.5/1,452 output tokens and 175/1,075 reasoning tokens. The median Z.AI compact branch still had one call because only three cells recovered, but the reasoning and latency distribution remained materially worse.
+
+These measurements refine the next hypothesis. The checkpoint representation did not fail in the two checkout cells; automatic permission to reacquire literal evidence allowed model caution to override already-demonstrated sufficiency. Recovery must therefore become a controller decision that can allow, narrow or reject a model proposal. The first adaptive policy will be a conservative waste-prevention gate rather than a learned optimizer. Its normative contract, allowed/forbidden signals, provider-aware economic boundary and acceptance tests are frozen in [`../architecture/adaptive-evidence-policy.md`](../architecture/adaptive-evidence-policy.md).

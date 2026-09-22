@@ -183,6 +183,14 @@ Active execution order:
     - [x] Complete separate 12-cell DeepSeek and Z.AI sparse batches with quality, provenance, read discipline, usage coverage, median acquisition ratio <= 20% and positive net checkpoint retention. DeepSeek passed at 20.0% median acquisition, -59.7% follow-up input and -25.4% acquisition-inclusive input; Z.AI passed at 13.3%, -65.8% and -29.8% respectively.
     - [x] Attribute the four quadrants without treating locator character reduction as provider-token reduction. Dense results isolate retention (-44.7%/-55.2% follow-up for DeepSeek/Z.AI); sparse selection avoided 80.0%/86.7% of candidates at the median, while sparse checkpoint retention independently reduced follow-up input 59.7%/65.8%. The 73.1% locator character reduction is reported separately.
 12. [ ] Derive an adaptive snippet/locator/claim/literal/checkpoint policy from those measurements.
+    - [x] Freeze the architectural boundary and evidence baseline in [`../architecture/adaptive-evidence-policy.md`](../architecture/adaptive-evidence-policy.md). The first policy is a conservative recovery gate, not a learned or scalar Value-of-Information optimizer.
+    - [ ] Define an evaluator-free typed input and immutable recommendation. Public retrieval signals, structured sufficiency, freshness, risk, reversibility, budgets and versioned provider cost profiles are allowed; private required paths/assertions/material labels are forbidden.
+    - [ ] Implement deterministic prevention of cautious recovery when a fresh, conflict-free decision is already sufficient.
+    - [ ] Narrow necessary-but-over-broad recovery to the smallest authorized reference set and require a remaining blocker plus additional value for a second recovery.
+    - [ ] Replay the three negative Z.AI cells. The two sufficient checkout cells must complete without recovery; the AuthResult cell may recover only the smallest missing behavior source. Quality and provenance must remain unchanged.
+    - [ ] Add provider-aware economic thresholds over measured calls, input, output/reasoning availability, latency and cache behavior without changing universal epistemic requirements.
+    - [ ] Run frozen DeepSeek and Z.AI adaptive batches. Report correctness, provenance, freshness, input, output, reasoning, calls, latency, recoveries, rereads and cost per correct decision.
+    - [ ] Keep AgentRuntime integration blocked until the adaptive policy passes deterministic and live gates.
 13. [ ] Integrate the minimum demonstrated NavNeuron slice into AgentRuntime without multi-hop association, structural graph expansion or procedural memory.
 
 Gate policy:

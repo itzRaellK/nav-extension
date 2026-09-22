@@ -13,7 +13,7 @@ Fonte de verdade: checkout local, código, fixtures, testes e documentação ati
 - **Validação executada:** a auditoria original passou `npm run preflight` e `npm run package` com 520 testes. Os incrementos posteriores de PromptProjection, DecisionCheckpoint, ActivationSession, Executive Controller e congelamento offline da matriz sparse passaram novamente typecheck, lint, build e a suíte completa, agora com 553 testes. A resolução remota da versão do VS Code foi bloqueada por `EACCES`, e o runner utilizou a cópia local já instalada do VS Code 1.135.0. Isso não afetou a suíte.
 - **VSIX/smoke mais recente confirmado:** o smoke completo de instalação/uso privado continua sendo o de `nav.nav@0.1.2`, com edição aprovada, verificação, ProjectMemory e undo exato (`docs/product/release-readiness.md:24-24`). Há um smoke instalado mais novo e específico do NavBrain em `nav.nav@0.1.6`, que confirmou reconciliação/eventos e embeddings locais 3 → 1 → 0 (`docs/architecture/context-pipeline.md:287-295`). Não há evidência no repositório de um novo smoke completo de edição/undo do checkout `0.1.6` atual.
 - **Trabalho ativo:** `DecisionState`, forced-gap, `RetentionLease`, WorkingSet por consumidores, PromptProjection mensurável, DecisionCheckpoint lifecycle-driven, ActivationSession run-scoped e Executive Controller mínimo passaram seus gates experimentais. A **matriz congelada dense × sparse** também foi concluída em DeepSeek e Z.AI, com 12/12 raw e 12/12 checkpoint em cada provider.
-- **Próximo gate oficial:** derivar e testar a política adaptativa `snippet | locator | claim | literal recovery | checkpoint` a partir dos resultados dense × sparse. A integração mínima no Agent permanece depois desse gate.
+- **Próximo gate oficial:** implementar e testar a política adaptativa descrita em `docs/architecture/adaptive-evidence-policy.md`. A primeira versão é conservadora: bloqueia recovery cauteloso quando a decisão já é suficiente/fresh, reduz pedidos amplos ao menor conjunto necessário e mantém thresholds econômicos provider-aware sem alterar os invariantes epistemológicos. A integração mínima no Agent permanece depois desse gate.
 
 ## 2. Arquitetura atual do Nav
 
@@ -534,8 +534,8 @@ Literal/reasoning/tool transcript consumido
 
 ## 19. Próximo passo oficial
 
-- **Próximo passo:** derivar e testar a política adaptativa `snippet | locator | claim | literal recovery | checkpoint` usando a matriz dense × sparse concluída.
-- **Gate:** uma política determinística e auditável deve escolher representação sem regredir qualidade, provenance, freshness, disciplina de recovery ou economia líquida nos dois providers.
+- **Próximo passo:** congelar o contrato tipado evaluator-free e implementar o primeiro guard determinístico da política adaptativa `snippet | locator | claim | literal recovery | checkpoint`.
+- **Gate:** negar as duas recoveries cautelosas de checkout, reduzir a recovery real de AuthResult à menor fonte necessária e depois repetir a comparação em DeepSeek/Z.AI sem regredir qualidade, provenance, freshness ou segurança. A telemetria deve incluir input, output/reasoning, chamadas, latência, recoveries, rereads e custo por decisão correta.
 - **Bloqueado até esse gate:** integração mínima do NavNeuron ao AgentRuntime.
 
 ## Registro da auditoria

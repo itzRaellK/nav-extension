@@ -1,0 +1,245 @@
+# Adaptive Evidence Policy
+
+Status: accepted experimental design; implementation pending
+Updated: 2026-09-22
+
+## Purpose
+
+Define the next experimental gate after the completed dense x sparse matrix: choose among `snippet`, `locator`, supported `claim`, literal recovery and `checkpoint` without weakening quality, provenance, freshness or runtime safety.
+
+The first policy is intentionally conservative. It prevents demonstrated waste before attempting a general Value-of-Information optimizer.
+
+## Evidence Baseline
+
+The frozen controls and sparse batches passed complete quality and provenance gates:
+
+| Regime | Target | Median acquisition | Follow-up input reduction | Acquisition-inclusive input reduction |
+| --- | --- | --- | --- | --- |
+| Dense | DeepSeek | not a selectivity gate | 44.7% | 20.9% |
+| Dense | Z.AI | not a selectivity gate | 55.2% | 28.5% |
+| Sparse | DeepSeek | 20.0% of 15 | 59.7% | 25.4% |
+| Sparse | Z.AI | 13.3% of 15 | 65.8% | 29.8% |
+
+The sparse locator packet was 73.1% smaller by serialized characters than the same 15 full snippets. This is a representation baseline, not a live provider-token comparison against a full-snippet arm.
+
+The result separates two mechanisms:
+
+```text
+selectivity = evidence never activated
+retention   = acquired evidence no longer replayed literally
+```
+
+Dense evidence proves that compact retention is useful even when most candidates matter. Sparse evidence proves that models can activate only two or three of 15 candidates and still preserve quality. The difference between dense and sparse medians is not treated as a pure causal estimate because candidate pools, runtime revisions and stochastic provider behavior differ.
+
+## Observed Selection Behavior
+
+DeepSeek acquired three candidates in 10/12 sparse cells and exactly two in 2/12. Its ten evaluator-nonmaterial third reads were semantically adjacent rather than random:
+
+- `src/auth/authTypes.ts` in three LoginForm cells;
+- `src/orders/checkoutFlow.ts` in three order-receipt cells;
+- `src/ui/LoginForm.tsx` in two AuthResult cells;
+- `docs/domain-overview.md` in two checkout cells.
+
+Z.AI acquired exactly two candidates in 7/12 cells and three in 5/12. The candidate order, source versions, task and fixture were frozen across repetitions and providers. The model selected reads; the ranker did not automatically acquire them. Provider reasoning is not persisted, so the evidence supports `evaluator-nonmaterial but semantically plausible`, not a claim about internal intent.
+
+## Recovery Taxonomy
+
+Recovery is both an epistemic operation and an economic decision. The policy distinguishes:
+
+1. **Necessary and precise:** a mandatory gap exists and the smallest authorized current reference can resolve it.
+2. **Necessary but over-broad:** a real gap exists, but the model requests more references than the gap needs.
+3. **Cautious:** structured state is already sufficient, current and conflict-free, but the model requests literal confirmation.
+
+The final Z.AI sparse batch contained all relevant failure shapes:
+
+| Cell | Public support gap | Recovery | Classification |
+| --- | --- | --- | --- |
+| AuthResult repetition 1 | `requiresSecondFactor` | `authTypes.ts` + `authService.ts` | Necessary, but broader than needed; service behavior was missing while the type fact was already supported. |
+| Checkout repetition 1 | none | `featureFlags.ts` + `checkoutFlow.ts` | Cautious; the checkpoint already contained the strict comparison and shipping-mode consequence. |
+| Checkout repetition 3 | none | `featureFlags.ts` | Cautious; the checkpoint already contained the exact boundary rule. |
+
+The private evaluator required no recovery path in these cells. The AuthResult recovery was justified entirely by the public uncovered-identifier rule. The checkout recoveries were voluntary model choices.
+
+## Economic Evidence
+
+All three Z.AI recovery cells remained correct but became more expensive than raw replay:
+
+| Cell | Follow-up input delta | Acquisition-inclusive delta | Raw vs compact latency | Raw vs compact reasoning |
+| --- | --- | --- | --- | --- |
+| AuthResult repetition 1 | +2.3% | +1.0% | 10.6s vs 27.0s | 92 vs 810 |
+| Checkout repetition 1 | +8.6% | +4.0% | 16.0s vs 47.4s | 205 vs 1,137 |
+| Checkout repetition 3 | +1.4% | +0.6% | 10.3s vs 28.5s | 131 vs 855 |
+
+At sparse-batch median, DeepSeek raw replay and checkpoint each used one follow-up call; provider duration was 1.84s versus 1.82s and output was 260.5 versus 298.5 tokens. DeepSeek did not report a separate reasoning-token count. Z.AI raw replay used one call with median 12.58s, 505.5 output tokens and 175 reasoning tokens. Z.AI checkpoint plus recovery had a median of one call, but three cells used two; median provider duration was 28.89s, output was 1,452 and reasoning was 1,075.
+
+Input reduction is therefore necessary but insufficient. The policy must report input, output, reasoning when available, calls, latency, recovery/reread count and correctness. A single universal scalar is not required. Quality, provenance, freshness and safety remain hard gates; economic measurements are compared only among candidates that pass them.
+
+## Authority Boundary
+
+The model may propose:
+
+- a candidate read;
+- a material gap;
+- a literal recovery;
+- a supported claim or outcome.
+
+The deterministic policy may allow, narrow or reject the proposed acquisition. It does not determine repository truth and does not alter the authoritative DecisionState reducer.
+
+```text
+model:      "I want to reread featureFlags.ts"
+controller: "no material blocker remains; current support is sufficient;
+             the expected value does not justify another call"
+```
+
+Sufficiency, provenance and validity are provider-independent invariants. Provider awareness is restricted to economic and operational policy.
+
+## Allowed Policy Inputs
+
+Only state available to the real runtime before private evaluation may enter the policy.
+
+### Retrieval and representation
+
+- candidate count;
+- public rank, lexical/semantic/structural signals and score distribution when available;
+- locator characters or estimated tokens;
+- estimated bounded-snippet characters or tokens;
+- current projected characters and representation kind;
+- whether exact literal syntax is required by the public objective.
+
+Candidate count alone is not a complete uncertainty signal. A future real ranker may expose a score distribution or categorical relevance bands such as `materially likely`, `plausibly related` and `low signal`. Such signals affect attention only; they never grant authority.
+
+### Epistemic state
+
+- active support coverage and required-contract status;
+- mandatory and optional material-gap counts;
+- unresolved critical conflicts;
+- source validity and checkpoint freshness;
+- current support and recovery-reference identities;
+- whether the decision is already deterministically sufficient.
+
+### Cost and budget
+
+- recovery count and remaining recovery budget;
+- estimated number of additional calls/transitions;
+- estimated input, output, reasoning and latency cost from a versioned provider profile;
+- remaining projection, character and checkpoint budgets;
+- cached-input behavior when exposed by the provider.
+
+### Decision and runtime policy
+
+- read-only answer versus mutation;
+- decision risk and reversibility;
+- permission state;
+- verification requirement and availability;
+- provider/model capability profile, context/output ceilings and supported tool mode.
+
+## Forbidden Policy Inputs
+
+The policy must not receive:
+
+- evaluator-only required paths, required recovery paths or semantic assertions;
+- private material-source count or labels identifying the correct candidate;
+- a gold answer or future pass/fail result;
+- literal contents of an unread source;
+- hidden provider reasoning;
+- task-specific provider shortcuts that weaken evidence requirements;
+- model identity as a proxy for truth, authority or permission.
+
+The frozen benchmark manifest may contain private measurement metadata outside model input. The adaptive runtime contract must construct its policy input separately and prove that none of that evaluator state crosses the boundary.
+
+## Provider-Aware Economics
+
+One cognitive architecture may use different versioned cost profiles:
+
+```text
+universal:
+  sufficiency, provenance, validity, conflicts, permissions, verification
+
+provider-aware:
+  expected call cost, output/reasoning tendency, latency, cache behavior,
+  context/output ceilings and recovery threshold
+```
+
+Provider awareness must be expressed through measured cost, not rules such as `Z.AI requires less evidence`. A provider with expensive second calls may require higher expected decision impact before recovery. This changes the acquisition threshold, never the evidence required for a supported decision.
+
+## Conservative Policy V1
+
+The first implementation should prevent known waste:
+
+```text
+if decision is sufficient
+and mandatory gaps = 0
+and critical conflicts = 0
+and required supports are current
+and checkpoint is fresh
+then reject model-initiated recovery by default
+```
+
+Recovery may proceed when an inspectable blocker exists:
+
+- mandatory gap with an authorized current reference;
+- stale required support needing revalidation;
+- unresolved critical conflict that the evidence can discriminate;
+- exact current syntax required for an edit or mandatory verification;
+- public required contract not covered by active support.
+
+When recovery is justified:
+
+1. choose the smallest reference set capable of resolving the named blocker;
+2. narrow or reject an over-broad request;
+3. require additional justification for a second recovery;
+4. stop acquisition immediately after deterministic sufficiency;
+5. preserve the model proposal and controller reason code for audit without retaining hidden reasoning.
+
+This policy does not yet attempt a learned or numeric Value-of-Information function.
+
+## Representation Choice
+
+The initial policy should choose only among already-demonstrated forms:
+
+| Public state | Default representation |
+| --- | --- |
+| Few candidates with concentrated relevance and likely shared need | bounded snippets |
+| Many candidates with sparse or uncertain relevance | locators |
+| Current supported fact without literal need | claim + provenance + recovery reference |
+| Mandatory semantic gap or exact mutation/verification need | smallest current literal range |
+| Closed current decision reused later | DecisionCheckpoint |
+| Stale or missing required support | block projection and revalidate |
+
+No representation bypasses provenance or freshness checks.
+
+## Step 12 Experimental Gate
+
+Implementation order:
+
+1. freeze a typed, evaluator-free `AdaptiveEvidencePolicyInput` and immutable recommendation;
+2. implement the conservative no-waste rules deterministically;
+3. add narrowing for over-broad recovery and a stricter second-recovery gate;
+4. replay the three negative Z.AI cells: deny both checkout recoveries and narrow AuthResult to the smallest missing source;
+5. verify unchanged semantic quality, complete provenance and current-source discipline;
+6. add versioned provider cost profiles derived only from public telemetry;
+7. run a frozen DeepSeek/Z.AI adaptive comparison with input, output, reasoning, calls, latency, recoveries, rereads and correctness;
+8. authorize minimum AgentRuntime integration only if the policy passes.
+
+Required deterministic cases include sufficient/fresh denial, mandatory-gap allowance, over-broad narrowing, second-recovery rejection, stale-support revalidation, conflict-targeted recovery and exact-edit/verification literal need.
+
+## Acceptance Conditions
+
+- evaluator-only state never enters the policy input;
+- a sufficient, fresh and conflict-free checkpoint denies unneeded recovery;
+- a mandatory gap permits only authorized current evidence that can resolve it;
+- an over-broad request is narrowed or rejected deterministically;
+- a second recovery requires a remaining blocker and sufficient budget/value;
+- quality, provenance, freshness, permissions and verification do not regress;
+- provider-aware thresholds affect cost only, not truth or sufficiency;
+- telemetry reports input, output, reasoning availability, calls, latency, recoveries, rereads and correct-decision outcome;
+- no production AgentRuntime path changes before this gate passes.
+
+## Non-Goals
+
+- learned routing or reinforcement learning;
+- a universal numeric confidence score;
+- provider-specific evidence standards;
+- evaluator-aware candidate selection;
+- multi-hop association or a persistent NavNeuron graph;
+- production integration before the experimental gate passes.
