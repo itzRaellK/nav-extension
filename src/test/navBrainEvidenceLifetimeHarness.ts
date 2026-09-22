@@ -20,9 +20,12 @@ export const NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL =
   "navbrain-evidence-lifetime-v2" as const;
 export const NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL =
   "navbrain-dense-sparse-matrix-v1" as const;
+export const NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL =
+  "navbrain-adaptive-evidence-v1" as const;
 export type NavBrainEvidenceLifetimeProtocol =
   | typeof NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL
-  | typeof NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL;
+  | typeof NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL
+  | typeof NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL;
 export const NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME =
   "evidence.recoverSources" as const;
 const MAX_CHECKPOINT_SUPPORT_SUMMARY_CHARS = 240;
@@ -120,6 +123,30 @@ export interface NavBrainEvidenceRecoveryRecord {
   repeatedPaths: string[];
   invalidPaths: string[];
   observationChars: number;
+  policy?: {
+    disposition: "allow" | "narrow" | "deny";
+    selectedPaths: string[];
+    reasonCodes: string[];
+    profileId: string;
+    profileRevision: number;
+  };
+}
+
+export interface NavBrainEvidenceRecoveryControlRequest {
+  call: AIToolCall;
+  checkpoint: NavBrainEvidenceCheckpoint;
+  prepared: PreparedNavBrainEvidenceCase;
+  uncoveredIdentifiers: string[];
+  deliveredPaths: string[];
+  completedRecoveryCount: number;
+}
+
+export interface NavBrainEvidenceRecoveryControlDecision {
+  disposition: "allow" | "narrow" | "deny";
+  selectedPaths: string[];
+  reasonCodes: string[];
+  profileId: string;
+  profileRevision: number;
 }
 
 export interface NavBrainEvidenceLifetimeEvaluation {
@@ -250,6 +277,9 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
   maxAcquisitionCalls?: number;
   maxCandidateReads?: number;
   maxBranchCalls?: number;
+  recoveryController?: (
+    request: NavBrainEvidenceRecoveryControlRequest,
+  ) => NavBrainEvidenceRecoveryControlDecision;
   signal?: AbortSignal;
 }): Promise<NavBrainEvidenceLifetimeForkResult> {
   if (options.prepared.variant !== "locators") {
@@ -326,6 +356,10 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
         checkpoint,
         followUp: options.followUp,
         maxProviderCalls: options.maxBranchCalls ?? 3,
+        uncoveredIdentifiers: checkpointProjection.uncoveredIdentifiers,
+        recoveryController: branch === "checkpoint"
+          ? options.recoveryController
+          : undefined,
         signal: options.signal,
       }),
     );
@@ -422,6 +456,10 @@ async function runLifetimeBranch(options: {
   checkpoint: NavBrainEvidenceCheckpoint;
   followUp: NavBrainEvidenceLifetimeFollowUp;
   maxProviderCalls: number;
+  uncoveredIdentifiers: string[];
+  recoveryController?: (
+    request: NavBrainEvidenceRecoveryControlRequest,
+  ) => NavBrainEvidenceRecoveryControlDecision;
   signal?: AbortSignal;
 }): Promise<NavBrainEvidenceLifetimeBranchResult> {
   const startedAt = Date.now();
@@ -469,12 +507,23 @@ async function runLifetimeBranch(options: {
         toolCalls: response.toolCalls,
       });
       for (const call of response.toolCalls) {
+        const control = options.recoveryController?.({
+          call,
+          checkpoint: options.checkpoint,
+          prepared: options.prepared,
+          uncoveredIdentifiers: [...options.uncoveredIdentifiers],
+          deliveredPaths: [...delivered],
+          completedRecoveryCount: recoveries.filter((item) =>
+            item.deliveredPaths.length > 0
+          ).length,
+        });
         const recovery = buildRecoveryObservation({
           call,
           callNumber: recoveries.length + 1,
           checkpoint: options.checkpoint,
           prepared: options.prepared,
           delivered,
+          control,
         });
         recoveries.push(recovery.summary);
         messages.push({
@@ -674,8 +723,15 @@ function buildRecoveryObservation(options: {
   checkpoint: NavBrainEvidenceCheckpoint;
   prepared: PreparedNavBrainEvidenceCase;
   delivered: Set<string>;
+  control?: NavBrainEvidenceRecoveryControlDecision;
 }): { content: string; summary: NavBrainEvidenceRecoveryRecord } {
   const requestedPaths = getRequestedRecoveryPaths(options.call);
+  const selectedPaths = options.control
+    ? options.control.selectedPaths
+    : requestedPaths;
+  if (options.control) {
+    validateRecoveryControl(options.control, requestedPaths);
+  }
   const deliveredPaths: string[] = [];
   const repeatedPaths: string[] = [];
   const invalidPaths: string[] = [];
@@ -700,7 +756,7 @@ function buildRecoveryObservation(options: {
   );
 
   if (options.call.name === NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME) {
-    for (const requestedPath of requestedPaths) {
+    for (const requestedPath of selectedPaths) {
       const normalizedPath = normalizePath(requestedPath);
       const observation = observationByPath.get(normalizedPath);
       const candidate = candidateByPath.get(normalizedPath);
@@ -739,6 +795,15 @@ function buildRecoveryObservation(options: {
     sources,
     invalidPaths,
     repeatedPaths,
+    ...(options.control?.disposition === "deny"
+      ? {
+        recoveryDenied: {
+          reasonCodes: options.control.reasonCodes,
+          instruction:
+            "The current checkpoint is sufficient. Answer from its supported claim and current provenance without literal recovery.",
+        },
+      }
+      : {}),
   });
   return {
     content,
@@ -749,8 +814,49 @@ function buildRecoveryObservation(options: {
       repeatedPaths,
       invalidPaths,
       observationChars: content.length,
+      ...(options.control
+        ? {
+          policy: {
+            disposition: options.control.disposition,
+            selectedPaths: [...selectedPaths],
+            reasonCodes: [...options.control.reasonCodes],
+            profileId: options.control.profileId,
+            profileRevision: options.control.profileRevision,
+          },
+        }
+        : {}),
     },
   };
+}
+
+function validateRecoveryControl(
+  control: NavBrainEvidenceRecoveryControlDecision,
+  requestedPaths: string[],
+): void {
+  const requested = new Set(requestedPaths.map(normalizePath));
+  const selected = control.selectedPaths.map(normalizePath);
+  if (
+    new Set(selected).size !== selected.length ||
+    selected.some((path) => !requested.has(path))
+  ) {
+    throw new Error("Recovery control selected an unrequested reference.");
+  }
+  if (control.disposition === "deny" && selected.length !== 0) {
+    throw new Error("Denied recovery cannot select references.");
+  }
+  if (
+    control.disposition === "allow" &&
+    (selected.length !== requested.size ||
+      [...requested].some((path) => !selected.includes(path)))
+  ) {
+    throw new Error("Allowed recovery must preserve the requested references.");
+  }
+  if (
+    control.disposition === "narrow" &&
+    (selected.length === 0 || selected.length >= requested.size)
+  ) {
+    throw new Error("Narrowed recovery must select a strict non-empty subset.");
+  }
 }
 
 function getRequestedRecoveryPaths(call: AIToolCall): string[] {

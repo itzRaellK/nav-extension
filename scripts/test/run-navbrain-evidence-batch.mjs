@@ -40,7 +40,7 @@ const extensionTestsPath = path.join(
 if (!batchId) {
   throw new Error(
     "Usage: run-navbrain-evidence-batch <batch-id> [--list] " +
-      "[--protocol=evidence-v1|evidence-lifetime-v2|dense-sparse-matrix-v1|decision-state-forced-gap-v1] " +
+      "[--protocol=evidence-v1|evidence-lifetime-v2|dense-sparse-matrix-v1|adaptive-evidence-v1|decision-state-forced-gap-v1] " +
       "[--start-port=9340] [--max-provider-calls=72] [--max-cells=1] " +
       "[--calibration] [--continue-on-cell-failure]",
   );
@@ -568,6 +568,15 @@ function resolveProtocolConfig(value) {
       expectedCells: 12,
     };
   }
+  if (value === "adaptive-evidence-v1") {
+    return {
+      artifactDirectory: "adaptive-evidence-v1",
+      preparer: "prepare-navbrain-evidence-lifetime-experiment.mjs",
+      preparerArgs: ["--adaptive-evidence"],
+      extensionTest: "navBrainEvidenceLifetime.live.js",
+      expectedCells: 12,
+    };
+  }
   if (value === "decision-state-forced-gap-v1") {
     return {
       artifactDirectory: "decision-state-forced-gap-v1",
@@ -577,7 +586,7 @@ function resolveProtocolConfig(value) {
     };
   }
   throw new Error(
-    "--protocol must be evidence-v1, evidence-lifetime-v2, dense-sparse-matrix-v1 or decision-state-forced-gap-v1.",
+    "--protocol must be evidence-v1, evidence-lifetime-v2, dense-sparse-matrix-v1, adaptive-evidence-v1 or decision-state-forced-gap-v1.",
   );
 }
 

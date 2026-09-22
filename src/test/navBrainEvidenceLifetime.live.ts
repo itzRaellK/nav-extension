@@ -29,6 +29,7 @@ import {
   PreparedNavBrainEvidenceCase,
 } from "./navBrainEvidenceAcquisitionHarness";
 import {
+  NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL,
   NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
   NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
   NavBrainEvidenceLifetimeProtocol,
@@ -36,6 +37,10 @@ import {
   NavBrainEvidenceLifetimeFollowUp,
   runNavBrainEvidenceLifetimeFork,
 } from "./navBrainEvidenceLifetimeHarness";
+import {
+  NavBrainAdaptiveEvidenceLiveConfig,
+  createNavBrainAdaptiveEvidenceRecoveryController,
+} from "./navBrainAdaptiveEvidenceLiveHarness";
 
 type LifetimeTelemetryPhase =
   | "acquisition"
@@ -64,6 +69,13 @@ interface LifetimeExperimentManifest {
   expectedFileSet: string[];
   sourceSetFingerprint: string;
   candidates: Array<Omit<NavBrainEvidenceCandidate, "content">>;
+  selectionBaseline: {
+    candidateCount: number;
+    materialSourceCount: number;
+    locatorChars: number;
+    fullSnippetChars: number;
+    initialCharacterReduction: number;
+  };
   context: { file: string; chars: number; bytes: number; hash: string };
   runtime: {
     version: string;
@@ -82,6 +94,12 @@ interface LifetimeExperimentManifest {
     maxCharsPerSnippet: number;
     evaluatorRevision: number;
     checkpointRevision: number;
+    adaptivePolicy?: Omit<
+      NavBrainAdaptiveEvidenceLiveConfig,
+      "locatorChars" | "estimatedSnippetChars" | "maximumRecoveries"
+    > & {
+      profileHash: string;
+    };
   };
   evaluatorManifestFile: string;
 }
@@ -134,7 +152,8 @@ export async function run(): Promise<void> {
   assert.strictEqual(manifest.schemaVersion, 1);
   assert.ok(
     manifest.protocolVersion === NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL ||
-      manifest.protocolVersion === NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
+      manifest.protocolVersion === NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL ||
+      manifest.protocolVersion === NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL,
     "Unknown evidence lifetime protocol.",
   );
   assert.strictEqual(manifest.protocolVersion, manifest.runtime.version);
@@ -147,6 +166,16 @@ export async function run(): Promise<void> {
     manifest.runtime.checkpointRevision,
   );
   assert.strictEqual(manifest.targetId, manifest.runtime.targetId);
+  if (manifest.protocolVersion === NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL) {
+    assert.ok(manifest.runtime.adaptivePolicy);
+    assert.strictEqual(
+      sha256(canonicalJson(manifest.runtime.adaptivePolicy.profile)),
+      manifest.runtime.adaptivePolicy.profileHash,
+      "Adaptive provider profile hash is stale.",
+    );
+  } else {
+    assert.strictEqual(manifest.runtime.adaptivePolicy, undefined);
+  }
   assert.strictEqual(evaluator.protocolVersion, manifest.protocolVersion);
   assert.strictEqual(
     evaluator.evaluatorRevision,
@@ -235,6 +264,14 @@ export async function run(): Promise<void> {
       maxAcquisitionCalls: manifest.runtime.maxAcquisitionCalls,
       maxCandidateReads: manifest.runtime.maxCandidateReads,
       maxBranchCalls: manifest.runtime.maxBranchCalls,
+      recoveryController: manifest.runtime.adaptivePolicy
+        ? createNavBrainAdaptiveEvidenceRecoveryController({
+          ...manifest.runtime.adaptivePolicy,
+          locatorChars: manifest.selectionBaseline.locatorChars,
+          estimatedSnippetChars: manifest.selectionBaseline.fullSnippetChars,
+          maximumRecoveries: manifest.runtime.maxCandidateReads,
+        })
+        : undefined,
       signal: controller.signal,
     });
     assert.ok(
@@ -354,6 +391,10 @@ export async function run(): Promise<void> {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value);
 }
 
 async function materializeCandidates(

@@ -274,10 +274,19 @@ Implementation order:
 4. [x] replay the three negative Z.AI cells: deny both checkout recoveries and narrow AuthResult to the smallest missing source;
 5. [x] verify that the recorded accepted answers retain frozen semantic, provenance and current-source evaluator coverage; fresh counterfactual quality remains part of the live gate;
 6. [x] add versioned provider cost profiles derived only from public telemetry;
-7. run a frozen DeepSeek/Z.AI adaptive comparison with input, output, reasoning, calls, latency, recoveries, rereads and correctness;
-8. authorize minimum AgentRuntime integration only if the policy passes.
+7. [x] implement and freeze the offline live-comparison protocol boundary;
+8. run a frozen DeepSeek/Z.AI adaptive comparison with input, output, reasoning, calls, latency, recoveries, rereads and correctness;
+9. authorize minimum AgentRuntime integration only if the policy passes.
 
 Required deterministic cases include sufficient/fresh denial, mandatory-gap allowance, over-broad narrowing, second-recovery rejection, stale-support revalidation, conflict-targeted recovery and exact-edit/verification literal need.
+
+### Frozen live protocol boundary
+
+`navbrain-adaptive-evidence-v1` reuses the exact sparse task families, 15-candidate orders, three counterbalanced repetitions, source identities and private evaluator semantics from `navbrain-dense-sparse-matrix-v1`. It changes only checkpoint recovery authority. Acquisition and raw replay remain unchanged controls. On the checkpoint branch the model may still propose `evidence.recoverSources`, but the test-only controller decides `allow | narrow | deny` before any literal source is delivered.
+
+The controller constructs schema-v3 input only from the public checkpoint and proposal: uncovered decision identifiers, current authorized checkpoint references, candidate source versions/content already acquired during phase one, retrieval size, budgets and the manifest-bound provider economic profile. Evaluator required paths, assertions and gold outcomes are loaded separately and never enter policy selection. A denied proposal receives a compact tool observation instructing the model to answer from the sufficient checkpoint; a narrowed proposal receives only the selected current source. Both outcomes consume the remaining branch-call budget and are therefore charged in the live result.
+
+Each prepared manifest freezes protocol/evaluator/checkpoint revisions `1/1/7`, provider/model identity, the schema-v3 profile payload and SHA-256, a public recovery estimate, source/fixture/runtime/context hashes, call/read caps and unchanged-workspace enforcement. DeepSeek and Z.AI use separate batches and profiles. Offline fixture validation and one no-call prepared manifest per target pass; no fresh provider result is claimed yet.
 
 ## Acceptance Conditions
 

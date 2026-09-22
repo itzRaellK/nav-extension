@@ -32,21 +32,26 @@ const fixtureRoot = path.join(
   "fixtures",
   "navbrain-discovery",
 );
-const sparseMatrix = process.argv.includes("--matrix-sparse");
+const adaptiveEvidence = process.argv.includes("--adaptive-evidence");
+const sparseMatrix = process.argv.includes("--matrix-sparse") || adaptiveEvidence;
 const sourceWorkspace = path.join(fixtureRoot, "workspace");
 const sparseDistractorRoot = path.join(fixtureRoot, "matrix-distractors");
 const artifactRoot = path.join(
   repository,
   "artifacts",
   "navbrain-discovery",
-  sparseMatrix ? "dense-sparse-matrix-v1" : "evidence-lifetime-v2",
+  adaptiveEvidence
+    ? "adaptive-evidence-v1"
+    : sparseMatrix ? "dense-sparse-matrix-v1" : "evidence-lifetime-v2",
 );
 const protocolBase = Object.freeze({
-  version: sparseMatrix
-    ? "navbrain-dense-sparse-matrix-v1"
-    : "navbrain-evidence-lifetime-v2",
-  evaluatorRevision: sparseMatrix ? 2 : 5,
-  checkpointRevision: sparseMatrix ? 6 : 5,
+  version: adaptiveEvidence
+    ? "navbrain-adaptive-evidence-v1"
+    : sparseMatrix
+      ? "navbrain-dense-sparse-matrix-v1"
+      : "navbrain-evidence-lifetime-v2",
+  evaluatorRevision: adaptiveEvidence ? 1 : sparseMatrix ? 2 : 5,
+  checkpointRevision: adaptiveEvidence ? 7 : sparseMatrix ? 6 : 5,
   evidenceRegime: sparseMatrix ? "sparse" : "dense",
   maxOutputTokens: 4_096,
   callTimeoutMs: 120_000,
@@ -58,6 +63,10 @@ const protocolBase = Object.freeze({
   maxCharsPerSnippet: 1_400,
   minimumMedianFollowUpInputReduction: 0.2,
 });
+const providerEconomicProfiles = JSON.parse(await readFile(
+  path.join(fixtureRoot, "adaptive-provider-economic-profiles.json"),
+  "utf8",
+));
 const maximumMedianAcquisitionRatio = sparseMatrix ? 0.2 : 1;
 const targets = Object.freeze({
   deepseek: Object.freeze({
@@ -79,7 +88,7 @@ const canonicalHash = (value) => hash(JSON.stringify(value));
 
 async function loadFixtures() {
   if (sparseMatrix) {
-    const [matrix, sourceFiles, distractorFiles] = await Promise.all([
+    const [sourceMatrix, sourceFiles, distractorFiles] = await Promise.all([
       readFile(
         path.join(fixtureRoot, "dense-sparse-matrix.json"),
         "utf8",
@@ -87,6 +96,14 @@ async function loadFixtures() {
       readFiles(sourceWorkspace),
       readFiles(sparseDistractorRoot),
     ]);
+    const matrix = adaptiveEvidence
+      ? {
+        ...sourceMatrix,
+        protocolVersion: protocolBase.version,
+        evaluatorRevision: protocolBase.evaluatorRevision,
+        checkpointRevision: protocolBase.checkpointRevision,
+      }
+      : sourceMatrix;
     const definition = {
       schemaVersion: 2,
       maxResults: matrix.candidateCount,
@@ -946,6 +963,31 @@ function normalizeTargetId(value = "deepseek") {
 
 function runtimeFor(targetId) {
   const target = targets[normalizeTargetId(targetId)];
+  const profile = adaptiveEvidence
+    ? providerEconomicProfiles.profiles.find((item) =>
+      item.providerId === target.provider && item.modelId === target.model
+    )
+    : undefined;
+  if (adaptiveEvidence && !profile) {
+    throw new Error(`Missing adaptive economic profile for ${targetId}.`);
+  }
+  const recoveryEstimate = targetId === "zai"
+    ? {
+      estimatedAdditionalCalls: 1,
+      estimatedInputTokens: 2_985,
+      estimatedCachedInputTokens: "unavailable",
+      estimatedOutputTokens: 438,
+      estimatedReasoningTokens: 131,
+      estimatedLatencyMs: 10_600,
+    }
+    : {
+      estimatedAdditionalCalls: 1,
+      estimatedInputTokens: 2_700,
+      estimatedCachedInputTokens: "unavailable",
+      estimatedOutputTokens: 261,
+      estimatedReasoningTokens: "unavailable",
+      estimatedLatencyMs: 1_840,
+    };
   return Object.freeze({
     ...protocolBase,
     maxOutputTokens: target.maxOutputTokens ?? protocolBase.maxOutputTokens,
@@ -954,6 +996,16 @@ function runtimeFor(targetId) {
     model: target.model,
     expectedContextWindow: target.expectedContextWindow,
     allowUnavailableProfile: target.allowUnavailableProfile ?? false,
+    ...(adaptiveEvidence
+      ? {
+        adaptivePolicy: {
+          policyRevision: 3,
+          profile,
+          profileHash: canonicalHash(profile),
+          recoveryEstimate,
+        },
+      }
+      : {}),
   });
 }
 
@@ -1002,7 +1054,9 @@ function usage() {
 
 const positionalArguments = process.argv
   .slice(2)
-  .filter((argument) => argument !== "--matrix-sparse");
+  .filter((argument) =>
+    argument !== "--matrix-sparse" && argument !== "--adaptive-evidence"
+  );
 const command = positionalArguments[0];
 if (command === "validate-fixtures") {
   await validateFixtures();

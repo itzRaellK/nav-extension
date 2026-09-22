@@ -597,3 +597,19 @@ mandatory/required evidence or exact literal need
 ```
 
 Five new deterministic regressions cover material pass/fail, required-evidence bypass, unavailable reasoning/cache behavior, both frozen profiles and reported-cache discounting. The controlled Z.AI replay remains 3/3 under policy revision 3. AuthResult exceeds the Z.AI output/reasoning/latency ceilings but remains `narrow` because its mandatory gap requires evidence; both already-sufficient checkout recoveries remain denied before economics can weaken sufficiency. The complete suite now passes 572 tests. No provider was called and no production path changed. Frozen live adaptive batches are the next gate.
+
+### Frozen adaptive live runner
+
+The test-only protocol `navbrain-adaptive-evidence-v1` now carries schema-v3 advice into the existing Extension Host live path. It deliberately reuses the sparse matrix's four tasks, exact candidate ordering, three branch orders, workspace sources and evaluator assertions. Acquisition and raw replay are unchanged. Only checkpoint tool proposals cross the new seam:
+
+```text
+model recovery proposal
+  -> public checkpoint gap/current-reference projection
+  -> schema-v3 allow | narrow | deny
+  -> selected literal source or compact denial observation
+  -> terminal answer still evaluated privately
+```
+
+Uncovered identifiers come from the already-public checkpoint projection rule. A non-empty identifier becomes a mandatory gap target; complete recovery options are limited to proposed, authorized, current sources whose acquired literal content contains that identifier. With no uncovered identifier, the fresh checkpoint is structurally sufficient and a cautious support reread is denied. This reproduces the intended AuthResult narrowing and checkout denial classes without consulting required evaluator paths.
+
+Prepared manifests freeze evaluator revision 1, checkpoint revision 7, policy revision 3, provider/model, complete economic profile plus profile hash, recovery estimate, source/fixture/runtime/context hashes, three-read and three-call branch caps, and unchanged-workspace checks. DeepSeek and Z.AI preparations were each validated locally without a provider call. Three new focused regressions prove sufficient denial, exact-gap narrowing and evaluator-free input construction; the complete suite passes 575 tests. Fresh adaptive quality/economics remain unmeasured until the separate live batches run, so AgentRuntime integration remains blocked.
