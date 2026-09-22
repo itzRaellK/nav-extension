@@ -1,6 +1,6 @@
 # Adaptive Evidence Policy
 
-Status: accepted experimental design; implementation pending
+Status: accepted experimental design; evaluator-free contract and conservative allow/deny slice implemented in the harness
 Updated: 2026-09-22
 
 ## Purpose
@@ -8,6 +8,34 @@ Updated: 2026-09-22
 Define the next experimental gate after the completed dense x sparse matrix: choose among `snippet`, `locator`, supported `claim`, literal recovery and `checkpoint` without weakening quality, provenance, freshness or runtime safety.
 
 The first policy is intentionally conservative. It prevents demonstrated waste before attempting a general Value-of-Information optimizer.
+
+## Current Implementation Slice
+
+The first deterministic slice now exists in [`navBrainAdaptiveEvidencePolicyHarness.ts`](../../src/test/navBrainAdaptiveEvidencePolicyHarness.ts). It remains test-only and composes the existing run-scoped `ActivationSession`; it does not alter Chat, Agent, Shadow, NavBrain search or provider transport.
+
+`createNavBrainAdaptiveEvidencePolicyInput(...)` constructs and deeply freezes a schema-versioned DTO from public session state only. The current schema contains:
+
+- decision identity/status, recomputed structured sufficiency and checkpoint freshness;
+- one literal-recovery proposal with an explicit blocker target and requested reference identities;
+- reference authorization/currentness derived from the authoritative decision and session source map;
+- public retrieval/selectivity signals;
+- task kind, risk, reversibility and explicit literal need;
+- remaining recovery/session budgets;
+- a versioned provider/model cost profile containing only economic estimates.
+
+The validator rejects unexpected fields at every policy-owned envelope boundary. In particular, a top-level private `evaluator`, gold answer or other undeclared field cannot enter through the typed policy contract. The selector returns a deeply frozen recommendation with an explicit authority declaration: advisory only, evaluator-free, no tool execution, no state mutation, no permission grant and no truth authority.
+
+The selector currently emits `allow | deny`; `narrow` is already reserved in the contract but is intentionally not emitted before the smallest-reference-set rule is implemented. The completed no-waste rules are:
+
+- deny when recovery/session budget is exhausted;
+- deny unknown, unauthorized or non-current references;
+- deny evidence declared unlikely to change the decision;
+- deny a proposal that does not target an inspectable current blocker;
+- deny cautious recovery when structured sufficiency and a fresh checkpoint already exist;
+- allow a current authorized reference for a named mandatory gap, missing required contract, critical conflict or stale support;
+- allow a current literal read for an explicit exact-edit or verification need.
+
+Provider cost travels with the recommendation for audit, but does not change sufficiency. Deterministic regressions prove that cheap and expensive provider profiles produce the same epistemic result. Narrowing, the second-recovery value gate and the three-cell Z.AI replay remain the next increment.
 
 ## Evidence Baseline
 
@@ -212,8 +240,8 @@ No representation bypasses provenance or freshness checks.
 
 Implementation order:
 
-1. freeze a typed, evaluator-free `AdaptiveEvidencePolicyInput` and immutable recommendation;
-2. implement the conservative no-waste rules deterministically;
+1. [x] freeze a typed, evaluator-free `AdaptiveEvidencePolicyInput` and immutable recommendation;
+2. [x] implement the conservative no-waste allow/deny rules deterministically;
 3. add narrowing for over-broad recovery and a stricter second-recovery gate;
 4. replay the three negative Z.AI cells: deny both checkout recoveries and narrow AuthResult to the smallest missing source;
 5. verify unchanged semantic quality, complete provenance and current-source discipline;
