@@ -45,7 +45,7 @@ const protocolBase = Object.freeze({
   version: sparseMatrix
     ? "navbrain-dense-sparse-matrix-v1"
     : "navbrain-evidence-lifetime-v2",
-  evaluatorRevision: sparseMatrix ? 1 : 5,
+  evaluatorRevision: sparseMatrix ? 2 : 5,
   checkpointRevision: sparseMatrix ? 6 : 5,
   evidenceRegime: sparseMatrix ? "sparse" : "dense",
   maxOutputTokens: 4_096,

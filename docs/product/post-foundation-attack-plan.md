@@ -177,6 +177,7 @@ Active execution order:
     - [x] Freeze `navbrain-dense-sparse-matrix-v1`: four tasks, 15 explicit locators per task, two material sources, nontrivial required ranks, three counterbalanced repetitions, private evaluator, runtime/fixture/source hashes and independent selectivity/retention metrics.
     - [x] Preserve dense Evidence Lifetime/Replay v2 as an immutable control instead of changing its candidates, budgets or historical results.
     - [x] Pass one bounded calibration on each target. DeepSeek acquired 2/15 and reduced follow-up input 57.2% without recovery; Z.AI acquired 2/15 and remained correct with one recovery, but that cell cost 21.6% more follow-up input than raw replay.
+    - [x] Preserve the first DeepSeek main-batch failure after 6/6 passing cells: a later acquisition returned a terminal answer before reading any locator. Revision 2 now requires the first locator acquisition turn to call the read tool while leaving rank selection to the model.
     - [ ] Complete separate 12-cell DeepSeek and Z.AI sparse batches with quality, provenance, read discipline, usage coverage, median acquisition ratio <= 20% and positive net checkpoint retention.
     - [ ] Attribute the four quadrants without treating locator character reduction as provider-token reduction.
 12. [ ] Derive an adaptive snippet/locator/claim/literal/checkpoint policy from those measurements.

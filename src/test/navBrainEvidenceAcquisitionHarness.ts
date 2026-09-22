@@ -191,6 +191,7 @@ export async function runNavBrainEvidenceSession(options: {
   prepared: PreparedNavBrainEvidenceCase;
   maxProviderCalls?: number;
   maxCandidateReads?: number;
+  requireInitialRead?: boolean;
   signal?: AbortSignal;
   /** Ephemeral native history; may contain provider reasoning and must never be persisted. */
   captureTransientContinuation?: (messages: readonly AIMessage[]) => void;
@@ -229,7 +230,9 @@ export async function runNavBrainEvidenceSession(options: {
       messages,
       signal: options.signal,
       tools: [EVIDENCE_READ_TOOL],
-      toolChoice: "auto",
+      toolChoice: options.requireInitialRead && delivered.size === 0
+        ? "required"
+        : "auto",
       parallelToolCalls: true,
       allowEmptyResponse: false,
       latencyPreference: "balanced",

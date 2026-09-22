@@ -16,6 +16,7 @@ import {
 } from "./navBrainEvidenceAcquisitionHarness";
 import {
   NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+  NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
   buildNavBrainEvidenceCheckpointProjection,
   compareNavBrainEvidenceRetention,
   createNavBrainEvidenceCheckpoint,
@@ -434,6 +435,7 @@ suite("NavBrain evidence lifetime experiment", () => {
     const result = await runNavBrainEvidenceLifetimeFork({
       provider,
       prepared,
+      protocolVersion: NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
       followUp: {
         id: "rejected-second-factor",
         question:
@@ -447,7 +449,12 @@ suite("NavBrain evidence lifetime experiment", () => {
       branchOrder: ["checkpoint", "raw-replay"],
     });
 
-    assert.strictEqual(result.protocolVersion, "navbrain-evidence-lifetime-v2");
+    assert.strictEqual(
+      result.protocolVersion,
+      NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
+    );
+    assert.strictEqual(requests[0].toolChoice, "required");
+    assert.strictEqual(requests[1].toolChoice, "auto");
     assert.strictEqual(result.providerCalls, 4);
     assert.strictEqual(result.rawReplay.evaluation.passed, true);
     assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
@@ -960,7 +967,7 @@ interface LifetimeFixture {
 interface DenseSparseMatrixFixture {
   schemaVersion: 1;
   protocolVersion: "navbrain-dense-sparse-matrix-v1";
-  evaluatorRevision: 1;
+  evaluatorRevision: 2;
   checkpointRevision: 6;
   evidenceRegime: "sparse";
   candidateCount: 15;
