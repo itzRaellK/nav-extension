@@ -1,6 +1,6 @@
 # Epistemic Memory Architecture
 
-Status: accepted conceptual architecture; decision-state through minimum Executive Controller gates passed; dense x sparse matrix is next; production NavNeuron not implemented
+Status: accepted conceptual architecture; decision-state through dense x sparse gates passed; adaptive evidence policy is next; production NavNeuron not implemented
 Updated: 2026-09-22
 
 ## Purpose
@@ -679,6 +679,8 @@ The next test-only runtime therefore preserves branch results independently, saf
 
 The complete revision-5 Z.AI matrix then passed 12/12 in both branches with complete provenance and token coverage. Median follow-up input fell 55.2%, and acquisition-inclusive input fell 28.5%. One cell voluntarily recovered two current references and remained correct but cost more than raw replay, while the other eleven pairs saved follow-up input. This supports adaptive attention rather than universal recovery: a compact checkpoint is economical when sufficient, and literal reactivation must be charged when invoked. All support-gap lists in the passing matrix were empty, so completed gap-triggered validation and separate sparse-regime fixtures remain pending.
 
+The later `navbrain-dense-sparse-matrix-v1` closes that separate sparse-regime gate without changing the dense controls. Each of four task families exposed 15 current locators with exactly two privately required material sources at scattered ranks. Both targets passed 12/12 raw and 12/12 checkpoint branches with complete provenance and discipline. DeepSeek acquired a median 20.0% of candidates, then reduced checkpoint follow-up input 59.7% and acquisition-inclusive input 25.4%. Z.AI acquired 13.3%, then reduced them 65.8% and 29.8%. Both sparse targets measured 73.1% fewer initial serialized characters for locators than the same 15 full snippets; this is intentionally not called a provider-token saving. Three Z.AI cells needed one recovery and were individually more expensive than raw replay, confirming that literal reactivation must remain exceptional and costed. These results unblock an adaptive representation policy; they do not themselves define it or authorize production integration.
+
 ## Responsibility Boundaries
 
 | Component | Owns | Must not own |
@@ -770,7 +772,7 @@ Later features such as generalized contradiction resolution, numeric confidence,
 - two decisions can share evidence without closing or evicting each other;
 - live forced-gap runs complete on DeepSeek and Z.AI without private evaluator knowledge entering runtime input;
 - stored, working and projected nodes plus tokens, latency, tool calls, recoveries, rereads, replay and cost per correct decision are reported separately;
-- production integration remains blocked until the forced-gap gate and decision-scoped lifetime gates pass.
+- production integration remains blocked until the adaptive evidence policy is derived from the completed dense/sparse matrix and passes its own gates.
 
 ## Non-Goals
 

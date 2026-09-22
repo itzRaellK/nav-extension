@@ -2,7 +2,7 @@
 
 Data da auditoria: 2026-09-22
 
-Revisão auditada: `3d6fad6`; atualizada depois com os slices locais até Executive Controller ainda não commitados
+Revisão auditada: `3d6fad6`; atualizada depois com os slices experimentais e a matriz dense × sparse executada sobre `a5a3de8`
 
 Fonte de verdade: checkout local, código, fixtures, testes e documentação ativa. Conversas anteriores não foram usadas como evidência.
 
@@ -12,8 +12,8 @@ Fonte de verdade: checkout local, código, fixtures, testes e documentação ati
 - **Suíte atual:** **553 testes passando** no Extension Test Host.
 - **Validação executada:** a auditoria original passou `npm run preflight` e `npm run package` com 520 testes. Os incrementos posteriores de PromptProjection, DecisionCheckpoint, ActivationSession, Executive Controller e congelamento offline da matriz sparse passaram novamente typecheck, lint, build e a suíte completa, agora com 553 testes. A resolução remota da versão do VS Code foi bloqueada por `EACCES`, e o runner utilizou a cópia local já instalada do VS Code 1.135.0. Isso não afetou a suíte.
 - **VSIX/smoke mais recente confirmado:** o smoke completo de instalação/uso privado continua sendo o de `nav.nav@0.1.2`, com edição aprovada, verificação, ProjectMemory e undo exato (`docs/product/release-readiness.md:24-24`). Há um smoke instalado mais novo e específico do NavBrain em `nav.nav@0.1.6`, que confirmou reconciliação/eventos e embeddings locais 3 → 1 → 0 (`docs/architecture/context-pipeline.md:287-295`). Não há evidência no repositório de um novo smoke completo de edição/undo do checkout `0.1.6` atual.
-- **Trabalho ativo:** `DecisionState`, forced-gap, `RetentionLease`, WorkingSet por consumidores, PromptProjection mensurável, DecisionCheckpoint lifecycle-driven, ActivationSession run-scoped e Executive Controller mínimo passaram seus gates experimentais. O protocolo sparse da **matriz congelada dense × sparse** está implementado; uma calibração passou em cada provider, e faltam as matrizes live separadas de 12 células em DeepSeek e Z.AI.
-- **Próximo gate oficial:** comparar replay bruto e lifetime/checkpoint nos regimes dense e sparse, separando ganho de seletividade inicial do ganho de retenção posterior. Política adaptativa e integração no Agent ficam depois desse gate.
+- **Trabalho ativo:** `DecisionState`, forced-gap, `RetentionLease`, WorkingSet por consumidores, PromptProjection mensurável, DecisionCheckpoint lifecycle-driven, ActivationSession run-scoped e Executive Controller mínimo passaram seus gates experimentais. A **matriz congelada dense × sparse** também foi concluída em DeepSeek e Z.AI, com 12/12 raw e 12/12 checkpoint em cada provider.
+- **Próximo gate oficial:** derivar e testar a política adaptativa `snippet | locator | claim | literal recovery | checkpoint` a partir dos resultados dense × sparse. A integração mínima no Agent permanece depois desse gate.
 
 ## 2. Arquitetura atual do Nav
 
@@ -411,8 +411,9 @@ Principais evals ativos/registrados:
 - decision-state-forced-gap: passou 3/3 nos dois providers;
 - RetentionLease: seis regressões focadas, passou;
 - decision-oriented WorkingSet: cinco regressões focadas, passou;
-- PromptProjection sobre esse WorkingSet: seis regressões focadas passaram; caracteres totais, únicos, repetidos e deliberadamente excluídos são mensuráveis. Ainda não há benchmark live nem adoção no runtime.
+- PromptProjection sobre esse WorkingSet: seis regressões focadas passaram; caracteres totais, únicos, repetidos e deliberadamente excluídos são mensuráveis. A fronteira de checkpoint foi medida ao vivo na matriz dense × sparse, mas a PromptProjection genérica ainda não foi adotada no runtime.
 - DecisionCheckpoint lifecycle-driven: nove regressões focadas passaram; emissão ocorre somente na transição autoritativa para `closed`, o payload é imutável e uma avaliação separada bloqueia projeção stale/missing sem reescrever o passado.
+- dense × sparse: DeepSeek e Z.AI passaram 12/12 por branch. DeepSeek adquiriu mediana de 20,0% dos 15 candidatos e reduziu input de follow-up/end-to-end em 59,7%/25,4%; Z.AI adquiriu 13,3% e reduziu 65,8%/29,8%. A redução inicial de 73,1% é de caracteres serializados, não de tokens observados.
 
 ## 15. Release readiness
 
@@ -455,18 +456,18 @@ Somente divergências concretas encontradas:
 | WorkingMemory | Sim, por budget/recência | Telemetria seletiva | Sim | Paridade com request efetivo e lifetime decisório |
 | ContextCondenser | Sim | Selective-context evals | Sim | Métricas/reliability, sem gate imediato |
 | NavBrain | Sim | Discovery evals | Sim | Manter freshness; política adaptativa depois dos gates |
-| Locators | Não no fluxo | Sim, módulo + harness/live | Sim | Dense/sparse antes de adoção |
-| Evidence Lifetime | Não | Sim, dense, projeção, checkpoint, sessão e controller passaram | Sim | Matriz dense × sparse |
-| DecisionCheckpoint | Não | Sim, lifecycle-driven e composto na sessão | Sim | Matriz dense × sparse |
+| Locators | Não no fluxo | Sim, módulo + harness/live | Sim | Política adaptativa antes de adoção |
+| Evidence Lifetime | Não | Sim, dense e sparse passaram nos dois providers | Sim | Política adaptativa |
+| DecisionCheckpoint | Não | Sim, lifecycle-driven, composto e medido | Sim | Política adaptativa |
 | DecisionState | Não | Sim, reducer completo | Sim | Já liberou leases/WorkingSet |
 | MaterialGap | Não | Sim | Sim | Generalização só após projeção/sessão |
 | SufficiencyAssessment | Não | Sim | Sim | Entrada do controller; medir na matriz |
 | RetentionLease | Não | Sim | Sim | Integrar somente depois dos gates seguintes |
 | WorkingSet por consumidores | Não | Sim | Sim | Alimenta PromptProjection experimental |
-| PromptProjection | Não | Sim, boundary mensurável e session-scoped | Sim | Medição dense × sparse após controller |
-| ActivationSession | Não | Sim, run-scoped | Sim | Base da matriz dense × sparse |
+| PromptProjection | Não | Sim, boundary mensurável e session-scoped | Sim | Política adaptativa |
+| ActivationSession | Não | Sim, run-scoped | Sim | Política adaptativa e integração mínima posterior |
 | NavNeuron | Não | Embriões separados | Sim | Integração mínima só no fim da sequência |
-| Executive Controller | Não | Sim, mínimo e auditável | Sim | Alimentar matriz dense × sparse |
+| Executive Controller | Não | Sim, mínimo e auditável | Sim | Consumir a política adaptativa futura |
 | ProjectMemory | Sim | Testes | Sim | Curadoria/evolução incremental |
 | Subtask orchestration | Sim, sequencial | E2Es/model diagnostics | Sim | Comparativos e evidence limits |
 | Verification | Sim | Live E2Es | Sim | Melhorar cobertura semântica/UX |
@@ -533,9 +534,9 @@ Literal/reasoning/tool transcript consumido
 
 ## 19. Próximo passo oficial
 
-- **Próximo passo:** executar a matriz congelada dense × sparse sobre os mecanismos experimentais já provados.
-- **Gate:** medir separadamente replay bruto versus lifetime/checkpoint quando quase toda evidência é relevante e quando 10–20 candidatos contêm somente 1–3 fontes materiais, atribuindo ganhos a seletividade, retenção ou ambos.
-- **Bloqueado até esse gate:** política adaptativa e integração mínima do NavNeuron ao AgentRuntime.
+- **Próximo passo:** derivar e testar a política adaptativa `snippet | locator | claim | literal recovery | checkpoint` usando a matriz dense × sparse concluída.
+- **Gate:** uma política determinística e auditável deve escolher representação sem regredir qualidade, provenance, freshness, disciplina de recovery ou economia líquida nos dois providers.
+- **Bloqueado até esse gate:** integração mínima do NavNeuron ao AgentRuntime.
 
 ## Registro da auditoria
 
@@ -561,4 +562,4 @@ Comandos executados:
 
 Workspace: **não permaneceu byte a byte inalterado**, porque este pedido autorizou preencher `docs/arquitetura-details.md`. Nenhum arquivo de código, configuração, fixture ou outro documento foi editado por esta auditoria. Antes da escrita, o checkout já apresentava `docs/details.md` removido e `docs/arquitetura-details.md` não rastreado/vazio; essa movimentação preexistente foi preservada. Nenhuma chamada de modelo ou provider pago foi executada. O runner tentou resolver a versão do VS Code pela rede, recebeu `EACCES` e usou a instalação local 1.135.0; não houve download.
 
-Atualização posterior autorizada: depois da auditoria somente leitura, o desenvolvimento prosseguiu com os slices experimentais de PromptProjection, DecisionCheckpoint, ActivationSession e Executive Controller, além do protocolo da matriz sparse e das atualizações documentais correspondentes. Essas etapas alteraram somente harnesses/testes experimentais, o WorkingSet experimental, fixtures/runners experimentais e a documentação. O protocolo sparse fez uma calibração limitada em DeepSeek e outra em Z.AI; ambas passaram após a revisão pública de tratamento de gap. A suíte local passa 553 testes e nenhum fluxo de produção foi alterado.
+Atualização posterior autorizada: depois da auditoria somente leitura, o desenvolvimento prosseguiu com os slices experimentais de PromptProjection, DecisionCheckpoint, ActivationSession e Executive Controller, além do protocolo e das execuções da matriz sparse. Essas etapas alteraram somente harnesses/testes experimentais, o WorkingSet experimental, fixtures/runners experimentais e a documentação. O batch final DeepSeek passou 12/12 por branch em 48 chamadas; o batch final Z.AI passou 12/12 por branch em 51 chamadas após uma calibração de capacidade de output. A suíte local passa 553 testes e nenhum fluxo de produção foi alterado.
