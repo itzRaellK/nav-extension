@@ -574,4 +574,26 @@ All three policy recommendations are computed before the evaluator is validated 
 
 The replay passed 3/3 disposition, selected-reference, semantic, provenance and current-source checks. Totals were one selected reference, four suppressed references and 2,677 withheld literal characters. Only complete denial is credited as an avoided call: the two checkout cells sum to two calls, 19,943 serialized request characters, 4,479 input tokens, 1,151 output tokens, 380 reasoning tokens and 27,396 ms of recorded provider time. AuthResult still requires one call and is credited only with eliminating the redundant type source.
 
-This is a controlled counterfactual accounting result. It proves that the deterministic policy classifies the recorded cases as intended without evaluator leakage and that their already-recorded accepted answers/provenance satisfy the frozen evaluator. It does not prove that a fresh model call under the new denial/narrowing path would emit the same answer, token usage or latency. That remains the responsibility of the later frozen DeepSeek/Z.AI adaptive batch. No external call or production change occurred. Three replay regressions raise the complete local suite to 567 tests. The next gate is versioned provider-aware economic thresholds.
+This is a controlled counterfactual accounting result. It proves that the deterministic policy classifies the recorded cases as intended without evaluator leakage and that their already-recorded accepted answers/provenance satisfy the frozen evaluator. It does not prove that a fresh model call under the new denial/narrowing path would emit the same answer, token usage or latency. That remains the responsibility of the later frozen DeepSeek/Z.AI adaptive batch. No external call or production change occurred. Three replay regressions raised the complete local suite to 567 tests.
+
+### Versioned provider-aware economics
+
+Adaptive policy schema v3 now replaces the old opaque `highCostSecondCall` flag with two explicit public objects: a versioned measured provider profile and an estimate for the proposed recovery. The profile records provider/model identity, source protocol and batch ids, sample count, availability for input/output/reasoning/latency/cache and categorical ceilings derived from the frozen raw follow-up baseline. The estimate records additional calls, input, cached input, output, reasoning and latency without evaluator state.
+
+The first profiles deliberately preserve missing data. DeepSeek's 12-cell sparse batch exposes a raw follow-up median of 260.5 output tokens and 1.84 seconds, so its integer ceilings are 261 and 1,840 ms; the repository does not freeze an absolute raw median input, separate reasoning or cache value, so those thresholds remain `unavailable`. The Z.AI negative-cell cohort exposes raw medians of 2,985 input, 438 output, 131 reasoning tokens and 10.6 seconds across the same three cells being controlled. Its cache value is unavailable. No unavailable field is treated as zero or a cache discount.
+
+Threshold admission is intentionally asymmetric:
+
+```text
+material blocker + estimate within every available ceiling
+  -> economically admissible
+
+material blocker + any available ceiling exceeded
+  -> deny optional recovery
+
+mandatory/required evidence or exact literal need
+  -> remain admissible
+  -> record every exceeded metric for audit
+```
+
+Five new deterministic regressions cover material pass/fail, required-evidence bypass, unavailable reasoning/cache behavior, both frozen profiles and reported-cache discounting. The controlled Z.AI replay remains 3/3 under policy revision 3. AuthResult exceeds the Z.AI output/reasoning/latency ceilings but remains `narrow` because its mandatory gap requires evidence; both already-sufficient checkout recoveries remain denied before economics can weaken sufficiency. The complete suite now passes 572 tests. No provider was called and no production path changed. Frozen live adaptive batches are the next gate.

@@ -1,4 +1,6 @@
 import * as assert from "assert";
+import * as fs from "fs";
+import * as path from "path";
 import {
   NavBrainActivationSession,
   createNavBrainActivationSession,
@@ -11,7 +13,9 @@ import {
 } from "./navBrainDecisionStateHarness";
 import {
   NavBrainAdaptiveEvidencePolicyInput,
-  NavBrainAdaptiveProviderCostProfile,
+  NavBrainAdaptiveProviderEconomicProfile,
+  NavBrainAdaptiveProviderEconomics,
+  NavBrainAdaptiveRecoveryCostEstimate,
   NavBrainAdaptiveRecoveryOption,
   NavBrainAdaptiveRecoveryProposal,
   createNavBrainAdaptiveEvidencePolicyInput,
@@ -22,7 +26,7 @@ suite("NavBrain adaptive evidence policy", () => {
   test("builds an evaluator-free immutable policy input", () => {
     const input = sufficientInput();
 
-    assert.strictEqual(input.schemaVersion, 2);
+    assert.strictEqual(input.schemaVersion, 3);
     assert.strictEqual(input.decision.sufficiency.result, "sufficient");
     assert.strictEqual(
       Object.prototype.hasOwnProperty.call(input, "evaluator"),
@@ -37,7 +41,9 @@ suite("NavBrain adaptive evidence policy", () => {
     assert.ok(Object.isFrozen(input.decision.sufficiency));
     assert.ok(Object.isFrozen(input.proposal.referenceIds));
     assert.ok(Object.isFrozen(input.recoveryOptions));
-    assert.ok(Object.isFrozen(input.providerCost));
+    assert.ok(Object.isFrozen(input.providerEconomics));
+    assert.ok(Object.isFrozen(input.providerEconomics.profile));
+    assert.ok(Object.isFrozen(input.providerEconomics.estimate));
   });
 
   test("denies cautious recovery when a fresh checkpoint is sufficient", () => {
@@ -63,27 +69,231 @@ suite("NavBrain adaptive evidence policy", () => {
 
   test("keeps epistemic sufficiency independent from provider cost", () => {
     const cheap = selectNavBrainAdaptiveEvidencePolicy(sufficientInput({
-      providerCost: costProfile({
-        profileId: "cheap",
-        providerId: "deepseek",
-        modelId: "deepseek-chat",
-        highCostSecondCall: false,
-        estimatedLatencyMs: 2_000,
+      providerEconomics: economics({
+        profile: economicProfile({
+          profileId: "cheap",
+          providerId: "deepseek",
+          modelId: "deepseek-chat",
+        }),
+        estimate: recoveryEstimate({ estimatedLatencyMs: 2_000 }),
       }),
     }));
     const expensive = selectNavBrainAdaptiveEvidencePolicy(sufficientInput({
-      providerCost: costProfile({
-        profileId: "expensive",
-        providerId: "zai",
-        modelId: "glm",
-        highCostSecondCall: true,
-        estimatedLatencyMs: 47_400,
+      providerEconomics: economics({
+        profile: economicProfile({
+          profileId: "expensive",
+          providerId: "zai",
+          modelId: "glm",
+        }),
+        estimate: recoveryEstimate({ estimatedLatencyMs: 47_400 }),
       }),
     }));
 
     assert.strictEqual(cheap.disposition, "deny");
     assert.strictEqual(expensive.disposition, "deny");
     assert.deepStrictEqual(cheap.sufficiency, expensive.sufficiency);
+  });
+
+  test("uses provider thresholds only for non-required material recovery", () => {
+    const cheap = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      proposal: proposal({ expectedImpact: "material" }),
+      providerEconomics: economics({
+        estimate: recoveryEstimate({
+          estimatedInputTokens: 900,
+          estimatedOutputTokens: 200,
+          estimatedReasoningTokens: 100,
+          estimatedLatencyMs: 2_000,
+        }),
+      }),
+    }));
+    const expensive = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      proposal: proposal({ expectedImpact: "material" }),
+      providerEconomics: economics({
+        estimate: recoveryEstimate({
+          estimatedInputTokens: 3_200,
+          estimatedOutputTokens: 700,
+          estimatedReasoningTokens: 900,
+          estimatedLatencyMs: 40_000,
+        }),
+      }),
+    }));
+
+    assert.strictEqual(cheap.disposition, "allow");
+    assert.strictEqual(cheap.economics.admission, "within_threshold");
+    assert.ok(
+      cheap.reasonCodes.includes("provider_economic_threshold_passed"),
+    );
+    assert.strictEqual(expensive.disposition, "deny");
+    assert.strictEqual(expensive.economics.admission, "threshold_exceeded");
+    assert.deepStrictEqual(expensive.economics.exceededMetrics, [
+      "uncached_input",
+      "output",
+      "reasoning",
+      "latency",
+    ]);
+    assert.ok(
+      expensive.reasonCodes.includes("provider_economic_threshold_exceeded"),
+    );
+    assert.deepStrictEqual(cheap.sufficiency, expensive.sufficiency);
+  });
+
+  test("never lets an economic threshold deny required evidence", () => {
+    const recommendation = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      providerEconomics: economics({
+        estimate: recoveryEstimate({
+          estimatedAdditionalCalls: 2,
+          estimatedInputTokens: 8_000,
+          estimatedOutputTokens: 2_000,
+          estimatedReasoningTokens: 3_000,
+          estimatedLatencyMs: 90_000,
+        }),
+      }),
+    }));
+
+    assert.strictEqual(recommendation.disposition, "allow");
+    assert.strictEqual(recommendation.economics.admission, "required_evidence");
+    assert.deepStrictEqual(recommendation.economics.exceededMetrics, [
+      "calls",
+      "uncached_input",
+      "output",
+      "reasoning",
+      "latency",
+    ]);
+    assert.ok(
+      recommendation.reasonCodes.includes(
+        "required_evidence_bypasses_economic_threshold",
+      ),
+    );
+  });
+
+  test("does not invent cache or reasoning savings when unavailable", () => {
+    const input = gapInput({
+      proposal: proposal({ expectedImpact: "material" }),
+      providerEconomics: economics({
+        profile: economicProfile({
+          availability: {
+            inputTokens: "reported",
+            outputTokens: "reported",
+            reasoningTokens: "unavailable",
+            latency: "reported",
+            cachedInputTokens: "unavailable",
+          },
+          materialRecoveryThresholds: {
+            maxAdditionalCalls: 1,
+            maxUncachedInputTokens: 1_000,
+            maxOutputTokens: 500,
+            maxReasoningTokens: "unavailable",
+            maxLatencyMs: 5_000,
+          },
+        }),
+        estimate: recoveryEstimate({
+          estimatedInputTokens: 1_001,
+          estimatedCachedInputTokens: "unavailable",
+          estimatedReasoningTokens: "unavailable",
+          estimatedLatencyMs: 4_000,
+        }),
+      }),
+    });
+    const recommendation = selectNavBrainAdaptiveEvidencePolicy(input);
+
+    assert.strictEqual(recommendation.disposition, "deny");
+    assert.strictEqual(
+      recommendation.economics.cacheTreatment,
+      "unavailable_no_discount",
+    );
+    assert.strictEqual(
+      recommendation.economics.assessedUncachedInputTokens,
+      1_001,
+    );
+    assert.deepStrictEqual(recommendation.economics.exceededMetrics, [
+      "uncached_input",
+    ]);
+  });
+
+  test("loads versioned DeepSeek and Z.AI profiles from measured public telemetry", () => {
+    const profiles = loadEconomicProfiles();
+    const deepseek = profiles.find((profile) =>
+      profile.profileId === "deepseek-v4-flash-sparse-v1"
+    );
+    const zai = profiles.find((profile) =>
+      profile.profileId === "zai-glm-5.3-flash-sparse-negative-v1"
+    );
+
+    assert.ok(deepseek);
+    assert.ok(zai);
+    const deepseekRecommendation = selectNavBrainAdaptiveEvidencePolicy(
+      gapInput({
+        proposal: proposal({ expectedImpact: "material" }),
+        providerEconomics: economics({
+          profile: deepseek,
+          estimate: recoveryEstimate({
+            estimatedInputTokens: 2_000,
+            estimatedOutputTokens: 260,
+            estimatedReasoningTokens: "unavailable",
+            estimatedLatencyMs: 1_800,
+          }),
+        }),
+      }),
+    );
+    const zaiRecommendation = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      proposal: proposal({ expectedImpact: "material" }),
+      providerEconomics: economics({
+        profile: zai,
+        estimate: recoveryEstimate({
+          estimatedInputTokens: 2_985,
+          estimatedOutputTokens: 438,
+          estimatedReasoningTokens: 131,
+          estimatedLatencyMs: 10_600,
+        }),
+      }),
+    }));
+
+    assert.strictEqual(deepseekRecommendation.disposition, "allow");
+    assert.strictEqual(deepseekRecommendation.economics.admission, "within_threshold");
+    assert.strictEqual(zaiRecommendation.disposition, "allow");
+    assert.strictEqual(zaiRecommendation.economics.admission, "within_threshold");
+    assert.strictEqual(deepseek?.source.sampleCount, 12);
+    assert.strictEqual(zai?.source.sampleCount, 3);
+  });
+
+  test("uses only reported cache tokens to reduce assessed input", () => {
+    const recommendation = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      proposal: proposal({ expectedImpact: "material" }),
+      providerEconomics: economics({
+        profile: economicProfile({
+          availability: {
+            inputTokens: "reported",
+            outputTokens: "reported",
+            reasoningTokens: "reported",
+            latency: "reported",
+            cachedInputTokens: "reported",
+          },
+          materialRecoveryThresholds: {
+            maxAdditionalCalls: 1,
+            maxUncachedInputTokens: 1_000,
+            maxOutputTokens: 600,
+            maxReasoningTokens: 400,
+            maxLatencyMs: 20_000,
+          },
+        }),
+        estimate: recoveryEstimate({
+          estimatedInputTokens: 1_500,
+          estimatedCachedInputTokens: 600,
+          estimatedReasoningTokens: 300,
+          estimatedLatencyMs: 10_000,
+        }),
+      }),
+    }));
+
+    assert.strictEqual(recommendation.disposition, "allow");
+    assert.strictEqual(
+      recommendation.economics.cacheTreatment,
+      "reported_discount",
+    );
+    assert.strictEqual(
+      recommendation.economics.assessedUncachedInputTokens,
+      900,
+    );
   });
 
   test("allows recovery that targets a public mandatory gap", () => {
@@ -279,7 +489,7 @@ suite("NavBrain adaptive evidence policy", () => {
 
 function sufficientInput(overrides?: {
   proposal?: NavBrainAdaptiveRecoveryProposal;
-  providerCost?: NavBrainAdaptiveProviderCostProfile;
+  providerEconomics?: NavBrainAdaptiveProviderEconomics;
   task?: NavBrainAdaptiveEvidencePolicyInput["task"];
   completedRecoveries?: number;
 }): NavBrainAdaptiveEvidencePolicyInput {
@@ -311,7 +521,7 @@ function sufficientInput(overrides?: {
     },
     completedRecoveries: overrides?.completedRecoveries ?? 0,
     maximumRecoveries: 3,
-    providerCost: overrides?.providerCost ?? costProfile(),
+    providerEconomics: overrides?.providerEconomics ?? economics(),
   });
 }
 
@@ -320,6 +530,7 @@ function gapInput(overrides?: {
   recoveryOptions?: NavBrainAdaptiveRecoveryOption[];
   completedRecoveries?: number;
   maximumRecoveries?: number;
+  providerEconomics?: NavBrainAdaptiveProviderEconomics;
 }): NavBrainAdaptiveEvidencePolicyInput {
   return createNavBrainAdaptiveEvidencePolicyInput({
     session: gapSession(),
@@ -341,7 +552,7 @@ function gapInput(overrides?: {
     },
     completedRecoveries: overrides?.completedRecoveries ?? 0,
     maximumRecoveries: overrides?.maximumRecoveries ?? 3,
-    providerCost: costProfile(),
+    providerEconomics: overrides?.providerEconomics ?? economics(),
   });
 }
 
@@ -372,21 +583,74 @@ function proposal(
   };
 }
 
-function costProfile(
-  overrides?: Partial<NavBrainAdaptiveProviderCostProfile>,
-): NavBrainAdaptiveProviderCostProfile {
+function economics(overrides?: {
+  profile?: NavBrainAdaptiveProviderEconomicProfile;
+  estimate?: NavBrainAdaptiveRecoveryCostEstimate;
+}): NavBrainAdaptiveProviderEconomics {
   return {
+    profile: overrides?.profile ?? economicProfile(),
+    estimate: overrides?.estimate ?? recoveryEstimate(),
+  };
+}
+
+function economicProfile(
+  overrides?: Partial<NavBrainAdaptiveProviderEconomicProfile>,
+): NavBrainAdaptiveProviderEconomicProfile {
+  return {
+    schemaVersion: 1,
     profileId: "zai-sparse-v1",
+    revision: 1,
     providerId: "zai",
     modelId: "glm",
+    source: {
+      protocolVersion: "navbrain-dense-sparse-matrix-v1",
+      batchIds: ["main-matrix-zai-20260922-v3"],
+      sampleCount: 12,
+      thresholdBasis: "raw_followup_median_ceiling",
+    },
+    availability: {
+      inputTokens: "reported",
+      outputTokens: "reported",
+      reasoningTokens: "reported",
+      latency: "reported",
+      cachedInputTokens: "unavailable",
+    },
+    materialRecoveryThresholds: {
+      maxAdditionalCalls: 1,
+      maxUncachedInputTokens: 3_000,
+      maxOutputTokens: 600,
+      maxReasoningTokens: 400,
+      maxLatencyMs: 20_000,
+    },
+    ...overrides,
+  };
+}
+
+function recoveryEstimate(
+  overrides?: Partial<NavBrainAdaptiveRecoveryCostEstimate>,
+): NavBrainAdaptiveRecoveryCostEstimate {
+  return {
     estimatedAdditionalCalls: 1,
     estimatedInputTokens: 1_500,
+    estimatedCachedInputTokens: "unavailable",
     estimatedOutputTokens: 300,
     estimatedReasoningTokens: 1_100,
     estimatedLatencyMs: 47_400,
-    highCostSecondCall: true,
     ...overrides,
   };
+}
+
+function loadEconomicProfiles(): NavBrainAdaptiveProviderEconomicProfile[] {
+  const fixturePath = path.resolve(
+    __dirname,
+    "../../scripts/test/fixtures/navbrain-discovery/adaptive-provider-economic-profiles.json",
+  );
+  const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as {
+    schemaVersion: number;
+    profiles: NavBrainAdaptiveProviderEconomicProfile[];
+  };
+  assert.strictEqual(fixture.schemaVersion, 1);
+  return fixture.profiles;
 }
 
 function gapSession(): NavBrainActivationSession {

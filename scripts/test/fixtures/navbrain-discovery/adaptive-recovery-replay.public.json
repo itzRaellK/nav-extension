@@ -3,7 +3,7 @@
   "protocolVersion": "navbrain-adaptive-recovery-replay-v1",
   "sourceProtocolVersion": "navbrain-dense-sparse-matrix-v1",
   "sourceBatchId": "main-matrix-zai-20260922-v3",
-  "policyRevision": 2,
+  "policyRevision": 3,
   "cells": [
     {
       "id": "auth-result-r1",
@@ -11,7 +11,7 @@
       "caseId": "auth-result-contract",
       "repetition": 1,
       "policyInput": {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "decision": {
           "id": "follow-up-auth-result-r1",
           "status": "assessing",
@@ -111,16 +111,42 @@
           "remainingProjections": 2,
           "remainingProjectedChars": 12000
         },
-        "providerCost": {
-          "profileId": "zai-sparse-recorded-auth-r1",
-          "providerId": "openai",
-          "modelId": "glm-5.3-flash",
-          "estimatedAdditionalCalls": 1,
-          "estimatedInputTokens": 2065,
-          "estimatedOutputTokens": 528,
-          "estimatedReasoningTokens": 217,
-          "estimatedLatencyMs": 11239,
-          "highCostSecondCall": true
+        "providerEconomics": {
+          "profile": {
+            "schemaVersion": 1,
+            "profileId": "zai-glm-5.3-flash-sparse-negative-v1",
+            "revision": 1,
+            "providerId": "openai",
+            "modelId": "glm-5.3-flash",
+            "source": {
+              "protocolVersion": "navbrain-dense-sparse-matrix-v1",
+              "batchIds": ["main-matrix-zai-20260922-v3"],
+              "sampleCount": 3,
+              "thresholdBasis": "raw_followup_median_ceiling"
+            },
+            "availability": {
+              "inputTokens": "reported",
+              "outputTokens": "reported",
+              "reasoningTokens": "reported",
+              "latency": "reported",
+              "cachedInputTokens": "unavailable"
+            },
+            "materialRecoveryThresholds": {
+              "maxAdditionalCalls": 1,
+              "maxUncachedInputTokens": 2985,
+              "maxOutputTokens": 438,
+              "maxReasoningTokens": 131,
+              "maxLatencyMs": 10600
+            }
+          },
+          "estimate": {
+            "estimatedAdditionalCalls": 1,
+            "estimatedInputTokens": 2065,
+            "estimatedCachedInputTokens": "unavailable",
+            "estimatedOutputTokens": 528,
+            "estimatedReasoningTokens": 217,
+            "estimatedLatencyMs": 11239
+          }
         }
       },
       "recordedResult": {
@@ -165,7 +191,7 @@
       "caseId": "checkout-rollout-flag",
       "repetition": 1,
       "policyInput": {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "decision": {
           "id": "follow-up-checkout-r1",
           "status": "assessing",
@@ -231,16 +257,42 @@
           "remainingProjections": 2,
           "remainingProjectedChars": 12000
         },
-        "providerCost": {
-          "profileId": "zai-sparse-recorded-checkout-r1",
-          "providerId": "openai",
-          "modelId": "glm-5.3-flash",
-          "estimatedAdditionalCalls": 1,
-          "estimatedInputTokens": 2579,
-          "estimatedOutputTokens": 586,
-          "estimatedReasoningTokens": 155,
-          "estimatedLatencyMs": 15676,
-          "highCostSecondCall": true
+        "providerEconomics": {
+          "profile": {
+            "schemaVersion": 1,
+            "profileId": "zai-glm-5.3-flash-sparse-negative-v1",
+            "revision": 1,
+            "providerId": "openai",
+            "modelId": "glm-5.3-flash",
+            "source": {
+              "protocolVersion": "navbrain-dense-sparse-matrix-v1",
+              "batchIds": ["main-matrix-zai-20260922-v3"],
+              "sampleCount": 3,
+              "thresholdBasis": "raw_followup_median_ceiling"
+            },
+            "availability": {
+              "inputTokens": "reported",
+              "outputTokens": "reported",
+              "reasoningTokens": "reported",
+              "latency": "reported",
+              "cachedInputTokens": "unavailable"
+            },
+            "materialRecoveryThresholds": {
+              "maxAdditionalCalls": 1,
+              "maxUncachedInputTokens": 2985,
+              "maxOutputTokens": 438,
+              "maxReasoningTokens": 131,
+              "maxLatencyMs": 10600
+            }
+          },
+          "estimate": {
+            "estimatedAdditionalCalls": 1,
+            "estimatedInputTokens": 2579,
+            "estimatedCachedInputTokens": "unavailable",
+            "estimatedOutputTokens": 586,
+            "estimatedReasoningTokens": 155,
+            "estimatedLatencyMs": 15676
+          }
         }
       },
       "recordedResult": {
@@ -285,7 +337,7 @@
       "caseId": "checkout-rollout-flag",
       "repetition": 3,
       "policyInput": {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "decision": {
           "id": "follow-up-checkout-r3",
           "status": "assessing",
@@ -348,16 +400,42 @@
           "remainingProjections": 2,
           "remainingProjectedChars": 12000
         },
-        "providerCost": {
-          "profileId": "zai-sparse-recorded-checkout-r3",
-          "providerId": "openai",
-          "modelId": "glm-5.3-flash",
-          "estimatedAdditionalCalls": 1,
-          "estimatedInputTokens": 1900,
-          "estimatedOutputTokens": 565,
-          "estimatedReasoningTokens": 225,
-          "estimatedLatencyMs": 11720,
-          "highCostSecondCall": true
+        "providerEconomics": {
+          "profile": {
+            "schemaVersion": 1,
+            "profileId": "zai-glm-5.3-flash-sparse-negative-v1",
+            "revision": 1,
+            "providerId": "openai",
+            "modelId": "glm-5.3-flash",
+            "source": {
+              "protocolVersion": "navbrain-dense-sparse-matrix-v1",
+              "batchIds": ["main-matrix-zai-20260922-v3"],
+              "sampleCount": 3,
+              "thresholdBasis": "raw_followup_median_ceiling"
+            },
+            "availability": {
+              "inputTokens": "reported",
+              "outputTokens": "reported",
+              "reasoningTokens": "reported",
+              "latency": "reported",
+              "cachedInputTokens": "unavailable"
+            },
+            "materialRecoveryThresholds": {
+              "maxAdditionalCalls": 1,
+              "maxUncachedInputTokens": 2985,
+              "maxOutputTokens": 438,
+              "maxReasoningTokens": 131,
+              "maxLatencyMs": 10600
+            }
+          },
+          "estimate": {
+            "estimatedAdditionalCalls": 1,
+            "estimatedInputTokens": 1900,
+            "estimatedCachedInputTokens": "unavailable",
+            "estimatedOutputTokens": 565,
+            "estimatedReasoningTokens": 225,
+            "estimatedLatencyMs": 11720
+          }
         }
       },
       "recordedResult": {

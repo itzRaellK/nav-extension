@@ -49,16 +49,69 @@ export interface NavBrainAdaptiveRetrievalSignals {
   relevanceConcentration: "concentrated" | "mixed" | "sparse" | "unknown";
 }
 
-export interface NavBrainAdaptiveProviderCostProfile {
+export type NavBrainAdaptiveMetricAvailability = "reported" | "unavailable";
+
+export type NavBrainAdaptiveEconomicMetric =
+  | "calls"
+  | "uncached_input"
+  | "output"
+  | "reasoning"
+  | "latency";
+
+export interface NavBrainAdaptiveProviderEconomicProfile {
+  schemaVersion: 1;
   profileId: string;
+  revision: number;
   providerId: string;
   modelId: string;
+  source: {
+    protocolVersion: string;
+    batchIds: string[];
+    sampleCount: number;
+    thresholdBasis: "raw_followup_median_ceiling";
+  };
+  availability: {
+    inputTokens: NavBrainAdaptiveMetricAvailability;
+    outputTokens: NavBrainAdaptiveMetricAvailability;
+    reasoningTokens: NavBrainAdaptiveMetricAvailability;
+    latency: NavBrainAdaptiveMetricAvailability;
+    cachedInputTokens: NavBrainAdaptiveMetricAvailability;
+  };
+  materialRecoveryThresholds: {
+    maxAdditionalCalls: number;
+    maxUncachedInputTokens: number | "unavailable";
+    maxOutputTokens: number | "unavailable";
+    maxReasoningTokens: number | "unavailable";
+    maxLatencyMs: number | "unavailable";
+  };
+}
+
+export interface NavBrainAdaptiveRecoveryCostEstimate {
   estimatedAdditionalCalls: number;
   estimatedInputTokens: number;
+  estimatedCachedInputTokens: number | "unavailable";
   estimatedOutputTokens: number;
   estimatedReasoningTokens: number | "unavailable";
   estimatedLatencyMs: number;
-  highCostSecondCall: boolean;
+}
+
+export interface NavBrainAdaptiveProviderEconomics {
+  profile: NavBrainAdaptiveProviderEconomicProfile;
+  estimate: NavBrainAdaptiveRecoveryCostEstimate;
+}
+
+export interface NavBrainAdaptiveEconomicAssessment {
+  profileId: string;
+  profileRevision: number;
+  admission:
+    | "required_evidence"
+    | "required_literal_need"
+    | "within_threshold"
+    | "threshold_exceeded";
+  exceededMetrics: NavBrainAdaptiveEconomicMetric[];
+  assessedUncachedInputTokens: number;
+  cacheTreatment: "reported_discount" | "unavailable_no_discount";
+  estimate: NavBrainAdaptiveRecoveryCostEstimate;
 }
 
 export interface NavBrainAdaptiveTaskPolicy {
@@ -77,7 +130,7 @@ export interface NavBrainAdaptivePolicyReference {
 }
 
 export interface NavBrainAdaptiveEvidencePolicyInput {
-  schemaVersion: 2;
+  schemaVersion: 3;
   decision: {
     id: string;
     status: string;
@@ -98,7 +151,7 @@ export interface NavBrainAdaptiveEvidencePolicyInput {
     remainingProjections: number;
     remainingProjectedChars: number;
   };
-  providerCost: NavBrainAdaptiveProviderCostProfile;
+  providerEconomics: NavBrainAdaptiveProviderEconomics;
 }
 
 export type NavBrainAdaptiveEvidenceReasonCode =
@@ -119,6 +172,9 @@ export type NavBrainAdaptiveEvidenceReasonCode =
   | "smallest_complete_reference_set"
   | "second_recovery_requires_required_impact"
   | "second_recovery_allowed_for_remaining_blocker"
+  | "provider_economic_threshold_passed"
+  | "provider_economic_threshold_exceeded"
+  | "required_evidence_bypasses_economic_threshold"
   | "recovery_allowed"
   | "recovery_denied";
 
@@ -133,7 +189,7 @@ export interface NavBrainAdaptiveEvidenceRecommendation {
   selectedRecoveryOptionId?: string;
   reasonCodes: NavBrainAdaptiveEvidenceReasonCode[];
   sufficiency: NavBrainSufficiencyAssessment;
-  economics: NavBrainAdaptiveProviderCostProfile;
+  economics: NavBrainAdaptiveEconomicAssessment;
   authority: {
     advisoryOnly: true;
     evaluatorFree: true;
@@ -154,7 +210,7 @@ export function createNavBrainAdaptiveEvidencePolicyInput(options: {
   task: NavBrainAdaptiveTaskPolicy;
   completedRecoveries: number;
   maximumRecoveries: number;
-  providerCost: NavBrainAdaptiveProviderCostProfile;
+  providerEconomics: NavBrainAdaptiveProviderEconomics;
 }): NavBrainAdaptiveEvidencePolicyInput {
   if (options.session.status !== "active") {
     throw new Error(`ActivationSession ${options.session.id} has ended.`);
@@ -181,7 +237,7 @@ export function createNavBrainAdaptiveEvidencePolicyInput(options: {
     options.completedRecoveries,
     options.maximumRecoveries,
   );
-  validateProviderCost(options.providerCost);
+  validateProviderEconomics(options.providerEconomics);
 
   const recoveryOptions = structuredClone(options.recoveryOptions ?? []);
   validateRecoveryOptions(recoveryOptions);
@@ -206,7 +262,7 @@ export function createNavBrainAdaptiveEvidencePolicyInput(options: {
     };
   });
   const input: NavBrainAdaptiveEvidencePolicyInput = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     decision: {
       id: aggregate.decision.id,
       status: aggregate.decision.status,
@@ -241,7 +297,7 @@ export function createNavBrainAdaptiveEvidencePolicyInput(options: {
           options.session.usage.projectedChars,
       ),
     },
-    providerCost: structuredClone(options.providerCost),
+    providerEconomics: structuredClone(options.providerEconomics),
   };
   validateAdaptiveInput(input);
   return deepFreeze(input);
@@ -253,6 +309,13 @@ export function selectNavBrainAdaptiveEvidencePolicy(
   validateAdaptiveInput(input);
   const proposal = input.proposal;
   const requestedReferenceIds = [...proposal.referenceIds];
+  const exactLiteralNeed = proposal.target.kind === "literal_need" &&
+    input.task.literalNeed !== "none";
+  const economicAssessment = assessProviderEconomics(
+    input.providerEconomics,
+    proposal.expectedImpact,
+    exactLiteralNeed,
+  );
   const recommend = (
     disposition: NavBrainAdaptiveEvidenceRecommendation["disposition"],
     selectedRepresentation: NavBrainAdaptiveEvidenceRepresentation,
@@ -270,7 +333,7 @@ export function selectNavBrainAdaptiveEvidencePolicy(
     ...(selectedRecoveryOptionId ? { selectedRecoveryOptionId } : {}),
     reasonCodes: unique(reasonCodes),
     sufficiency: structuredClone(input.decision.sufficiency),
-    economics: structuredClone(input.providerCost),
+    economics: structuredClone(economicAssessment),
     authority: {
       advisoryOnly: true,
       evaluatorFree: true,
@@ -304,8 +367,6 @@ export function selectNavBrainAdaptiveEvidencePolicy(
     ]);
   }
 
-  const exactLiteralNeed = proposal.target.kind === "literal_need" &&
-    input.task.literalNeed !== "none";
   const blocker = classifyProposalBlocker(input);
   if (
     input.decision.sufficiency.result === "sufficient" &&
@@ -333,6 +394,12 @@ export function selectNavBrainAdaptiveEvidencePolicy(
       "recovery_denied",
     ]);
   }
+  if (economicAssessment.admission === "threshold_exceeded") {
+    return recommend("deny", fallbackRepresentation(input), [], [
+      "provider_economic_threshold_exceeded",
+      "recovery_denied",
+    ]);
+  }
 
   const selection = selectRecoveryReferences(input);
   if (!selection) {
@@ -350,6 +417,11 @@ export function selectNavBrainAdaptiveEvidencePolicy(
   const baseReasons: NavBrainAdaptiveEvidenceReasonCode[] = [
     exactLiteralNeed ? "exact_literal_need" : blocker!,
   ];
+  baseReasons.push(
+    economicAssessment.admission === "within_threshold"
+      ? "provider_economic_threshold_passed"
+      : "required_evidence_bypasses_economic_threshold",
+  );
   if (input.recovery.completedCount > 0) {
     baseReasons.push("second_recovery_allowed_for_remaining_blocker");
   }
@@ -499,9 +571,9 @@ function validateAdaptiveInput(
     "task",
     "recovery",
     "budget",
-    "providerCost",
+    "providerEconomics",
   ], "AdaptiveEvidencePolicyInput");
-  if (input.schemaVersion !== 2) {
+  if (input.schemaVersion !== 3) {
     throw new Error("Adaptive evidence policy schema version is unsupported.");
   }
   assertExactKeys(input.decision as unknown as Record<string, unknown>, [
@@ -543,17 +615,6 @@ function validateAdaptiveInput(
     "remainingProjections",
     "remainingProjectedChars",
   ], "AdaptiveEvidencePolicyInput.budget");
-  assertExactKeys(input.providerCost as unknown as Record<string, unknown>, [
-    "profileId",
-    "providerId",
-    "modelId",
-    "estimatedAdditionalCalls",
-    "estimatedInputTokens",
-    "estimatedOutputTokens",
-    "estimatedReasoningTokens",
-    "estimatedLatencyMs",
-    "highCostSecondCall",
-  ], "AdaptiveEvidencePolicyInput.providerCost");
   for (const [index, reference] of input.references.entries()) {
     assertExactKeys(reference as unknown as Record<string, unknown>, [
       "id",
@@ -606,7 +667,7 @@ function validateAdaptiveInput(
     input.recovery.completedCount,
     input.recovery.maximumCount,
   );
-  validateProviderCost(input.providerCost);
+  validateProviderEconomics(input.providerEconomics);
   for (const [name, value] of Object.entries(input.budget)) {
     requireNonNegativeInteger(value, `Adaptive budget ${name}`);
   }
@@ -716,15 +777,160 @@ function validateRecoveryBudget(completed: number, maximum: number): void {
   requireNonNegativeInteger(maximum, "Adaptive maximum recovery count");
 }
 
-function validateProviderCost(
-  value: NavBrainAdaptiveProviderCostProfile,
+function validateProviderEconomics(
+  value: NavBrainAdaptiveProviderEconomics,
 ): void {
+  assertExactKeys(value as unknown as Record<string, unknown>, [
+    "profile",
+    "estimate",
+  ], "AdaptiveEvidencePolicyInput.providerEconomics");
+  validateProviderEconomicProfile(value.profile);
+  validateRecoveryCostEstimate(value.estimate);
+  if (
+    value.profile.availability.reasoningTokens === "unavailable" &&
+    value.estimate.estimatedReasoningTokens !== "unavailable"
+  ) {
+    throw new Error("Unavailable provider reasoning cannot receive an estimate.");
+  }
+  if (
+    value.profile.availability.reasoningTokens === "reported" &&
+    value.estimate.estimatedReasoningTokens === "unavailable"
+  ) {
+    throw new Error("Reported provider reasoning requires an estimate.");
+  }
+  if (
+    value.profile.availability.cachedInputTokens === "unavailable" &&
+    value.estimate.estimatedCachedInputTokens !== "unavailable"
+  ) {
+    throw new Error("Unavailable provider cache cannot receive an estimate.");
+  }
+  if (
+    value.profile.availability.cachedInputTokens === "reported" &&
+    value.estimate.estimatedCachedInputTokens === "unavailable"
+  ) {
+    throw new Error("Reported provider cache requires an estimate.");
+  }
+}
+
+function validateProviderEconomicProfile(
+  value: NavBrainAdaptiveProviderEconomicProfile,
+): void {
+  assertExactKeys(value as unknown as Record<string, unknown>, [
+    "schemaVersion",
+    "profileId",
+    "revision",
+    "providerId",
+    "modelId",
+    "source",
+    "availability",
+    "materialRecoveryThresholds",
+  ], "AdaptiveEvidencePolicyInput.providerEconomics.profile");
+  if (value.schemaVersion !== 1) {
+    throw new Error("Adaptive provider economic profile version is unsupported.");
+  }
   if (
     !value.profileId.trim() || !value.providerId.trim() ||
     !value.modelId.trim()
   ) {
     throw new Error("Adaptive provider cost profile identity is required.");
   }
+  requirePositiveInteger(value.revision, "Adaptive provider profile revision");
+  assertExactKeys(value.source as unknown as Record<string, unknown>, [
+    "protocolVersion",
+    "batchIds",
+    "sampleCount",
+    "thresholdBasis",
+  ], "AdaptiveEvidencePolicyInput.providerEconomics.profile.source");
+  if (
+    !value.source.protocolVersion.trim() ||
+    value.source.batchIds.length === 0 ||
+    value.source.batchIds.some((id) => !id.trim()) ||
+    unique(value.source.batchIds).length !== value.source.batchIds.length ||
+    value.source.thresholdBasis !== "raw_followup_median_ceiling"
+  ) {
+    throw new Error("Adaptive provider economic source is invalid.");
+  }
+  requirePositiveInteger(
+    value.source.sampleCount,
+    "Adaptive provider economic sample count",
+  );
+  assertExactKeys(value.availability as unknown as Record<string, unknown>, [
+    "inputTokens",
+    "outputTokens",
+    "reasoningTokens",
+    "latency",
+    "cachedInputTokens",
+  ], "AdaptiveEvidencePolicyInput.providerEconomics.profile.availability");
+  for (const availability of Object.values(value.availability)) {
+    if (!( ["reported", "unavailable"] as const).includes(availability)) {
+      throw new Error("Adaptive provider metric availability is invalid.");
+    }
+  }
+  const thresholds = value.materialRecoveryThresholds;
+  assertExactKeys(thresholds as unknown as Record<string, unknown>, [
+    "maxAdditionalCalls",
+    "maxUncachedInputTokens",
+    "maxOutputTokens",
+    "maxReasoningTokens",
+    "maxLatencyMs",
+  ], "AdaptiveEvidencePolicyInput.providerEconomics.profile.materialRecoveryThresholds");
+  requirePositiveInteger(
+    thresholds.maxAdditionalCalls,
+    "Adaptive material recovery call threshold",
+  );
+  validateOptionalThreshold(
+    thresholds.maxUncachedInputTokens,
+    "Adaptive material recovery input threshold",
+  );
+  validateOptionalThreshold(
+    thresholds.maxOutputTokens,
+    "Adaptive material recovery output threshold",
+  );
+  validateOptionalThreshold(
+    thresholds.maxReasoningTokens,
+    "Adaptive material recovery reasoning threshold",
+  );
+  validateOptionalThreshold(
+    thresholds.maxLatencyMs,
+    "Adaptive material recovery latency threshold",
+  );
+  if (
+    value.availability.inputTokens === "unavailable" &&
+    thresholds.maxUncachedInputTokens !== "unavailable"
+  ) {
+    throw new Error("Unavailable provider input cannot define a threshold.");
+  }
+  if (
+    value.availability.outputTokens === "unavailable" &&
+    thresholds.maxOutputTokens !== "unavailable"
+  ) {
+    throw new Error("Unavailable provider output cannot define a threshold.");
+  }
+  if (
+    value.availability.reasoningTokens === "unavailable" &&
+    thresholds.maxReasoningTokens !== "unavailable"
+  ) {
+    throw new Error("Unavailable provider reasoning cannot define a threshold.");
+  }
+  if (
+    value.availability.latency === "unavailable" &&
+    thresholds.maxLatencyMs !== "unavailable"
+  ) {
+    throw new Error("Unavailable provider latency cannot define a threshold.");
+  }
+}
+
+function validateRecoveryCostEstimate(
+  value: NavBrainAdaptiveRecoveryCostEstimate,
+): void {
+  assertExactKeys(value as unknown as Record<string, unknown>, [
+    "estimatedAdditionalCalls",
+    "estimatedInputTokens",
+    "estimatedCachedInputTokens",
+    "estimatedOutputTokens",
+    "estimatedReasoningTokens",
+    "estimatedLatencyMs",
+  ], "AdaptiveEvidencePolicyInput.providerEconomics.estimate");
   requirePositiveInteger(
     value.estimatedAdditionalCalls,
     "Adaptive additional call estimate",
@@ -733,6 +939,15 @@ function validateProviderCost(
     value.estimatedInputTokens,
     "Adaptive input estimate",
   );
+  if (value.estimatedCachedInputTokens !== "unavailable") {
+    requireNonNegativeInteger(
+      value.estimatedCachedInputTokens,
+      "Adaptive cached input estimate",
+    );
+    if (value.estimatedCachedInputTokens > value.estimatedInputTokens) {
+      throw new Error("Adaptive cached input cannot exceed total input.");
+    }
+  }
   requireNonNegativeInteger(
     value.estimatedOutputTokens,
     "Adaptive output estimate",
@@ -747,6 +962,71 @@ function validateProviderCost(
     value.estimatedLatencyMs,
     "Adaptive latency estimate",
   );
+}
+
+function validateOptionalThreshold(value: number | "unavailable", label: string): void {
+  if (value !== "unavailable") {
+    requireNonNegativeInteger(value, label);
+  }
+}
+
+function assessProviderEconomics(
+  economics: NavBrainAdaptiveProviderEconomics,
+  expectedImpact: NavBrainAdaptiveRecoveryProposal["expectedImpact"],
+  exactLiteralNeed: boolean,
+): NavBrainAdaptiveEconomicAssessment {
+  const { profile, estimate } = economics;
+  const cachedInput = estimate.estimatedCachedInputTokens;
+  const assessedUncachedInputTokens = cachedInput === "unavailable"
+    ? estimate.estimatedInputTokens
+    : Math.max(0, estimate.estimatedInputTokens - cachedInput);
+  const thresholds = profile.materialRecoveryThresholds;
+  const exceededMetrics: NavBrainAdaptiveEconomicMetric[] = [];
+  if (estimate.estimatedAdditionalCalls > thresholds.maxAdditionalCalls) {
+    exceededMetrics.push("calls");
+  }
+  if (
+    thresholds.maxUncachedInputTokens !== "unavailable" &&
+    assessedUncachedInputTokens > thresholds.maxUncachedInputTokens
+  ) {
+    exceededMetrics.push("uncached_input");
+  }
+  if (
+    thresholds.maxOutputTokens !== "unavailable" &&
+    estimate.estimatedOutputTokens > thresholds.maxOutputTokens
+  ) {
+    exceededMetrics.push("output");
+  }
+  if (
+    thresholds.maxReasoningTokens !== "unavailable" &&
+    estimate.estimatedReasoningTokens !== "unavailable" &&
+    estimate.estimatedReasoningTokens > thresholds.maxReasoningTokens
+  ) {
+    exceededMetrics.push("reasoning");
+  }
+  if (
+    thresholds.maxLatencyMs !== "unavailable" &&
+    estimate.estimatedLatencyMs > thresholds.maxLatencyMs
+  ) {
+    exceededMetrics.push("latency");
+  }
+  return {
+    profileId: profile.profileId,
+    profileRevision: profile.revision,
+    admission: exactLiteralNeed
+      ? "required_literal_need"
+      : expectedImpact === "required"
+      ? "required_evidence"
+      : exceededMetrics.length === 0
+      ? "within_threshold"
+      : "threshold_exceeded",
+    exceededMetrics,
+    assessedUncachedInputTokens,
+    cacheTreatment: cachedInput === "unavailable"
+      ? "unavailable_no_discount"
+      : "reported_discount",
+    estimate: structuredClone(estimate),
+  };
 }
 
 function assertExactKeys(

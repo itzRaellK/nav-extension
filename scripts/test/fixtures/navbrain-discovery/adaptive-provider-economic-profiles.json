@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "schemaVersion": 1,
+      "profileId": "deepseek-v4-flash-sparse-v1",
+      "revision": 1,
+      "providerId": "deepseek",
+      "modelId": "deepseek-v4-flash",
+      "source": {
+        "protocolVersion": "navbrain-dense-sparse-matrix-v1",
+        "batchIds": ["main-matrix-deepseek-20260922-v2"],
+        "sampleCount": 12,
+        "thresholdBasis": "raw_followup_median_ceiling"
+      },
+      "availability": {
+        "inputTokens": "reported",
+        "outputTokens": "reported",
+        "reasoningTokens": "unavailable",
+        "latency": "reported",
+        "cachedInputTokens": "unavailable"
+      },
+      "materialRecoveryThresholds": {
+        "maxAdditionalCalls": 1,
+        "maxUncachedInputTokens": "unavailable",
+        "maxOutputTokens": 261,
+        "maxReasoningTokens": "unavailable",
+        "maxLatencyMs": 1840
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "profileId": "zai-glm-5.3-flash-sparse-negative-v1",
+      "revision": 1,
+      "providerId": "openai",
+      "modelId": "glm-5.3-flash",
+      "source": {
+        "protocolVersion": "navbrain-dense-sparse-matrix-v1",
+        "batchIds": ["main-matrix-zai-20260922-v3"],
+        "sampleCount": 3,
+        "thresholdBasis": "raw_followup_median_ceiling"
+      },
+      "availability": {
+        "inputTokens": "reported",
+        "outputTokens": "reported",
+        "reasoningTokens": "reported",
+        "latency": "reported",
+        "cachedInputTokens": "unavailable"
+      },
+      "materialRecoveryThresholds": {
+        "maxAdditionalCalls": 1,
+        "maxUncachedInputTokens": 2985,
+        "maxOutputTokens": 438,
+        "maxReasoningTokens": 131,
+        "maxLatencyMs": 10600
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Adaptive Evidence Policy
 
-Status: accepted experimental design; deterministic controlled replay complete; provider-aware/live gates pending
+Status: accepted experimental design; deterministic provider-aware gate complete; live adaptive batches pending
 Updated: 2026-09-22
 
 ## Purpose
@@ -25,7 +25,7 @@ The first deterministic slice now exists in [`navBrainAdaptiveEvidencePolicyHarn
 
 The validator rejects unexpected fields at every policy-owned envelope boundary. In particular, a top-level private `evaluator`, gold answer or other undeclared field cannot enter through the typed policy contract. The selector returns a deeply frozen recommendation with an explicit authority declaration: advisory only, evaluator-free, no tool execution, no state mutation, no permission grant and no truth authority.
 
-The schema-v2 selector emits `allow | narrow | deny`. Narrowing does not guess from evaluator truth or unread contents. The input can carry public recovery options whose contract is limited to a target identity, reference identities, categorical `complete | partial | none` coverage and an estimated projected-character cost. The selector considers only `complete` options for the exact current blocker, only references already contained in the model's request, only current authorized references and only options within the remaining projection budget. It then sorts deterministically by reference count, projected characters and stable option id. The completed no-waste rules are:
+The schema-v3 selector emits `allow | narrow | deny`. Narrowing does not guess from evaluator truth or unread contents. The input can carry public recovery options whose contract is limited to a target identity, reference identities, categorical `complete | partial | none` coverage and an estimated projected-character cost. The selector considers only `complete` options for the exact current blocker, only references already contained in the model's request, only current authorized references and only options within the remaining projection budget. It then sorts deterministically by reference count, projected characters and stable option id. The completed no-waste rules are:
 
 - deny when recovery/session budget is exhausted;
 - deny unknown, unauthorized or non-current references;
@@ -207,6 +207,17 @@ provider-aware:
 
 Provider awareness must be expressed through measured cost, not rules such as `Z.AI requires less evidence`. A provider with expensive second calls may require higher expected decision impact before recovery. This changes the acquisition threshold, never the evidence required for a supported decision.
 
+The implemented schema-v3 contract separates a versioned provider profile from the estimate for the proposed recovery. A profile is bound to provider/model identity, source protocol, immutable batch ids, sample count, metric availability and `raw_followup_median_ceiling` thresholds. The estimate contains additional calls, input, cached input when actually reported, output, reasoning when reported and latency. Its audit result records the exact exceeded metrics and the input assessed as uncached.
+
+Two profiles are frozen in `adaptive-provider-economic-profiles.json`:
+
+| Profile | Public source | Material-recovery ceiling |
+| --- | --- | --- |
+| DeepSeek V4 Flash sparse v1 | 12-cell `main-matrix-deepseek-20260922-v2` | 1 call; output 261; latency 1,840 ms; absolute input, reasoning and cache thresholds unavailable |
+| Z.AI GLM-5.3-Flash sparse-negative v1 | three negative cells from `main-matrix-zai-20260922-v3` | 1 call; uncached input 2,985; output 438; reasoning 131; latency 10,600 ms; cache unavailable |
+
+Unavailable is never converted to zero. When cached-input telemetry is unavailable, the complete estimated input is assessed as uncached. When it is reported, only the reported cached portion is discounted. A `material` recovery must stay within every available profile ceiling. A mandatory blocker or exact edit/verification need is not denied by economics: exceeded metrics remain visible, but admission is `required_evidence` or `required_literal_need`. Thus provider economics can prevent optional investigation but cannot weaken or suppress required evidence.
+
 ## Conservative Policy V1
 
 The first implementation should prevent known waste:
@@ -262,7 +273,7 @@ Implementation order:
 3. [x] add narrowing for over-broad recovery and a stricter second-recovery gate;
 4. [x] replay the three negative Z.AI cells: deny both checkout recoveries and narrow AuthResult to the smallest missing source;
 5. [x] verify that the recorded accepted answers retain frozen semantic, provenance and current-source evaluator coverage; fresh counterfactual quality remains part of the live gate;
-6. add versioned provider cost profiles derived only from public telemetry;
+6. [x] add versioned provider cost profiles derived only from public telemetry;
 7. run a frozen DeepSeek/Z.AI adaptive comparison with input, output, reasoning, calls, latency, recoveries, rereads and correctness;
 8. authorize minimum AgentRuntime integration only if the policy passes.
 

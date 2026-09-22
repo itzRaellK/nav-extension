@@ -11,12 +11,25 @@ suite("NavBrain adaptive recovery replay", () => {
   test("replays the three recorded negative Z.AI cells without provider calls", () => {
     const publicFixture = loadPublicFixture();
     const evaluatorFixture = loadEvaluatorFixture();
+    const economicProfiles = loadJson<{
+      profiles: NavBrainAdaptiveReplayPublicFixture["cells"][number]["policyInput"]["providerEconomics"]["profile"][];
+    }>("adaptive-provider-economic-profiles.json");
+    const zaiProfile = economicProfiles.profiles.find((profile) =>
+      profile.profileId === "zai-glm-5.3-flash-sparse-negative-v1"
+    );
     const serializedPublicFixture = JSON.stringify(publicFixture);
 
     assert.ok(!serializedPublicFixture.includes("expectedDisposition"));
     assert.ok(!serializedPublicFixture.includes("expectedSelectedReferenceIds"));
     assert.ok(!serializedPublicFixture.includes("requiredCitationPaths"));
     assert.ok(!serializedPublicFixture.includes("answerAssertions"));
+    assert.ok(zaiProfile);
+    for (const cell of publicFixture.cells) {
+      assert.deepStrictEqual(
+        cell.policyInput.providerEconomics.profile,
+        zaiProfile,
+      );
+    }
 
     const result = runNavBrainAdaptiveRecoveryReplay({
       publicFixture,
@@ -116,15 +129,19 @@ suite("NavBrain adaptive recovery replay", () => {
 });
 
 function loadPublicFixture(): NavBrainAdaptiveReplayPublicFixture {
-  return JSON.parse(fs.readFileSync(fixturePath(
+  return loadJson<NavBrainAdaptiveReplayPublicFixture>(
     "adaptive-recovery-replay.public.json",
-  ), "utf8")) as NavBrainAdaptiveReplayPublicFixture;
+  );
 }
 
 function loadEvaluatorFixture(): NavBrainAdaptiveReplayEvaluatorFixture {
-  return JSON.parse(fs.readFileSync(fixturePath(
+  return loadJson<NavBrainAdaptiveReplayEvaluatorFixture>(
     "adaptive-recovery-replay.evaluator.json",
-  ), "utf8")) as NavBrainAdaptiveReplayEvaluatorFixture;
+  );
+}
+
+function loadJson<T>(fileName: string): T {
+  return JSON.parse(fs.readFileSync(fixturePath(fileName), "utf8")) as T;
 }
 
 function fixturePath(fileName: string): string {

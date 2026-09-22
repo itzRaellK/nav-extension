@@ -42,7 +42,7 @@ export interface NavBrainAdaptiveReplayPublicFixture {
   protocolVersion: typeof NAVBRAIN_ADAPTIVE_RECOVERY_REPLAY_PROTOCOL;
   sourceProtocolVersion: "navbrain-dense-sparse-matrix-v1";
   sourceBatchId: string;
-  policyRevision: 2;
+  policyRevision: 3;
   cells: NavBrainAdaptiveReplayPublicCell[];
 }
 
@@ -90,7 +90,7 @@ export interface NavBrainAdaptiveReplayResult {
   schemaVersion: 1;
   protocolVersion: typeof NAVBRAIN_ADAPTIVE_RECOVERY_REPLAY_PROTOCOL;
   sourceBatchId: string;
-  policyRevision: 2;
+  policyRevision: 3;
   evaluatorRevision: 1;
   passed: boolean;
   cells: NavBrainAdaptiveReplayCellResult[];
@@ -266,7 +266,7 @@ function validatePublicFixture(
     fixture.schemaVersion !== 1 ||
     fixture.protocolVersion !== NAVBRAIN_ADAPTIVE_RECOVERY_REPLAY_PROTOCOL ||
     fixture.sourceProtocolVersion !== "navbrain-dense-sparse-matrix-v1" ||
-    fixture.policyRevision !== 2 ||
+    fixture.policyRevision !== 3 ||
     !fixture.sourceBatchId.trim() ||
     fixture.cells.length !== 3
   ) {
