@@ -108,6 +108,7 @@ export interface NavBrainEvidenceLifetimeBranchResult {
   messageChars: number;
   elapsedMs: number;
   recoveryCalls: number;
+  terminalAnswerRejections: number;
   recoveredSourceCount: number;
   repeatedRecoveryCount: number;
   invalidRecoveryCount: number;
@@ -468,6 +469,7 @@ async function runLifetimeBranch(options: {
   const recoveries: NavBrainEvidenceRecoveryRecord[] = [];
   let providerCalls = 0;
   let messageChars = 0;
+  let terminalAnswerRejections = 0;
   while (providerCalls < options.maxProviderCalls) {
     providerCalls += 1;
     messageChars += serializedMessageChars(messages);
@@ -497,6 +499,7 @@ async function runLifetimeBranch(options: {
         startedAt,
         recoveries,
         evaluation: emptyLifetimeEvaluation(options.followUp),
+        terminalAnswerRejections,
       });
     }
     if (response.toolCalls?.length) {
@@ -535,6 +538,22 @@ async function runLifetimeBranch(options: {
       }
       continue;
     }
+    if (
+      options.recoveryController &&
+      options.uncoveredIdentifiers.length > 0 &&
+      delivered.size === 0
+    ) {
+      terminalAnswerRejections += 1;
+      messages.push({
+        role: "user",
+        content: [
+          "Controller rejected the terminal answer because a material checkpoint gap remains unresolved.",
+          `Missing identifiers: ${options.uncoveredIdentifiers.join(", ")}.`,
+          `Call ${NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME} for the smallest current reference that resolves the gap before answering.`,
+        ].join(" "),
+      });
+      continue;
+    }
     try {
       const answer = parseNavBrainEvidenceAnswer(response.content);
       return buildLifetimeBranchResult({
@@ -555,6 +574,7 @@ async function runLifetimeBranch(options: {
             recovery.invalidPaths.length === 0
           ),
         ),
+        terminalAnswerRejections,
       });
     } catch (error) {
       return buildLifetimeBranchResult({
@@ -565,6 +585,7 @@ async function runLifetimeBranch(options: {
         startedAt,
         recoveries,
         evaluation: emptyLifetimeEvaluation(options.followUp),
+        terminalAnswerRejections,
       });
     }
   }
@@ -575,6 +596,7 @@ async function runLifetimeBranch(options: {
     startedAt,
     recoveries,
     evaluation: emptyLifetimeEvaluation(options.followUp),
+    terminalAnswerRejections,
   });
 }
 
@@ -686,6 +708,7 @@ function buildLifetimeBranchResult(options: {
   startedAt: number;
   recoveries: NavBrainEvidenceRecoveryRecord[];
   evaluation: NavBrainEvidenceLifetimeEvaluation;
+  terminalAnswerRejections?: number;
 }): NavBrainEvidenceLifetimeBranchResult {
   return {
     status: options.status,
@@ -696,6 +719,7 @@ function buildLifetimeBranchResult(options: {
     messageChars: options.messageChars,
     elapsedMs: Math.max(0, Date.now() - options.startedAt),
     recoveryCalls: options.recoveries.length,
+    terminalAnswerRejections: options.terminalAnswerRejections ?? 0,
     recoveredSourceCount: options.recoveries.reduce(
       (total, recovery) => total + recovery.deliveredPaths.length,
       0,

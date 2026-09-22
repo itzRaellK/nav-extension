@@ -648,6 +648,80 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(!JSON.stringify(result).includes("export interface AuthAudit"));
   });
 
+  test("rejects a premature adaptive answer until its public checkpoint gap is recovered", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const [servicePath, typesPath] = prepared.requiredPaths;
+    const finalAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "requiresSecondFactor returns false for rejected because the method returns result.requiresMfa and rejected has requiresMfa false.",
+      evidence: phaseOneAnswer.evidence,
+      uncertainties: [],
+    };
+    const requests: AIChatRequest[] = [];
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "adaptive-phase-one-read",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      { content: JSON.stringify(finalAnswer) },
+      { content: JSON.stringify(finalAnswer) },
+      {
+        content: "",
+        toolCalls: [{
+          id: "adaptive-gap-recovery",
+          name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+          input: { paths: [typesPath, servicePath] },
+        }],
+      },
+      { content: JSON.stringify(finalAnswer) },
+    ], requests);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      protocolVersion: NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
+      followUp: {
+        id: "adaptive-forced-method-gap",
+        question:
+          "Decide whether requiresSecondFactor returns false for a rejected AuthResult.",
+        requiredPaths: [...prepared.requiredPaths],
+        answerAssertions: [{
+          id: "decision",
+          patterns: ["requiresSecondFactor", "false", "rejected", "requiresMfa"],
+        }],
+      },
+      maxBranchCalls: 3,
+      recoveryController: () => ({
+        disposition: "narrow",
+        selectedPaths: [servicePath],
+        reasonCodes: ["mandatory_gap", "recovery_narrowed"],
+        profileId: "test-profile",
+        profileRevision: 1,
+      }),
+    });
+
+    assert.strictEqual(result.checkpointProjection.status, "completed");
+    assert.strictEqual(result.checkpointProjection.providerCalls, 3);
+    assert.strictEqual(result.checkpointProjection.terminalAnswerRejections, 1);
+    assert.strictEqual(result.checkpointProjection.recoveryCalls, 1);
+    assert.deepStrictEqual(
+      result.checkpointProjection.recoveries[0].policy?.selectedPaths,
+      [servicePath],
+    );
+    assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
+    assert.ok(
+      requests[4].messages.some((message) =>
+        /material checkpoint gap remains unresolved/i.test(message.content)
+      ),
+    );
+  });
+
   test("reserves a terminal decision call after two sequential recoveries", async () => {
     const prepared = prepareAuthCase(fixture);
     const phaseOneAnswer = authAnswer(prepared);
