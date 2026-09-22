@@ -1,6 +1,6 @@
 # NavBrain Discovery Evaluation
 
-Status: Experiment E complete on Z.AI and DeepSeek; locator-only rejected under v1 acquisition/replay; dense lifetime checkpoint and forced-gap decision gate passed both targets; RetentionLease pending; no runtime adoption
+Status: Experiment E complete on Z.AI and DeepSeek; locator-only rejected under v1 acquisition/replay; dense lifetime checkpoint and forced-gap decision gate passed both targets; experimental RetentionLease implemented; WorkingSet pending; no runtime adoption
 Updated: 2026-09-21
 
 ## Purpose
@@ -465,3 +465,5 @@ This is not evaluator-only policy. The public support graph already knows which 
 The provenance-admitted calibration `calibration-decision-zai-20260922-v5` passed its single capped cell with exact service recovery, full source recall, linked support, semantic assertions, closure and unchanged workspace. It used 2,422 input and 1,306 output tokens in 30,934 ms.
 
 The final same-revision batches on commit `68dea16` both passed. `main-decision-zai-20260922-v2` completed 3/3 and six calls with median 2,527 input tokens, 1,919 output tokens, 9,957 serialized request characters and 45,841 ms provider duration. `main-decision-deepseek-20260922-v2` completed 3/3 and six calls with median 2,156 input tokens, 367 output tokens, 8,177 request characters and 3,181 ms. Every one of the six cells recovered exactly `ref-auth-service` once, linked the recovered observation to the mandatory gap, cited both current sources, passed all semantic assertions, closed only after verification, reported usage and preserved workspace hashes. This completes the forced-gap causal gate; it does not yet prove consumer-driven retention or production integration.
+
+The next deterministic slice implements consumer-driven retention in [`navBrainRetentionLeaseHarness.ts`](../../src/test/navBrainRetentionLeaseHarness.ts). It registers observation/claim nodes separately from decision/verification/subtask/receipt consumers and treats a node as active only while at least one non-orphan lease exists. It consumes authoritative decision snapshots rather than assigning decision status. Closing a decision releases only its leases; commitment and pending verification retain them; other consumers remain independent; the last lease removes the node from attention but not recoverable storage. Six focused tests cover shared ownership, partial and final release, verification lifetime, orphan exclusion, inactive-consumer rejection and terminal decisions. The complete suite now passes 515 tests. This is deterministic mechanism evidence only; WorkingSet construction and token economics remain unmeasured.
