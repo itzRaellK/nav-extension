@@ -69,6 +69,7 @@ const targets = Object.freeze({
   zai: Object.freeze({
     provider: "openai",
     model: "glm-5.3-flash",
+    maxOutputTokens: 6_144,
   }),
 });
 const encoder = new TextEncoder();
@@ -947,6 +948,7 @@ function runtimeFor(targetId) {
   const target = targets[normalizeTargetId(targetId)];
   return Object.freeze({
     ...protocolBase,
+    maxOutputTokens: target.maxOutputTokens ?? protocolBase.maxOutputTokens,
     targetId,
     provider: target.provider,
     model: target.model,

@@ -178,6 +178,8 @@ Active execution order:
     - [x] Preserve dense Evidence Lifetime/Replay v2 as an immutable control instead of changing its candidates, budgets or historical results.
     - [x] Pass one bounded calibration on each target. DeepSeek acquired 2/15 and reduced follow-up input 57.2% without recovery; Z.AI acquired 2/15 and remained correct with one recovery, but that cell cost 21.6% more follow-up input than raw replay.
     - [x] Preserve the first DeepSeek main-batch failure after 6/6 passing cells: a later acquisition returned a terminal answer before reading any locator. Revision 2 now requires the first locator acquisition turn to call the read tool while leaving rank selection to the model.
+    - [x] Complete the revision-2 DeepSeek batch: 12/12 per branch, 48 calls, 20% median acquisition ratio, -59.7% follow-up input and -25.4% acquisition-inclusive input.
+    - [ ] Re-run Z.AI after its revision-2 third cell exhausted all 4,096 output tokens in reasoning and returned no parseable checkpoint answer. Calibrate a target-specific 6,144-token output ceiling first; all semantic, provenance, selection and retention gates remain unchanged.
     - [ ] Complete separate 12-cell DeepSeek and Z.AI sparse batches with quality, provenance, read discipline, usage coverage, median acquisition ratio <= 20% and positive net checkpoint retention.
     - [ ] Attribute the four quadrants without treating locator character reduction as provider-token reduction.
 12. [ ] Derive an adaptive snippet/locator/claim/literal/checkpoint policy from those measurements.
