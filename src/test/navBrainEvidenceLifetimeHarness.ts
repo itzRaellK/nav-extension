@@ -293,7 +293,8 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
     maxProviderCalls: options.maxAcquisitionCalls ?? 3,
     maxCandidateReads: options.maxCandidateReads ?? 5,
     requireInitialRead:
-      options.protocolVersion === NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
+      options.protocolVersion === NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL ||
+      options.protocolVersion === NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL,
     signal: options.signal,
     captureTransientContinuation: (messages) => {
       transientContinuation = [...messages];

@@ -15,6 +15,7 @@ import {
   runNavBrainEvidenceSession,
 } from "./navBrainEvidenceAcquisitionHarness";
 import {
+  NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL,
   NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
   NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
   buildNavBrainEvidenceCheckpointProjection,
@@ -473,6 +474,51 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.ok(!checkpointRequest.includes("credentials.email.trim"));
     assert.ok(checkpointRequest.includes(phaseOneAnswer.answer));
     assert.ok(!JSON.stringify(result).includes("fork-only-transient-reasoning"));
+  });
+
+  test("keeps the first locator read required in the adaptive sparse protocol", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const followUpAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "requiresSecondFactor returns false for rejected because requiresMfa is false.",
+      evidence: phaseOneAnswer.evidence,
+      uncertainties: [],
+    };
+    const requests: AIChatRequest[] = [];
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "adaptive-required-read",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      { content: JSON.stringify(followUpAnswer) },
+      { content: JSON.stringify(followUpAnswer) },
+    ], requests);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      protocolVersion: NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL,
+      followUp: {
+        id: "adaptive-required-read",
+        question:
+          "Decide whether requiresSecondFactor returns false for rejected.",
+        requiredPaths: [...prepared.requiredPaths],
+        answerAssertions: [{
+          id: "decision",
+          patterns: ["requiresSecondFactor", "false", "rejected"],
+        }],
+      },
+    });
+
+    assert.strictEqual(requests[0].toolChoice, "required");
+    assert.strictEqual(requests[1].toolChoice, "auto");
+    assert.strictEqual(result.phaseOne.evaluation.passed, true);
   });
 
   test("canonicalizes bounded line ranges only to known checkpoint references", async () => {
