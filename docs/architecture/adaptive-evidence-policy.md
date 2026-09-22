@@ -1,6 +1,6 @@
 # Adaptive Evidence Policy
 
-Status: accepted experimental design; evaluator-free contract and conservative allow/deny slice implemented in the harness
+Status: accepted experimental design; deterministic allow/narrow/deny and second-recovery gates implemented in the harness
 Updated: 2026-09-22
 
 ## Purpose
@@ -25,7 +25,7 @@ The first deterministic slice now exists in [`navBrainAdaptiveEvidencePolicyHarn
 
 The validator rejects unexpected fields at every policy-owned envelope boundary. In particular, a top-level private `evaluator`, gold answer or other undeclared field cannot enter through the typed policy contract. The selector returns a deeply frozen recommendation with an explicit authority declaration: advisory only, evaluator-free, no tool execution, no state mutation, no permission grant and no truth authority.
 
-The selector currently emits `allow | deny`; `narrow` is already reserved in the contract but is intentionally not emitted before the smallest-reference-set rule is implemented. The completed no-waste rules are:
+The schema-v2 selector emits `allow | narrow | deny`. Narrowing does not guess from evaluator truth or unread contents. The input can carry public recovery options whose contract is limited to a target identity, reference identities, categorical `complete | partial | none` coverage and an estimated projected-character cost. The selector considers only `complete` options for the exact current blocker, only references already contained in the model's request, only current authorized references and only options within the remaining projection budget. It then sorts deterministically by reference count, projected characters and stable option id. The completed no-waste rules are:
 
 - deny when recovery/session budget is exhausted;
 - deny unknown, unauthorized or non-current references;
@@ -33,9 +33,12 @@ The selector currently emits `allow | deny`; `narrow` is already reserved in the
 - deny a proposal that does not target an inspectable current blocker;
 - deny cautious recovery when structured sufficiency and a fresh checkpoint already exist;
 - allow a current authorized reference for a named mandatory gap, missing required contract, critical conflict or stale support;
-- allow a current literal read for an explicit exact-edit or verification need.
+- allow a current literal read for an explicit exact-edit or verification need;
+- narrow a multi-reference proposal only when a strictly smaller public option completely covers the same blocker;
+- reject a multi-reference request when no public complete option can establish a safe smallest set;
+- after one recovery, require both a still-open blocker and `required` expected impact before paying for another.
 
-Provider cost travels with the recommendation for audit, but does not change sufficiency. Deterministic regressions prove that cheap and expensive provider profiles produce the same epistemic result. Narrowing, the second-recovery value gate and the three-cell Z.AI replay remain the next increment.
+Provider cost travels with the recommendation for audit, but does not change sufficiency. Deterministic regressions prove that cheap and expensive provider profiles produce the same epistemic result. Eleven focused regressions now cover the contract, conservative denial, smallest-set narrowing and second-recovery boundary. The three-cell Z.AI replay is the next increment.
 
 ## Evidence Baseline
 
@@ -242,7 +245,7 @@ Implementation order:
 
 1. [x] freeze a typed, evaluator-free `AdaptiveEvidencePolicyInput` and immutable recommendation;
 2. [x] implement the conservative no-waste allow/deny rules deterministically;
-3. add narrowing for over-broad recovery and a stricter second-recovery gate;
+3. [x] add narrowing for over-broad recovery and a stricter second-recovery gate;
 4. replay the three negative Z.AI cells: deny both checkout recoveries and narrow AuthResult to the smallest missing source;
 5. verify unchanged semantic quality, complete provenance and current-source discipline;
 6. add versioned provider cost profiles derived only from public telemetry;

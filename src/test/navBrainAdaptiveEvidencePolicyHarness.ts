@@ -31,6 +31,17 @@ export interface NavBrainAdaptiveRecoveryProposal {
   expectedImpact: "required" | "material" | "unlikely";
 }
 
+export interface NavBrainAdaptiveRecoveryOption {
+  id: string;
+  target: {
+    kind: NavBrainAdaptiveRecoveryTargetKind;
+    id: string;
+  };
+  referenceIds: string[];
+  coverage: "complete" | "partial" | "none";
+  estimatedProjectedChars: number;
+}
+
 export interface NavBrainAdaptiveRetrievalSignals {
   candidateCount: number;
   locatorChars: number;
@@ -66,7 +77,7 @@ export interface NavBrainAdaptivePolicyReference {
 }
 
 export interface NavBrainAdaptiveEvidencePolicyInput {
-  schemaVersion: 1;
+  schemaVersion: 2;
   decision: {
     id: string;
     status: string;
@@ -74,6 +85,7 @@ export interface NavBrainAdaptiveEvidencePolicyInput {
     checkpointFreshness: "fresh" | "needs_revalidation" | "unavailable";
   };
   proposal: NavBrainAdaptiveRecoveryProposal;
+  recoveryOptions: NavBrainAdaptiveRecoveryOption[];
   references: NavBrainAdaptivePolicyReference[];
   retrieval: NavBrainAdaptiveRetrievalSignals;
   task: NavBrainAdaptiveTaskPolicy;
@@ -102,6 +114,11 @@ export type NavBrainAdaptiveEvidenceReasonCode =
   | "recovery_budget_exhausted"
   | "insufficient_session_budget"
   | "unlikely_to_change_decision"
+  | "no_complete_recovery_option"
+  | "recovery_narrowed"
+  | "smallest_complete_reference_set"
+  | "second_recovery_requires_required_impact"
+  | "second_recovery_allowed_for_remaining_blocker"
   | "recovery_allowed"
   | "recovery_denied";
 
@@ -113,6 +130,7 @@ export interface NavBrainAdaptiveEvidenceRecommendation {
   selectedRepresentation: NavBrainAdaptiveEvidenceRepresentation;
   requestedReferenceIds: string[];
   selectedReferenceIds: string[];
+  selectedRecoveryOptionId?: string;
   reasonCodes: NavBrainAdaptiveEvidenceReasonCode[];
   sufficiency: NavBrainSufficiencyAssessment;
   economics: NavBrainAdaptiveProviderCostProfile;
@@ -131,6 +149,7 @@ export function createNavBrainAdaptiveEvidencePolicyInput(options: {
   decisionId: string;
   checkpointFreshness: "fresh" | "needs_revalidation" | "unavailable";
   proposal: NavBrainAdaptiveRecoveryProposal;
+  recoveryOptions?: NavBrainAdaptiveRecoveryOption[];
   retrieval: NavBrainAdaptiveRetrievalSignals;
   task: NavBrainAdaptiveTaskPolicy;
   completedRecoveries: number;
@@ -164,7 +183,13 @@ export function createNavBrainAdaptiveEvidencePolicyInput(options: {
   );
   validateProviderCost(options.providerCost);
 
-  const references = options.proposal.referenceIds.map((referenceId) => {
+  const recoveryOptions = structuredClone(options.recoveryOptions ?? []);
+  validateRecoveryOptions(recoveryOptions);
+  const allReferenceIds = unique([
+    ...options.proposal.referenceIds,
+    ...recoveryOptions.flatMap((option) => option.referenceIds),
+  ]);
+  const references = allReferenceIds.map((referenceId) => {
     const authorized = aggregate.references[referenceId];
     const current = options.session.currentSources[referenceId];
     const isCurrent = Boolean(
@@ -181,7 +206,7 @@ export function createNavBrainAdaptiveEvidencePolicyInput(options: {
     };
   });
   const input: NavBrainAdaptiveEvidencePolicyInput = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     decision: {
       id: aggregate.decision.id,
       status: aggregate.decision.status,
@@ -191,6 +216,7 @@ export function createNavBrainAdaptiveEvidencePolicyInput(options: {
       checkpointFreshness: options.checkpointFreshness,
     },
     proposal: structuredClone(options.proposal),
+    recoveryOptions,
     references,
     retrieval: structuredClone(options.retrieval),
     task: structuredClone(options.task),
@@ -232,6 +258,7 @@ export function selectNavBrainAdaptiveEvidencePolicy(
     selectedRepresentation: NavBrainAdaptiveEvidenceRepresentation,
     selectedReferenceIds: string[],
     reasonCodes: NavBrainAdaptiveEvidenceReasonCode[],
+    selectedRecoveryOptionId?: string,
   ): NavBrainAdaptiveEvidenceRecommendation => deepFreeze({
     decisionId: input.decision.id,
     proposalId: proposal.id,
@@ -240,6 +267,7 @@ export function selectNavBrainAdaptiveEvidencePolicy(
     selectedRepresentation,
     requestedReferenceIds,
     selectedReferenceIds: [...selectedReferenceIds],
+    ...(selectedRecoveryOptionId ? { selectedRecoveryOptionId } : {}),
     reasonCodes: unique(reasonCodes),
     sufficiency: structuredClone(input.decision.sufficiency),
     economics: structuredClone(input.providerCost),
@@ -269,17 +297,6 @@ export function selectNavBrainAdaptiveEvidencePolicy(
       "recovery_denied",
     ]);
   }
-  if (
-    input.references.length === 0 ||
-    input.references.some((reference) =>
-      !reference.authorized || !reference.current
-    )
-  ) {
-    return recommend("deny", fallbackRepresentation(input), [], [
-      "unknown_or_stale_reference",
-      "recovery_denied",
-    ]);
-  }
   if (proposal.expectedImpact === "unlikely") {
     return recommend("deny", fallbackRepresentation(input), [], [
       "unlikely_to_change_decision",
@@ -289,19 +306,11 @@ export function selectNavBrainAdaptiveEvidencePolicy(
 
   const exactLiteralNeed = proposal.target.kind === "literal_need" &&
     input.task.literalNeed !== "none";
-  if (exactLiteralNeed) {
-    return recommend(
-      "allow",
-      "literal_recovery",
-      requestedReferenceIds,
-      ["exact_literal_need", "recovery_allowed"],
-    );
-  }
-
   const blocker = classifyProposalBlocker(input);
   if (
     input.decision.sufficiency.result === "sufficient" &&
-    input.decision.checkpointFreshness === "fresh"
+    input.decision.checkpointFreshness === "fresh" &&
+    !exactLiteralNeed
   ) {
     return recommend("deny", "checkpoint", [], [
       "decision_sufficient",
@@ -309,18 +318,120 @@ export function selectNavBrainAdaptiveEvidencePolicy(
       "recovery_denied",
     ]);
   }
-  if (!blocker) {
+  if (!blocker && !exactLiteralNeed) {
     return recommend("deny", fallbackRepresentation(input), [], [
       "proposal_does_not_target_blocker",
       "recovery_denied",
     ]);
   }
+  if (
+    input.recovery.completedCount > 0 &&
+    proposal.expectedImpact !== "required"
+  ) {
+    return recommend("deny", fallbackRepresentation(input), [], [
+      "second_recovery_requires_required_impact",
+      "recovery_denied",
+    ]);
+  }
+
+  const selection = selectRecoveryReferences(input);
+  if (!selection) {
+    const requestedAreCurrent = requestedReferenceIds.length > 0 &&
+      requestedReferenceIds.every((referenceId) =>
+        isCurrentAuthorizedReference(input, referenceId)
+      );
+    return recommend("deny", fallbackRepresentation(input), [], [
+      requestedAreCurrent
+        ? "no_complete_recovery_option"
+        : "unknown_or_stale_reference",
+      "recovery_denied",
+    ]);
+  }
+  const baseReasons: NavBrainAdaptiveEvidenceReasonCode[] = [
+    exactLiteralNeed ? "exact_literal_need" : blocker!,
+  ];
+  if (input.recovery.completedCount > 0) {
+    baseReasons.push("second_recovery_allowed_for_remaining_blocker");
+  }
+  if (selection.narrowed) {
+    baseReasons.push(
+      "smallest_complete_reference_set",
+      "recovery_narrowed",
+    );
+  } else {
+    baseReasons.push("recovery_allowed");
+  }
   return recommend(
-    "allow",
+    selection.narrowed ? "narrow" : "allow",
     "literal_recovery",
-    requestedReferenceIds,
-    [blocker, "recovery_allowed"],
+    selection.referenceIds,
+    baseReasons,
+    selection.optionId,
   );
+}
+
+interface RecoverySelection {
+  optionId?: string;
+  referenceIds: string[];
+  narrowed: boolean;
+}
+
+function selectRecoveryReferences(
+  input: NavBrainAdaptiveEvidencePolicyInput,
+): RecoverySelection | undefined {
+  const requested = new Set(input.proposal.referenceIds);
+  const candidates = input.recoveryOptions
+    .filter((option) =>
+      sameTarget(option.target, input.proposal.target) &&
+      option.coverage === "complete" &&
+      option.referenceIds.every((referenceId) => requested.has(referenceId)) &&
+      option.referenceIds.every((referenceId) =>
+        isCurrentAuthorizedReference(input, referenceId)
+      ) &&
+      option.estimatedProjectedChars <=
+        input.budget.remainingProjectedChars
+    )
+    .sort((left, right) =>
+      left.referenceIds.length - right.referenceIds.length ||
+      left.estimatedProjectedChars - right.estimatedProjectedChars ||
+      left.id.localeCompare(right.id)
+    );
+  const selected = candidates[0];
+  if (selected) {
+    return {
+      optionId: selected.id,
+      referenceIds: [...selected.referenceIds],
+      narrowed: selected.referenceIds.length < input.proposal.referenceIds.length,
+    };
+  }
+  if (
+    input.recoveryOptions.length === 0 &&
+    input.proposal.referenceIds.length === 1 &&
+    isCurrentAuthorizedReference(input, input.proposal.referenceIds[0])
+  ) {
+    return {
+      referenceIds: [...input.proposal.referenceIds],
+      narrowed: false,
+    };
+  }
+  return undefined;
+}
+
+function sameTarget(
+  left: NavBrainAdaptiveRecoveryOption["target"],
+  right: NavBrainAdaptiveRecoveryProposal["target"],
+): boolean {
+  return left.kind === right.kind && left.id === right.id;
+}
+
+function isCurrentAuthorizedReference(
+  input: NavBrainAdaptiveEvidencePolicyInput,
+  referenceId: string,
+): boolean {
+  const reference = input.references.find((candidate) =>
+    candidate.id === referenceId
+  );
+  return Boolean(reference?.authorized && reference.current);
 }
 
 function classifyProposalBlocker(
@@ -382,6 +493,7 @@ function validateAdaptiveInput(
     "schemaVersion",
     "decision",
     "proposal",
+    "recoveryOptions",
     "references",
     "retrieval",
     "task",
@@ -389,7 +501,7 @@ function validateAdaptiveInput(
     "budget",
     "providerCost",
   ], "AdaptiveEvidencePolicyInput");
-  if (input.schemaVersion !== 1) {
+  if (input.schemaVersion !== 2) {
     throw new Error("Adaptive evidence policy schema version is unsupported.");
   }
   assertExactKeys(input.decision as unknown as Record<string, unknown>, [
@@ -409,6 +521,7 @@ function validateAdaptiveInput(
     "kind",
     "id",
   ], "AdaptiveEvidencePolicyInput.proposal.target");
+  validateRecoveryOptions(input.recoveryOptions);
   assertExactKeys(input.retrieval as unknown as Record<string, unknown>, [
     "candidateCount",
     "locatorChars",
@@ -496,6 +609,53 @@ function validateAdaptiveInput(
   validateProviderCost(input.providerCost);
   for (const [name, value] of Object.entries(input.budget)) {
     requireNonNegativeInteger(value, `Adaptive budget ${name}`);
+  }
+}
+
+function validateRecoveryOptions(
+  options: NavBrainAdaptiveRecoveryOption[],
+): void {
+  if (unique(options.map((option) => option.id)).length !== options.length) {
+    throw new Error("Adaptive recovery option ids must be unique.");
+  }
+  for (const [index, option] of options.entries()) {
+    const label = `AdaptiveEvidencePolicyInput.recoveryOptions[${index}]`;
+    assertExactKeys(option as unknown as Record<string, unknown>, [
+      "id",
+      "target",
+      "referenceIds",
+      "coverage",
+      "estimatedProjectedChars",
+    ], label);
+    assertExactKeys(option.target as unknown as Record<string, unknown>, [
+      "kind",
+      "id",
+    ], `${label}.target`);
+    if (!option.id.trim() || !option.target.id.trim()) {
+      throw new Error("Adaptive recovery option identity is required.");
+    }
+    if (
+      !( ["gap", "requirement", "conflict", "support", "literal_need"] as const)
+        .includes(option.target.kind)
+    ) {
+      throw new Error("Adaptive recovery option target kind is invalid.");
+    }
+    if (!( ["complete", "partial", "none"] as const).includes(option.coverage)) {
+      throw new Error("Adaptive recovery option coverage is invalid.");
+    }
+    if (
+      option.referenceIds.length === 0 ||
+      option.referenceIds.some((id) => !id.trim()) ||
+      unique(option.referenceIds).length !== option.referenceIds.length
+    ) {
+      throw new Error(
+        "Adaptive recovery option references must be unique and non-empty.",
+      );
+    }
+    requireNonNegativeInteger(
+      option.estimatedProjectedChars,
+      "Adaptive recovery option projected chars",
+    );
   }
 }
 

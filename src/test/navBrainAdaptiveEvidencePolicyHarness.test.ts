@@ -12,6 +12,7 @@ import {
 import {
   NavBrainAdaptiveEvidencePolicyInput,
   NavBrainAdaptiveProviderCostProfile,
+  NavBrainAdaptiveRecoveryOption,
   NavBrainAdaptiveRecoveryProposal,
   createNavBrainAdaptiveEvidencePolicyInput,
   selectNavBrainAdaptiveEvidencePolicy,
@@ -21,7 +22,7 @@ suite("NavBrain adaptive evidence policy", () => {
   test("builds an evaluator-free immutable policy input", () => {
     const input = sufficientInput();
 
-    assert.strictEqual(input.schemaVersion, 1);
+    assert.strictEqual(input.schemaVersion, 2);
     assert.strictEqual(input.decision.sufficiency.result, "sufficient");
     assert.strictEqual(
       Object.prototype.hasOwnProperty.call(input, "evaluator"),
@@ -35,6 +36,7 @@ suite("NavBrain adaptive evidence policy", () => {
     assert.ok(Object.isFrozen(input.decision));
     assert.ok(Object.isFrozen(input.decision.sufficiency));
     assert.ok(Object.isFrozen(input.proposal.referenceIds));
+    assert.ok(Object.isFrozen(input.recoveryOptions));
     assert.ok(Object.isFrozen(input.providerCost));
   });
 
@@ -97,6 +99,103 @@ suite("NavBrain adaptive evidence policy", () => {
     assert.ok(recommendation.reasonCodes.includes("recovery_allowed"));
   });
 
+  test("narrows an over-broad request to the smallest complete public option", () => {
+    const input = gapInput({
+      proposal: proposal({ referenceIds: ["R-type", "R-method"] }),
+      recoveryOptions: [
+        recoveryOption("combined", {
+          referenceIds: ["R-type", "R-method"],
+          coverage: "complete",
+          estimatedProjectedChars: 900,
+        }),
+        recoveryOption("method-only", {
+          referenceIds: ["R-method"],
+          coverage: "complete",
+          estimatedProjectedChars: 420,
+        }),
+        recoveryOption("a-method-only-expensive", {
+          referenceIds: ["R-method"],
+          coverage: "complete",
+          estimatedProjectedChars: 620,
+        }),
+        recoveryOption("type-only", {
+          referenceIds: ["R-type"],
+          coverage: "partial",
+          estimatedProjectedChars: 260,
+        }),
+      ],
+    });
+    const recommendation = selectNavBrainAdaptiveEvidencePolicy(input);
+
+    assert.strictEqual(recommendation.disposition, "narrow");
+    assert.deepStrictEqual(recommendation.requestedReferenceIds, [
+      "R-type",
+      "R-method",
+    ]);
+    assert.deepStrictEqual(recommendation.selectedReferenceIds, ["R-method"]);
+    assert.strictEqual(recommendation.selectedRecoveryOptionId, "method-only");
+    assert.ok(recommendation.reasonCodes.includes("recovery_narrowed"));
+    assert.ok(
+      recommendation.reasonCodes.includes("smallest_complete_reference_set"),
+    );
+  });
+
+  test("requires a complete public option before narrowing multiple references", () => {
+    const recommendation = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      proposal: proposal({ referenceIds: ["R-type", "R-method"] }),
+      recoveryOptions: [recoveryOption("partial", {
+        referenceIds: ["R-type"],
+        coverage: "partial",
+      })],
+    }));
+
+    assert.strictEqual(recommendation.disposition, "deny");
+    assert.ok(
+      recommendation.reasonCodes.includes("no_complete_recovery_option"),
+    );
+
+    const outsideProposal = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      proposal: proposal({ referenceIds: ["R-method"] }),
+      recoveryOptions: [recoveryOption("unrequested", {
+        referenceIds: ["R-type"],
+        coverage: "complete",
+      })],
+    }));
+    assert.strictEqual(outsideProposal.disposition, "deny");
+    assert.deepStrictEqual(outsideProposal.selectedReferenceIds, []);
+  });
+
+  test("requires required impact and a remaining blocker for second recovery", () => {
+    const weak = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      proposal: proposal({ expectedImpact: "material" }),
+      completedRecoveries: 1,
+    }));
+    assert.strictEqual(weak.disposition, "deny");
+    assert.ok(
+      weak.reasonCodes.includes("second_recovery_requires_required_impact"),
+    );
+
+    const required = selectNavBrainAdaptiveEvidencePolicy(gapInput({
+      completedRecoveries: 1,
+    }));
+    assert.strictEqual(required.disposition, "allow");
+    assert.ok(
+      required.reasonCodes.includes(
+        "second_recovery_allowed_for_remaining_blocker",
+      ),
+    );
+
+    const noBlocker = selectNavBrainAdaptiveEvidencePolicy(sufficientInput({
+      proposal: proposal({
+        target: { kind: "support", id: "S-D1" },
+        referenceIds: ["R-D1"],
+      }),
+      completedRecoveries: 1,
+    }));
+    assert.strictEqual(noBlocker.disposition, "deny");
+    assert.ok(noBlocker.reasonCodes.includes("decision_sufficient"));
+  });
+
   test("denies a proposal that does not target the actual blocker", () => {
     const input = gapInput({
       proposal: proposal({
@@ -153,6 +252,20 @@ suite("NavBrain adaptive evidence policy", () => {
       /unexpected field evaluator/,
     );
 
+    const optionPolluted = structuredClone(gapInput({
+      recoveryOptions: [recoveryOption("public-option")],
+    })) as unknown as Record<string, unknown>;
+    const options = optionPolluted.recoveryOptions as Array<
+      Record<string, unknown>
+    >;
+    options[0].requiredByEvaluator = true;
+    assert.throws(
+      () => selectNavBrainAdaptiveEvidencePolicy(
+        optionPolluted as unknown as NavBrainAdaptiveEvidencePolicyInput,
+      ),
+      /unexpected field requiredByEvaluator/,
+    );
+
     const exhausted = selectNavBrainAdaptiveEvidencePolicy(gapInput({
       completedRecoveries: 1,
       maximumRecoveries: 1,
@@ -168,6 +281,7 @@ function sufficientInput(overrides?: {
   proposal?: NavBrainAdaptiveRecoveryProposal;
   providerCost?: NavBrainAdaptiveProviderCostProfile;
   task?: NavBrainAdaptiveEvidencePolicyInput["task"];
+  completedRecoveries?: number;
 }): NavBrainAdaptiveEvidencePolicyInput {
   let session = createNavBrainActivationSession({
     id: "AS-sufficient-policy",
@@ -195,7 +309,7 @@ function sufficientInput(overrides?: {
       reversibility: "reversible",
       literalNeed: "none",
     },
-    completedRecoveries: 0,
+    completedRecoveries: overrides?.completedRecoveries ?? 0,
     maximumRecoveries: 3,
     providerCost: overrides?.providerCost ?? costProfile(),
   });
@@ -203,6 +317,7 @@ function sufficientInput(overrides?: {
 
 function gapInput(overrides?: {
   proposal?: NavBrainAdaptiveRecoveryProposal;
+  recoveryOptions?: NavBrainAdaptiveRecoveryOption[];
   completedRecoveries?: number;
   maximumRecoveries?: number;
 }): NavBrainAdaptiveEvidencePolicyInput {
@@ -211,6 +326,7 @@ function gapInput(overrides?: {
     decisionId: "D-gap",
     checkpointFreshness: "unavailable",
     proposal: overrides?.proposal ?? proposal(),
+    recoveryOptions: overrides?.recoveryOptions,
     retrieval: {
       candidateCount: 15,
       locatorChars: 2_700,
@@ -227,6 +343,20 @@ function gapInput(overrides?: {
     maximumRecoveries: overrides?.maximumRecoveries ?? 3,
     providerCost: costProfile(),
   });
+}
+
+function recoveryOption(
+  id: string,
+  overrides?: Partial<NavBrainAdaptiveRecoveryOption>,
+): NavBrainAdaptiveRecoveryOption {
+  return {
+    id,
+    target: { kind: "gap", id: "G-method" },
+    referenceIds: ["R-method"],
+    coverage: "complete",
+    estimatedProjectedChars: 500,
+    ...overrides,
+  };
 }
 
 function proposal(
@@ -277,6 +407,13 @@ function gapSession(): NavBrainActivationSession {
       startLine: 1,
       endLine: 40,
       sourceVersion: "sha-method-v1",
+      validity: "valid",
+    }, {
+      id: "R-type",
+      path: "src/authTypes.ts",
+      startLine: 1,
+      endLine: 30,
+      sourceVersion: "sha-type-v1",
       validity: "valid",
     }],
   });
