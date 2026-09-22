@@ -312,13 +312,27 @@ export function buildNavBrainDecisionForcedGapMessages(
     const support = aggregate.supports[id];
     return `- ${id}: ${support.claim} [observations: ${support.observationIds.join(", ")}]`;
   });
-  const referenceLines = prepared.references.flatMap((reference) => [
+  const referenceLines = [...prepared.references]
+    .map((reference, index) => ({
+      reference,
+      index,
+      alreadySatisfiedContractCount:
+        reference.activeSupport?.satisfiesRequirementIds.filter(
+          (requirementId) =>
+            aggregate.requirements[requirementId]?.status === "satisfied",
+        ).length ?? 0,
+    }))
+    .sort((left, right) =>
+      left.alreadySatisfiedContractCount - right.alreadySatisfiedContractCount ||
+      left.index - right.index
+    )
+    .flatMap(({ reference }) => [
     `- ${reference.id}: ${reference.path}:${reference.startLine}-${reference.endLine} @ ${reference.sourceVersion}`,
     `  checkpoint observation: ${reference.checkpointObservationId}`,
     reference.activeSupport
       ? `  active support summary: ${reference.activeSupport.claim}`
       : "  active support summary: none",
-  ]);
+    ]);
   return [
     {
       role: "system",
