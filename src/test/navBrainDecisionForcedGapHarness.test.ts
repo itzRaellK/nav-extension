@@ -62,6 +62,8 @@ suite("NavBrain decision-state forced-gap protocol", () => {
     assert.strictEqual(run.metrics.recoveryCalls, 1);
     assert.strictEqual(run.metrics.deliveredRecoveries, 1);
     assert.strictEqual(run.recoveries[0].deliveredReferenceId, "ref-auth-service");
+    assert.strictEqual(provider.requests[0].toolChoice, "required");
+    assert.strictEqual(provider.requests[1].toolChoice, "none");
     assert.strictEqual(evaluation.passed, true);
     assert.strictEqual(closed.decision.status, "closed");
     assert.deepStrictEqual(

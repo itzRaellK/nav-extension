@@ -384,7 +384,10 @@ export async function runNavBrainDecisionForcedGap(options: {
         messages,
         signal: options.signal,
         tools: [DECISION_RECOVERY_TOOL],
-        toolChoice: "auto",
+        // A mandatory material gap cannot be answered from the checkpoint.
+        // Make the protocol boundary explicit: the first turn acquires evidence;
+        // only the post-observation turn may produce the terminal proposal.
+        toolChoice: recoveries.length === 0 ? "required" : "none",
         parallelToolCalls: false,
         allowEmptyResponse: false,
         latencyPreference: "balanced",
