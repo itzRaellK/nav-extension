@@ -38,6 +38,7 @@ import {
   NavBrainEvidenceLifetimeProtocol,
   NavBrainEvidenceLifetimeBranch,
   NavBrainEvidenceLifetimeFollowUp,
+  NavBrainEvidenceRecoveryToolMode,
   runNavBrainEvidenceLifetimeFork,
 } from "./navBrainEvidenceLifetimeHarness";
 import {
@@ -96,6 +97,7 @@ interface LifetimeExperimentManifest {
     maxBranchCalls: number;
     maxCandidateReads: number;
     maxCharsPerSnippet: number;
+    checkpointRecoveryToolMode?: NavBrainEvidenceRecoveryToolMode;
     evaluatorRevision: number;
     checkpointRevision: number;
     adaptivePolicy?: Omit<
@@ -197,6 +199,13 @@ export async function run(): Promise<void> {
   assert.strictEqual(manifest.targetId, manifest.runtime.targetId);
   if (manifest.protocolVersion === NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL) {
     assert.ok(manifest.runtime.adaptivePolicy);
+    assert.ok(
+      manifest.runtime.checkpointRecoveryToolMode === undefined ||
+        manifest.runtime.checkpointRecoveryToolMode === "auto" ||
+        manifest.runtime.checkpointRecoveryToolMode ===
+          "disabled-when-sufficient",
+      "Unknown checkpoint recovery tool mode.",
+    );
     assert.strictEqual(
       sha256(canonicalJson(manifest.runtime.adaptivePolicy.profile)),
       manifest.runtime.adaptivePolicy.profileHash,
@@ -300,6 +309,8 @@ export async function run(): Promise<void> {
       maxAcquisitionCalls: manifest.runtime.maxAcquisitionCalls,
       maxCandidateReads: manifest.runtime.maxCandidateReads,
       maxBranchCalls: manifest.runtime.maxBranchCalls,
+      checkpointRecoveryToolMode:
+        manifest.runtime.checkpointRecoveryToolMode ?? "auto",
       recoveryController: manifest.runtime.adaptivePolicy
         ? createNavBrainAdaptiveEvidenceRecoveryController({
           ...manifest.runtime.adaptivePolicy,

@@ -33,6 +33,17 @@ const fixtureRoot = path.join(
   "navbrain-discovery",
 );
 const adaptiveEvidence = process.argv.includes("--adaptive-evidence");
+const checkpointRecoveryToolMode = normalizeCheckpointRecoveryToolMode(
+  optionValue("--checkpoint-recovery-tool-mode") ??
+    (process.argv.includes("--pre-gate-sufficient-recovery")
+      ? "disabled-when-sufficient"
+      : "auto"),
+);
+if (!adaptiveEvidence && checkpointRecoveryToolMode !== "auto") {
+  throw new Error(
+    "--checkpoint-recovery-tool-mode is only supported with --adaptive-evidence.",
+  );
+}
 const sparseMatrix = process.argv.includes("--matrix-sparse") || adaptiveEvidence;
 const sourceWorkspace = path.join(fixtureRoot, "workspace");
 const sparseDistractorRoot = path.join(fixtureRoot, "matrix-distractors");
@@ -51,7 +62,9 @@ const protocolBase = Object.freeze({
       ? "navbrain-dense-sparse-matrix-v1"
       : "navbrain-evidence-lifetime-v2",
   evaluatorRevision: adaptiveEvidence ? 1 : sparseMatrix ? 2 : 5,
-  checkpointRevision: adaptiveEvidence ? 7 : sparseMatrix ? 6 : 5,
+  checkpointRevision: adaptiveEvidence
+    ? checkpointRecoveryToolMode === "disabled-when-sufficient" ? 8 : 7
+    : sparseMatrix ? 6 : 5,
   evidenceRegime: sparseMatrix ? "sparse" : "dense",
   maxOutputTokens: 4_096,
   callTimeoutMs: 120_000,
@@ -478,6 +491,8 @@ async function summarizeBatch(batchArgument) {
       "requestChars",
     ) ?? 0;
     const recoveryChars = phaseNumber(summary, "recovery", "requestChars") ?? 0;
+    const recoveryToolAvailability = summary.result?.checkpointProjection
+      ?.recoveryToolAvailability;
     const compactTokens = checkpointTokens === undefined
       ? undefined
       : checkpointTokens + recoveryTokens;
@@ -520,6 +535,15 @@ async function summarizeBatch(batchArgument) {
           acquisitionChars + checkpointChars + recoveryChars,
         ),
       },
+      recoveryToolAvailability: recoveryToolAvailability
+        ? {
+            mode: recoveryToolAvailability.mode,
+            offeredProviderCalls:
+              recoveryToolAvailability.offeredProviderCalls,
+            disabledProviderCalls:
+              recoveryToolAvailability.disabledProviderCalls,
+          }
+        : "unavailable",
     };
   });
   const rawPasses = completed.filter(({ summary }) =>
@@ -588,6 +612,21 @@ async function summarizeBatch(batchArgument) {
       ? [pair.selectivity.initialCharacterReduction]
       : []
   );
+  const recoveryToolAvailability = pairs.reduce((total, pair) => {
+    if (pair.recoveryToolAvailability === "unavailable") {
+      total.unavailable += 1;
+      return total;
+    }
+    total.offeredProviderCalls +=
+      pair.recoveryToolAvailability.offeredProviderCalls;
+    total.disabledProviderCalls +=
+      pair.recoveryToolAvailability.disabledProviderCalls;
+    return total;
+  }, {
+    offeredProviderCalls: 0,
+    disabledProviderCalls: 0,
+    unavailable: 0,
+  });
   const complete = attempts.length === expectedCells &&
     completed.length === expectedCells;
   const qualityGate = rawPasses >= 11 && checkpointPasses >= 11 &&
@@ -642,6 +681,7 @@ async function summarizeBatch(batchArgument) {
         initialCharacterReductions.length === expectedCells
           ? median(initialCharacterReductions)
           : "incomplete",
+      recoveryToolAvailability,
       pairs,
     },
     gates,
@@ -961,6 +1001,21 @@ function normalizeTargetId(value = "deepseek") {
   return value;
 }
 
+function optionValue(name) {
+  const prefix = `${name}=`;
+  const argument = process.argv.find((value) => value.startsWith(prefix));
+  return argument ? argument.slice(prefix.length) : undefined;
+}
+
+function normalizeCheckpointRecoveryToolMode(value = "auto") {
+  if (value === "auto" || value === "disabled-when-sufficient") {
+    return value;
+  }
+  throw new Error(
+    "--checkpoint-recovery-tool-mode must be auto or disabled-when-sufficient.",
+  );
+}
+
 function runtimeFor(targetId) {
   const target = targets[normalizeTargetId(targetId)];
   const profile = adaptiveEvidence
@@ -1012,6 +1067,7 @@ function runtimeFor(targetId) {
       : {}),
     ...(adaptiveEvidence
       ? {
+        checkpointRecoveryToolMode,
         adaptivePolicy: {
           policyRevision: 3,
           profile,
@@ -1063,13 +1119,22 @@ function usage() {
     "  prepare-batch <deepseek|zai> [batch-id]",
     "  validate-prepared <attempt-directory|workspace>",
     "  summarize <batch-id>",
+    "",
+    "Options:",
+    "  --adaptive-evidence",
+    "  --matrix-sparse",
+    "  --checkpoint-recovery-tool-mode=auto|disabled-when-sufficient",
+    "  --pre-gate-sufficient-recovery",
   ].join("\n"));
 }
 
 const positionalArguments = process.argv
   .slice(2)
   .filter((argument) =>
-    argument !== "--matrix-sparse" && argument !== "--adaptive-evidence"
+    argument !== "--matrix-sparse" &&
+    argument !== "--adaptive-evidence" &&
+    argument !== "--pre-gate-sufficient-recovery" &&
+    !argument.startsWith("--checkpoint-recovery-tool-mode=")
   );
 const command = positionalArguments[0];
 if (command === "validate-fixtures") {
