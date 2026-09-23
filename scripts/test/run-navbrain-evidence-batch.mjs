@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { access, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -272,6 +272,14 @@ async function discoverAttempts(expectedBatchId) {
 }
 
 function validatePrepared(parent) {
+  const manifest = JSON.parse(
+    readFileSync(path.join(parent, "experiment-manifest.json"), "utf8"),
+  );
+  const recoveryToolModeArgs = protocol === "adaptive-evidence-v1" &&
+      manifest.runtime?.checkpointRecoveryToolMode ===
+        "disabled-when-sufficient"
+    ? ["--checkpoint-recovery-tool-mode=disabled-when-sufficient"]
+    : [];
   const validation = spawnSync(
     process.execPath,
     [
@@ -279,6 +287,7 @@ function validatePrepared(parent) {
       "validate-prepared",
       parent,
       ...(protocolConfig.preparerArgs ?? []),
+      ...recoveryToolModeArgs,
     ],
     { cwd: repository, encoding: "utf8", windowsHide: true },
   );

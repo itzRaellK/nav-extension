@@ -1,7 +1,7 @@
 # Adaptive Evidence Policy
 
-Status: accepted experimental design; deterministic provider-aware gate complete; live adaptive batches pending
-Updated: 2026-09-22
+Status: accepted experimental design; live adaptive and recovery-pre-gate batches complete; AgentRuntime integration boundary pending
+Updated: 2026-09-23
 
 ## Purpose
 
@@ -276,8 +276,8 @@ Implementation order:
 6. [x] add versioned provider cost profiles derived only from public telemetry;
 7. [x] implement and freeze the offline live-comparison protocol boundary;
 8. [x] run a frozen DeepSeek/Z.AI adaptive comparison with input, output, reasoning, calls, latency, recoveries, rereads and correctness;
-9. [ ] measure cognitive-cost control by pre-gating recovery tools away from already-sufficient checkpoint calls;
-10. authorize minimum AgentRuntime integration only if the policy and cognitive-cost gates pass.
+9. [x] measure cognitive-cost control by pre-gating recovery tools away from already-sufficient checkpoint calls;
+10. authorize minimum AgentRuntime integration only after documenting the remaining prompt/reasoning tax and carrying only the demonstrated contracts.
 
 Required deterministic cases include sufficient/fresh denial, mandatory-gap allowance, over-broad narrowing, second-recovery rejection, stale-support revalidation, conflict-targeted recovery and exact-edit/verification literal need.
 
@@ -299,9 +299,11 @@ The deterministic boundary is intentionally narrow:
 - public material gaps still expose recovery tools;
 - the controller still owns `allow | narrow | deny` whenever a recovery proposal is possible;
 - raw replay and acquisition remain unchanged controls;
-- no production AgentRuntime path uses this until a fresh controlled live comparison preserves quality/provenance and reduces reasoning/output/latency.
+- no production AgentRuntime path uses this until the remaining prompt/reasoning tax is explicitly accepted or reduced.
 
-Two regressions cover the new boundary, and the complete suite passes 582 tests.
+Two regressions cover the new boundary, and the complete suite passes 582 tests. The frozen `main-pregate-zai-20260923-v1` live comparison then passed 12/12 raw and checkpoint branches in 48 calls. All 12 sufficient checkpoint calls hid the recovery tool (`offeredProviderCalls=0`, `disabledProviderCalls=12`), no recovery phase ran, median follow-up input fell 75.0% and acquisition-inclusive input fell 34.1%. The former Z.AI v12 checkout r3 denial cell moved from 5 calls, 2,905 checkpoint+recovery input tokens and 48.5s provider time to 4 calls, 778 checkpoint input tokens and 34.5s provider time while preserving quality and provenance.
+
+The gate therefore proves that denied-recovery handshakes can be removed at the tool-availability boundary. It does not prove that compact checkpoints reduce every cost dimension for Z.AI. Median checkpoint reasoning/output/latency remain higher than raw replay in this batch (1,625.5 vs 154 reasoning tokens, 1,911.5 vs 482.5 output tokens and 39.4s vs 11.2s provider time). The remaining work is a PromptProjection/instruction/cognitive-cost problem, not a literal evidence-delivery problem.
 
 ## Acceptance Conditions
 
