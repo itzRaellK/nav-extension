@@ -297,7 +297,7 @@ async function resolveCodeLauncher() {
     return {
       executable: configuredCli,
       prefixArguments: [],
-      environment: process.env,
+      environment: sanitizeVSCodeEnvironment(process.env),
       workingDirectory: process.env.TMPDIR ?? repository,
     };
   }
@@ -326,11 +326,15 @@ async function resolveCodeLauncher() {
     "out",
     "cli.js",
   );
-  await Promise.all([access(executable), access(cliModule)]);
+  await access(cliModule);
+  await access(executable);
   return {
     executable,
-    prefixArguments: [cliModule],
-    environment: {
+    prefixArguments: [],
+    environment: sanitizeVSCodeEnvironment(process.env),
+    versionExecutable: executable,
+    versionPrefixArguments: [cliModule],
+    versionEnvironment: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: "1",
       VSCODE_DEV: "",
@@ -339,15 +343,24 @@ async function resolveCodeLauncher() {
   };
 }
 
+function sanitizeVSCodeEnvironment(environment) {
+  const result = { ...environment };
+  delete result.ELECTRON_RUN_AS_NODE;
+  return result;
+}
+
 function verifyCodeLauncher(launcher) {
   const check = spawnSync(
-    launcher.executable,
-    [...launcher.prefixArguments, "--version"],
+    launcher.versionExecutable ?? launcher.executable,
+    [
+      ...(launcher.versionPrefixArguments ?? launcher.prefixArguments),
+      "--version",
+    ],
     {
       cwd: launcher.workingDirectory,
       encoding: "utf8",
       windowsHide: true,
-      env: launcher.environment,
+      env: launcher.versionEnvironment ?? launcher.environment,
     },
   );
   if (check.status !== 0) {
