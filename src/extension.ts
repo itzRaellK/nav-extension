@@ -16,6 +16,7 @@ import { ModelProfile } from "./core/modelRegistry";
 import { createAIProvider } from "./providers/providerFactory";
 import { AIChatRequest } from "./providers/aiProvider";
 import { resolveProviderApiKey } from "./core/providerApiKeys";
+import { OpenAICompatibleProvider } from "./providers/openaiCompatible/openaiCompatibleProvider";
 import { ShadowDocumentProvider } from "./core/shadow/shadowDocumentProvider";
 import { getConfiguredModelProfiles } from "./core/userModelSettings";
 import {
@@ -112,9 +113,12 @@ function registerInternalAgentE2ECommands(
         const profile = getConfiguredModelProfiles().find((candidate) =>
           candidate.provider === provider && candidate.id === id &&
           (allowUnavailable || candidate.status !== "unavailable")
-        );
+        ) ?? getAgentE2EEnvProfile(provider, id);
         if (!profile) { throw new Error("Requested live-test model is not configured and enabled."); }
-        if (!(await resolveProviderApiKey(secretStorage, provider, profile.apiKeySecretKey))) {
+        if (
+          !getAgentE2EEnvApiKey(profile) &&
+          !(await resolveProviderApiKey(secretStorage, provider, profile.apiKeySecretKey))
+        ) {
           throw new Error("Requested live-test model has no key in this VS Code profile.");
         }
         return profile;
@@ -135,7 +139,10 @@ function registerInternalAgentE2ECommands(
         const controller = new AbortController();
         if (payload.requestId) { pending.set(payload.requestId, controller); }
         try {
-          const provider = await createAIProvider(payload.profile, secretStorage);
+          const envApiKey = getAgentE2EEnvApiKey(payload.profile);
+          const provider = envApiKey && payload.profile.endpoint
+            ? new OpenAICompatibleProvider(envApiKey, payload.profile)
+            : await createAIProvider(payload.profile, secretStorage);
           return await provider.chat({ ...payload.request, signal: controller.signal });
         } finally {
           if (payload.requestId) { pending.delete(payload.requestId); }
@@ -143,6 +150,57 @@ function registerInternalAgentE2ECommands(
       },
     ),
   );
+}
+
+function getAgentE2EEnvProfile(provider: string, id: string): ModelProfile | undefined {
+  const envProvider = getAgentE2EEnv("PROVIDER");
+  const envModel = getAgentE2EEnv("MODEL");
+  const endpoint = getAgentE2EEnv("ENDPOINT");
+
+  if (
+    envProvider !== provider ||
+    envModel !== id ||
+    !endpoint ||
+    !getAgentE2EEnv("API_KEY")
+  ) {
+    return undefined;
+  }
+
+  return {
+    id,
+    label: getAgentE2EEnv("LABEL") ?? id,
+    provider,
+    capabilities: ["chat", "agent", "reasoning", "tool-use"],
+    contextWindow: getAgentE2EPositiveInteger("CONTEXT_WINDOW"),
+    maxTokens: getAgentE2EPositiveInteger("MAX_TOKENS"),
+    timeoutMs: getAgentE2EPositiveInteger("TIMEOUT_MS"),
+    status: "available",
+    endpoint,
+    requestOptions: {
+      temperature: getAgentE2ENumber("TEMPERATURE"),
+      top_p: getAgentE2ENumber("TOP_P"),
+    },
+  };
+}
+
+function getAgentE2EEnvApiKey(profile: ModelProfile): string | undefined {
+  const envProvider = getAgentE2EEnv("PROVIDER");
+  const envModel = getAgentE2EEnv("MODEL");
+  const apiKey = getAgentE2EEnv("API_KEY");
+
+  return envProvider === profile.provider && envModel === profile.id
+    ? apiKey
+    : undefined;
+}
+
+function getAgentE2EPositiveInteger(name: string): number | undefined {
+  const value = Number(getAgentE2EEnv(name));
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+function getAgentE2ENumber(name: string): number | undefined {
+  const value = Number(getAgentE2EEnv(name));
+  return Number.isFinite(value) ? value : undefined;
 }
 
 function getAgentE2EEnv(name: string): string | undefined {

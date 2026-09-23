@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { access, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,6 +88,7 @@ console.log(JSON.stringify({
   maxNewCells: maxNewCells ?? "all",
   continueOnCellFailure,
   calibration,
+  isolatedUserData: hasAgentE2EEnvProfile(),
 }, null, 2));
 
 await access(extensionTestsPath);
@@ -376,10 +378,20 @@ function verifyCodeLauncher(launcher) {
 }
 
 function launchCode(launcher, attempt, port) {
+  const isolatedUserData = hasAgentE2EEnvProfile();
+  const userDataDir = path.join(attempt.parent, ".vscode-user-data");
+  const extensionsDir = path.join(attempt.parent, ".vscode-extensions");
+  if (isolatedUserData) {
+    mkdirSync(userDataDir, { recursive: true });
+    mkdirSync(extensionsDir, { recursive: true });
+  }
   const args = [
     `--debugId=nav-${protocol}-${attempt.manifest.attemptId}`,
     `--inspect-brk-extensions=${port}`,
     "--new-window",
+    ...(isolatedUserData
+      ? [`--user-data-dir=${userDataDir}`, `--extensions-dir=${extensionsDir}`]
+      : []),
     "--disable-updates",
     "--skip-welcome",
     "--skip-release-notes",
@@ -399,6 +411,15 @@ function launchCode(launcher, attempt, port) {
     },
   );
   launch.unref();
+}
+
+function hasAgentE2EEnvProfile() {
+  return Boolean(
+    process.env.NAV_AGENT_E2E_PROVIDER &&
+      process.env.NAV_AGENT_E2E_MODEL &&
+      process.env.NAV_AGENT_E2E_API_KEY &&
+      process.env.NAV_AGENT_E2E_ENDPOINT,
+  );
 }
 
 async function assertInspectorUnused(port) {
