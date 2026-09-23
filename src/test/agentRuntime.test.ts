@@ -1579,6 +1579,30 @@ suite("Agent runtime", () => {
     );
   });
 
+  test("bounded decision turn asks providers for fast latency preference", async () => {
+    const boundedRequest = createCheckpointPromptDiffRequest(true, true);
+
+    const jsonProvider = new QueuedProvider([
+      '{"type":"final","content":"Committed."}',
+    ]);
+    const jsonDriver = new JsonAgentTurnDriver(jsonProvider);
+    assert.deepStrictEqual(await jsonDriver.decide(boundedRequest), {
+      type: "final",
+      content: "Committed.",
+    });
+    assert.strictEqual(jsonProvider.requests[0].latencyPreference, "fast");
+
+    const nativeProvider = new NativeQueuedProvider([
+      { content: "Committed native." },
+    ]);
+    const nativeDriver = new NativeAgentTurnDriver(nativeProvider);
+    assert.deepStrictEqual(await nativeDriver.decide(boundedRequest), {
+      type: "final",
+      content: "Committed native.",
+    });
+    assert.strictEqual(nativeProvider.requests[0].latencyPreference, "fast");
+  });
+
   test("falls back to the JSON driver when native tools are unsupported", async () => {
     const provider = new NativeQueuedProvider([
       new NativeToolCallingUnsupportedError("Tools unsupported"),

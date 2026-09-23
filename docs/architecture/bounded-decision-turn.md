@@ -1,6 +1,6 @@
 # Bounded Decision Turn
 
-Status: second implementation measured; hard boundary passed, Z.AI cognitive-cost gate still open
+Status: fast-effort cognitive-cost gate passed; production remains default-off
 Updated: 2026-09-23
 
 ## Purpose
@@ -456,3 +456,57 @@ Interpretation:
 - production enablement remains blocked.
 
 The next bounded-turn gate should focus on the output/reasoning side of the microtask, not on adding more evidence controls. Candidate directions are stricter structured final output, smaller completion caps for commit-only turns, or another prompt variant that removes even more explanatory affordance. Any such revision must be measured against normal projection before enabling it outside the experimental path.
+
+## Fast-Effort Commit Result -- 2026-09-23
+
+The third implementation kept the compact v2 prompt and changed the bounded commit branch from a prompt-only intervention into a small cognitive-control policy:
+
+```text
+commit-only bounded turn
+        ->
+latencyPreference: "fast"
+```
+
+For OpenAI-compatible GLM-5.3 models, `fast` maps to:
+
+```json
+{
+  "reasoning_effort": "low"
+}
+```
+
+The policy is applied through provider request defaults, so explicit user/profile request options still win. The smoke runner also gained experimental overrides:
+
+```text
+--reasoning-effort=low
+--request-options-json='{"reasoning_effort":"low"}'
+```
+
+The final accepted smoke does not rely on a profile override. It leaves `raw` and normal `projection` at `latencyPreference: "balanced"` and uses `latencyPreference: "fast"` only for `boundedProjection`.
+
+| Target | Branch | Preference | Request chars | Input | Output | Reasoning | Elapsed |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek | raw | balanced | 8,321 | 2,140 | 119 | unavailable | 2,060 ms |
+| DeepSeek | projection | balanced | 3,551 | 822 | 152 | unavailable | 1,734 ms |
+| DeepSeek | boundedProjection | fast | 3,068 | 732 | 137 | unavailable | 1,159 ms |
+| Z.AI/GLM | raw | balanced | 8,321 | 1,829 | 1,042 | 915 | 36,347 ms |
+| Z.AI/GLM | projection | balanced | 3,551 | 732 | 556 | 456 | 13,766 ms |
+| Z.AI/GLM | boundedProjection | fast | 3,068 | 644 | 71 | 0 | 3,654 ms |
+
+Bounded versus normal projection:
+
+| Target | Input | Output | Reasoning | Latency |
+| --- | ---: | ---: | ---: | ---: |
+| DeepSeek | -90 | -15 | unavailable | -575 ms |
+| Z.AI/GLM | -88 | -485 | -456 | -10,112 ms |
+
+Interpretation:
+
+- the hard runtime boundary remains intact;
+- compact prompt/input savings remain intact;
+- `latencyPreference: "fast"` removes the Z.AI reasoning/output/latency tax in this smoke;
+- DeepSeek also improves versus normal projection;
+- quality/provenance assertions passed on both targets;
+- production callers still do not enable `contextProjection` or bounded commit turns by default.
+
+This closes the experimental cognitive-cost gate for the synthetic sufficient-checkpoint smoke. The remaining production question is controlled enablement of the already default-off projection/commit path in real AgentRuntime tasks, not more proof that the synthetic bounded turn can be economical.

@@ -197,6 +197,30 @@ suite("OpenAI-compatible native tool protocol", () => {
     });
   });
 
+  test("applies fast GLM 5.3 reasoning effort without overriding user options", () => {
+    const params = buildOpenAIChatParams("glm-5.3-flash", 512, {
+      temperature: 0.2,
+    }, {
+      messages: [{ role: "user", content: "Commit quickly" }],
+      latencyPreference: "fast",
+    }, {
+      provider: "openai",
+    }) as unknown as Record<string, unknown>;
+
+    assert.strictEqual(params.reasoning_effort, "low");
+
+    const overridden = buildOpenAIChatParams("glm-5.3-flash", 512, {
+      reasoning_effort: "high",
+    }, {
+      messages: [{ role: "user", content: "Think harder" }],
+      latencyPreference: "fast",
+    }, {
+      provider: "openai",
+    }) as unknown as Record<string, unknown>;
+
+    assert.strictEqual(overridden.reasoning_effort, "high");
+  });
+
   test("normalizes function calls returned by compatible providers", () => {
     const response = parseOpenAIChatResponse({
       id: "completion-1",

@@ -43,6 +43,17 @@ export function getFastProviderRequestDefaults(
   }
 
   if (
+    normalizedProvider.includes("zai") ||
+    normalizedProvider.includes("z.ai") ||
+    normalizedProvider.includes("zhipu") ||
+    modelId.includes("glm-5.3")
+  ) {
+    return {
+      reasoning_effort: "low",
+    };
+  }
+
+  if (
     normalizedProvider.includes("dashscope") ||
     normalizedProvider.includes("qwen") ||
     normalizedProvider.includes("alibaba") ||

@@ -6,6 +6,7 @@ import * as vscode from "vscode";
 import { buildAgentDecisionMessages } from "../agent/jsonAgentTurnDriver";
 import { AgentTurnRequest } from "../agent/agentTypes";
 import { ModelProfile } from "../modelRegistry";
+import { ModelLatencyPreference } from "../modelRequestPolicy";
 import { SecretStorage } from "../secretStorage";
 import { getConfiguredModelProfiles } from "../userModelSettings";
 import { resolveProviderApiKey } from "../providerApiKeys";
@@ -24,6 +25,7 @@ interface ProjectionSmokeConfig {
   timeoutMs?: number;
   maxOutputTokens?: number;
   allowUnavailableProfile?: boolean;
+  requestOptionsOverride?: Record<string, unknown>;
   reportPath?: string;
   autoClose?: boolean;
 }
@@ -36,6 +38,7 @@ interface SmokeTarget {
 
 interface BranchReport {
   branch: "raw" | "projection" | "boundedProjection";
+  latencyPreference: ModelLatencyPreference;
   requestHash: string;
   requestChars: number;
   messageCount: number;
@@ -58,6 +61,8 @@ interface TargetReport {
     contextWindow?: number;
     maxTokens?: number;
     timeoutMs?: number;
+    requestOptionsOverrideKeys?: string[];
+    requestOptionsOverrideHash?: string;
   };
   raw: BranchReport;
   projection: BranchReport;
@@ -239,6 +244,12 @@ async function runProjectionSmoke(
         contextWindow: effectiveProfile.contextWindow,
         maxTokens: effectiveProfile.maxTokens,
         timeoutMs: effectiveProfile.timeoutMs,
+        requestOptionsOverrideKeys: config.requestOptionsOverride
+          ? Object.keys(config.requestOptionsOverride).sort()
+          : undefined,
+        requestOptionsOverrideHash: config.requestOptionsOverride
+          ? sha256(JSON.stringify(config.requestOptionsOverride))
+          : undefined,
       },
       raw,
       projection,
@@ -367,9 +378,11 @@ async function callBranch(
     messages: AIChatRequest["messages"];
   },
 ): Promise<BranchReport> {
+  const latencyPreference: ModelLatencyPreference =
+    options.branch === "boundedProjection" ? "fast" : "balanced";
   const request: AIChatRequest = {
     messages: options.messages,
-    latencyPreference: "balanced",
+    latencyPreference,
     allowEmptyResponse: false,
   };
   const measurement = measureAIChatRequest(request);
@@ -389,6 +402,7 @@ async function callBranch(
 
   return {
     branch: options.branch,
+    latencyPreference,
     requestHash: sha256(JSON.stringify(request.messages)),
     requestChars: measurement.requestChars,
     messageCount: measurement.messageCount,
@@ -458,6 +472,12 @@ function constrainProfile(
     ...profile,
     maxTokens: Math.min(profile.maxTokens ?? maxOutputTokens, maxOutputTokens),
     timeoutMs: Math.min(profile.timeoutMs ?? timeoutMs, timeoutMs),
+    requestOptions: config.requestOptionsOverride
+      ? {
+          ...(profile.requestOptions ?? {}),
+          ...config.requestOptionsOverride,
+        }
+      : profile.requestOptions,
   };
 }
 

@@ -27,6 +27,7 @@ const allowUnavailableProfile = booleanOption(
   "--allow-unavailable-profile",
   true,
 );
+const requestOptionsOverride = buildRequestOptionsOverride();
 const runId = `runtime-projection-${timestamp()}`;
 const workspace = path.join(artifactRoot, runId, "workspace");
 const configPath = path.join(workspace, configFileName);
@@ -43,6 +44,9 @@ await writeFile(
     timeoutMs,
     maxOutputTokens,
     allowUnavailableProfile,
+    ...(requestOptionsOverride
+      ? { requestOptionsOverride }
+      : {}),
     reportPath,
     autoClose: true,
   }, null, 2)}\n`,
@@ -56,6 +60,9 @@ console.log(JSON.stringify({
   timeoutMs,
   maxOutputTokens,
   allowUnavailableProfile,
+  requestOptionsOverrideKeys: requestOptionsOverride
+    ? Object.keys(requestOptionsOverride).sort()
+    : [],
   configPath,
   reportPath,
   isolatedUserData: hasAgentE2EEnvProfile(),
@@ -109,6 +116,41 @@ function booleanOption(name, fallback) {
     return false;
   }
   throw new Error(`${name} must be true or false.`);
+}
+
+function jsonObjectOption(name) {
+  const raw = optionalStringOption(name);
+  if (!raw) {
+    return undefined;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`${name} must be valid JSON: ${error.message}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${name} must be a JSON object.`);
+  }
+  return parsed;
+}
+
+function buildRequestOptionsOverride() {
+  const fromJson = jsonObjectOption("--request-options-json") ?? {};
+  const reasoningEffort = optionalStringOption("--reasoning-effort");
+  const merged = {
+    ...fromJson,
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+  };
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+function optionalStringOption(name) {
+  const prefix = `${name}=`;
+  const value = process.argv.slice(2).find((argument) =>
+    argument.startsWith(prefix)
+  );
+  return value ? value.slice(prefix.length) : undefined;
 }
 
 async function resolveCodeLauncher() {

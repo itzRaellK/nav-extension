@@ -60,6 +60,7 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
     }
 
     try {
+      const commitOnlyTurn = isCommitOnlyDecisionTurn(request.contextProjection);
       const response = await this.provider.chat({
         messages: buildNativeAgentMessages(
           request,
@@ -74,6 +75,7 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
         toolChoice: "auto",
         parallelToolCalls: false,
         signal: request.signal,
+        latencyPreference: commitOnlyTurn ? "fast" : undefined,
       });
 
       if (response.reasoningContent !== undefined) {

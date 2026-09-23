@@ -32,6 +32,7 @@ export class JsonAgentTurnDriver implements AgentTurnDriver {
   ) {}
 
   async decide(request: AgentTurnRequest): Promise<AgentDecision> {
+    const commitOnlyTurn = isCommitOnlyDecisionTurn(request.contextProjection);
     const messages = buildAgentDecisionMessages(
       request,
       this.promptBudgetOptions,
@@ -39,6 +40,7 @@ export class JsonAgentTurnDriver implements AgentTurnDriver {
     const firstResponse = await this.provider.chat({
       messages,
       signal: request.signal,
+      latencyPreference: commitOnlyTurn ? "fast" : undefined,
     });
     assertNonEmptyResponse(firstResponse);
 
@@ -62,6 +64,7 @@ export class JsonAgentTurnDriver implements AgentTurnDriver {
       const repairedResponse = await this.provider.chat({
         messages: repairMessages,
         signal: request.signal,
+        latencyPreference: commitOnlyTurn ? "fast" : undefined,
       });
       assertNonEmptyResponse(repairedResponse);
 
