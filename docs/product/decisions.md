@@ -554,11 +554,11 @@ Alternatives: keeping denial as a tool observation preserved the observed waste.
 
 Consequences: the recovery handshake can be removed without weakening quality/provenance when the checkpoint is structurally sufficient. The controlled Z.AI batch `main-pregate-zai-20260923-v1` passed 12/12 raw and checkpoint branches in 48 calls, with 16.7% median acquisition ratio, 75.0% follow-up input reduction and 34.1% acquisition-inclusive input reduction. All 12 checkpoint calls hid the recovery tool (`offeredProviderCalls=0`, `disabledProviderCalls=12`) and no recovery phase ran. The old checkout r3 denial-risk cell moved from five calls to four and from 2,905 checkpoint+recovery input tokens to 778 checkpoint input tokens while preserving the evaluator.
 
-This does not eliminate every Z.AI compact-checkpoint cost. In the same pre-gated batch, median checkpoint reasoning/output/latency remained higher than raw replay: 1,625.5 vs 154 reasoning tokens, 1,911.5 vs 482.5 output tokens and 39.4s vs 11.2s provider time. AgentRuntime integration should therefore carry only the demonstrated evidence/lifetime contracts and explicitly account for the remaining PromptProjection/instruction/cognitive-cost boundary. The full suite passes 582 tests; production remains unchanged.
+This does not eliminate every Z.AI compact-checkpoint cost. In the same pre-gated batch, median checkpoint reasoning/output/latency remained higher than raw replay: 1,625.5 vs 154 reasoning tokens, 1,911.5 vs 482.5 output tokens and 39.4s vs 11.2s provider time. AgentRuntime integration should therefore carry only the demonstrated evidence/lifetime contracts and explicitly account for the remaining PromptProjection/instruction/cognitive-cost boundary. The full suite passes 586 tests; production remains unchanged.
 
 ### ADR-2026-09-23-35: Freeze Minimum AgentRuntime Integration Boundary
 
-Date: 2026-09-23. Status: accepted boundary; implementation pending.
+Date: 2026-09-23. Status: accepted boundary; default-off implementation complete; production enablement pending.
 
 Context: Step 13 closed the recovery-deny handshake gate, leaving one macro step: integrate the demonstrated evidence-lifetime slice into `AgentRuntime`. The production runtime already owns tool execution, permissions, change-set enforcement, budgets, verification, review, undo, native tool-history replay and compact working-memory receipts. The experimental NavBrain/DecisionState harnesses own richer concepts such as DecisionCheckpoint, sufficiency, provenance, source validity, PromptProjection and recovery pre-gating. Moving too much of that architecture at once would mix proven contracts with still-experimental NavNeuron ideas.
 
@@ -568,7 +568,7 @@ The seam is after the `AgentStep[]` ledger exists and before `NativeAgentTurnDri
 
 Alternatives: implementing a full NavNeuron service was rejected because multi-hop association, structural graphs and procedural memory have not passed runtime gates. Hiding generic read tools was rejected because production tasks still need ordinary exploration. Replacing runtime budgets or verifier authority with sufficiency was rejected because sufficiency, commitment, execution, verification and closure remain distinct.
 
-Consequences: the next code slice is not a product-wide memory system. It is an experimental AgentRuntime projection flag with deterministic tests for sufficient-checkpoint omission, stale/unsupported rejection, material-gap read availability, native `reasoning_content` preservation, unchanged safety/verification authority and telemetry that separates stored, active and projected evidence from effective provider-request size. Production behavior remains unchanged until that flag and its tests pass.
+Consequences: the code slice is not a product-wide memory system. It is an experimental AgentRuntime projection flag, `AgentRunRequest.contextProjection.enabled`, with deterministic tests for sufficient-checkpoint omission, stale/unsupported rejection, material-gap evidence retention, ordinary tool availability, native `reasoning_content` preservation and telemetry that separates stored, replayed, receipted, consumed and projected evidence. Production behavior remains unchanged because no production caller enables the flag by default and the slice does not execute, approve, filter or mutate tools.
 
 ## Open Work
 

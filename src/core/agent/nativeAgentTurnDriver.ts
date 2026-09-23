@@ -203,10 +203,14 @@ export function buildNativeAgentMessages(
     request.steps,
     budget,
     availableHistoryChars,
+    request.contextProjection,
   );
 
   if (memory.receipts) {
     messages[1].content = `${messages[1].content}\n\n${memory.receipts}`;
+  }
+  if (memory.projection) {
+    messages[1].content = `${messages[1].content}\n\n${memory.projection}`;
   }
 
   for (const step of memory.recentSteps) {

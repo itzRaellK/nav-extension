@@ -58,6 +58,123 @@ suite("Agent working memory", () => {
     assert.match(afterRead.receipts ?? "", /workspace\.createFile ok/);
   });
 
+  test("omits consumed raw evidence when an experimental checkpoint is sufficient", () => {
+    const budget = createAgentPromptBudget({ contextWindow: 8_192 });
+    const consumed = createStep(0, "literal auth source that should not replay");
+    const latest = createStep(1, "latest unrelated observation");
+
+    const memory = selectAgentWorkingMemory(
+      [consumed, latest],
+      budget,
+      undefined,
+      {
+        enabled: true,
+        checkpoint: {
+          id: "decision-auth-contract",
+          status: "sufficient",
+          freshness: "fresh",
+          summary: "AuthResult contains requiresMfa.",
+          provenance: [{
+            path: "src/auth.ts",
+            range: "1-32",
+            sourceVersion: "sha-auth",
+            summary: "AuthResult contract.",
+          }],
+          consumedStepIndexes: [0],
+        },
+      },
+    );
+
+    assert.deepStrictEqual(memory.recentSteps.map((step) => step.index), [1]);
+    assert.ok(memory.projection);
+    assert.match(memory.projection, /AuthResult contains requiresMfa/);
+    assert.doesNotMatch(
+      JSON.stringify(memory),
+      /literal auth source that should not replay/,
+    );
+    assert.strictEqual(memory.telemetry.checkpointConsumedSteps, 1);
+    assert.strictEqual(memory.telemetry.replayedSteps, 1);
+  });
+
+  test("rejects stale or unsupported experimental checkpoints without replacing history", () => {
+    const budget = createAgentPromptBudget({ contextWindow: 8_192 });
+    const stale = selectAgentWorkingMemory(
+      [createStep(0, "must stay active")],
+      budget,
+      undefined,
+      {
+        enabled: true,
+        checkpoint: {
+          id: "stale-decision",
+          status: "sufficient",
+          freshness: "needs_revalidation",
+          summary: "Old fact.",
+          provenance: [{
+            path: "src/auth.ts",
+            sourceVersion: "sha-old",
+          }],
+          consumedStepIndexes: [0],
+        },
+      },
+    );
+    const unsupported = selectAgentWorkingMemory(
+      [createStep(0, "must stay active")],
+      budget,
+      undefined,
+      {
+        enabled: true,
+        checkpoint: {
+          id: "unsupported-decision",
+          status: "sufficient",
+          freshness: "fresh",
+          summary: "Unsupported fact.",
+          provenance: [{
+            path: "src/auth.ts",
+            sourceVersion: "",
+          }],
+          consumedStepIndexes: [0],
+        },
+      },
+    );
+
+    assert.strictEqual(stale.projection, undefined);
+    assert.deepStrictEqual(stale.recentSteps.map((step) => step.index), [0]);
+    assert.strictEqual(stale.telemetry.checkpointConsumedSteps, 0);
+    assert.strictEqual(unsupported.projection, undefined);
+    assert.deepStrictEqual(
+      unsupported.recentSteps.map((step) => step.index),
+      [0],
+    );
+  });
+
+  test("keeps evidence active when a public material gap remains", () => {
+    const budget = createAgentPromptBudget({ contextWindow: 8_192 });
+    const memory = selectAgentWorkingMemory(
+      [createStep(0, "requiresSecondFactor literal behavior")],
+      budget,
+      undefined,
+      {
+        enabled: true,
+        checkpoint: {
+          id: "method-gap",
+          status: "sufficient",
+          freshness: "fresh",
+          summary: "Partial auth checkpoint.",
+          provenance: [{
+            path: "src/auth.ts",
+            sourceVersion: "sha-auth",
+          }],
+          consumedStepIndexes: [0],
+          materialGaps: ["requiresSecondFactor"],
+        },
+      },
+    );
+
+    assert.strictEqual(memory.projection, undefined);
+    assert.deepStrictEqual(memory.recentSteps.map((step) => step.index), [0]);
+    assert.match(JSON.stringify(memory.recentSteps), /requiresSecondFactor/);
+  });
+
   test("exposes only discovery tools before a change set", () => {
     const selected = selectAgentTurnTools(TOOLS, [], "ask");
 

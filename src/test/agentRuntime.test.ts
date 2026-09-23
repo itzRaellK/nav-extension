@@ -1226,6 +1226,82 @@ suite("Agent runtime", () => {
     );
   });
 
+  test("projects consumed native evidence without dropping retained reasoning content", async () => {
+    const executions: unknown[] = [];
+    const provider = new NativeQueuedProvider([
+      {
+        content: "",
+        reasoningContent: "shared projection reasoning",
+        toolCalls: [
+          {
+            id: "call-consumed",
+            name: "workspace.echo",
+            input: { path: "src/consumed.ts" },
+          },
+          {
+            id: "call-retained",
+            name: "workspace.echo",
+            input: { path: "src/retained.ts" },
+          },
+        ],
+      },
+      {
+        content: "The retained evidence and checkpoint were enough.",
+      },
+    ]);
+    const runtime = new AgentRuntime(
+      createAgentTurnDriver(provider),
+      new AgentToolRegistry([createEchoTool(executions)]),
+    );
+
+    const result = await runtime.run({
+      runId: "native-projection-run",
+      goal: "Use projected evidence",
+      maxSteps: 4,
+      contextProjection: {
+        enabled: true,
+        checkpoint: {
+          id: "decision-projection",
+          status: "sufficient",
+          freshness: "fresh",
+          summary: "Consumed file was summarized with current provenance.",
+          provenance: [{
+            path: "src/consumed.ts",
+            sourceVersion: "sha-consumed",
+            summary: "Consumed evidence summary.",
+          }],
+          consumedStepIndexes: [0],
+        },
+      },
+    });
+
+    assert.strictEqual(result.status, "completed");
+    assert.deepStrictEqual(executions, [
+      { path: "src/consumed.ts" },
+      { path: "src/retained.ts" },
+    ]);
+    assert.match(
+      provider.requests[1].messages[1].content,
+      /Consumed file was summarized with current provenance/,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(provider.requests[1].messages),
+      /call-consumed/,
+    );
+    assert.match(
+      JSON.stringify(provider.requests[1].messages),
+      /call-retained/,
+    );
+    assert.strictEqual(
+      provider.requests[1].messages[2].reasoningContent,
+      "shared projection reasoning",
+    );
+    assert.ok(
+      provider.requests[1].tools?.some((tool) => tool.name === "workspace.echo"),
+      "Projection must not hide ordinary runtime tools.",
+    );
+  });
+
   test("falls back to the JSON driver when native tools are unsupported", async () => {
     const provider = new NativeQueuedProvider([
       new NativeToolCallingUnsupportedError("Tools unsupported"),

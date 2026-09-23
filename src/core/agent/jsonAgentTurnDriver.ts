@@ -132,6 +132,7 @@ export function buildAgentDecisionMessages(
     request.steps,
     budget,
     availableHistoryChars,
+    request.contextProjection,
   );
   const history = memory.recentSteps.map((step) => ({
     index: step.index,
@@ -148,6 +149,8 @@ export function buildAgentDecisionMessages(
     goal: request.goal,
     context: context || undefined,
     earlierStepReceipts: memory.receipts,
+    checkpointProjection: memory.projection,
+    projectionTelemetry: memory.projection ? memory.telemetry : undefined,
     previousSteps: history,
   };
 

@@ -1,4 +1,8 @@
-import { AgentStep } from "./agentTypes";
+import {
+  AgentRuntimeContextProjection,
+  AgentRuntimeDecisionCheckpointProjection,
+  AgentStep,
+} from "./agentTypes";
 
 const DEFAULT_CONTEXT_WINDOW = 8_192;
 const DEFAULT_MAX_OUTPUT_TOKENS = 1_024;
@@ -21,6 +25,16 @@ export interface AgentPromptBudget {
 export interface AgentWorkingMemory {
   recentSteps: AgentStep[];
   receipts?: string;
+  projection?: string;
+  telemetry: AgentWorkingMemoryTelemetry;
+}
+
+export interface AgentWorkingMemoryTelemetry {
+  storedSteps: number;
+  replayedSteps: number;
+  receiptSteps: number;
+  checkpointConsumedSteps: number;
+  projectedChars: number;
 }
 
 export function createAgentPromptBudget(
@@ -72,16 +86,27 @@ export function selectAgentWorkingMemory(
   steps: AgentStep[],
   budget: AgentPromptBudget,
   availableHistoryChars = budget.maxHistoryChars,
+  contextProjection?: AgentRuntimeContextProjection,
 ): AgentWorkingMemory {
+  const projection = buildRuntimeProjection(contextProjection);
+  const consumedStepIndexes = new Set(
+    projection?.checkpoint.consumedStepIndexes ?? [],
+  );
   const recentSteps: AgentStep[] = [];
   const omittedSteps: AgentStep[] = [];
+  let skippedConsumedSteps = 0;
   let remaining = Math.max(0, Math.min(
     availableHistoryChars,
     budget.maxHistoryChars,
-  ));
+  )) - (projection ? projection.text.length + 160 : 0);
+  remaining = Math.max(0, remaining);
 
   for (let index = steps.length - 1; index >= 0; index -= 1) {
     const step = steps[index];
+    if (consumedStepIndexes.has(step.index)) {
+      skippedConsumedSteps += 1;
+      continue;
+    }
     const candidate = compactStepObservation(step, budget.maxObservationChars);
     let candidateChars = estimateStepChars(candidate);
 
@@ -110,9 +135,18 @@ export function selectAgentWorkingMemory(
     break;
   }
 
+  const receiptSteps = omittedSteps.length;
   return {
     recentSteps,
+    projection: projection?.text,
     receipts: formatStepReceipts(omittedSteps, budget.maxReceiptChars),
+    telemetry: {
+      storedSteps: steps.length,
+      replayedSteps: recentSteps.length,
+      receiptSteps,
+      checkpointConsumedSteps: skippedConsumedSteps,
+      projectedChars: projection?.text.length ?? 0,
+    },
   };
 }
 
@@ -218,6 +252,67 @@ function formatStepReceipt(step: AgentStep): string {
     metadata ? `metadata=${metadata}` : undefined,
     errorHint ? `error=${errorHint}` : undefined,
   ].filter(Boolean).join(" ");
+}
+
+function buildRuntimeProjection(
+  contextProjection?: AgentRuntimeContextProjection,
+): {
+  checkpoint: AgentRuntimeDecisionCheckpointProjection;
+  text: string;
+} | undefined {
+  if (!contextProjection?.enabled || !contextProjection.checkpoint) {
+    return undefined;
+  }
+
+  const checkpoint = contextProjection.checkpoint;
+  if (
+    checkpoint.status !== "sufficient" ||
+    checkpoint.freshness !== "fresh" ||
+    checkpoint.materialGaps?.length
+  ) {
+    return undefined;
+  }
+  if (
+    !checkpoint.id.trim() ||
+    !checkpoint.summary.trim() ||
+    !checkpoint.provenance.length ||
+    !checkpoint.consumedStepIndexes.length ||
+    checkpoint.consumedStepIndexes.some((index) =>
+      !Number.isInteger(index) || index < 0
+    ) ||
+    checkpoint.provenance.some((reference) =>
+      !reference.path.trim() || !reference.sourceVersion.trim()
+    )
+  ) {
+    return undefined;
+  }
+
+  const lines = [
+    "Experimental runtime checkpoint projection:",
+    `- checkpoint: ${checkpoint.id}`,
+    `- status: sufficient; freshness: fresh`,
+    `- summary: ${checkpoint.summary}`,
+    "- provenance:",
+    ...checkpoint.provenance.map((reference) =>
+      [
+        `  - ${reference.path}`,
+        reference.range ? `:${reference.range}` : "",
+        ` @ ${reference.sourceVersion}`,
+        reference.summary ? ` — ${reference.summary}` : "",
+      ].join("")
+    ),
+    "- raw evidence covered by this checkpoint has been omitted from active replay; request fresh data if exact current literal content is needed.",
+  ];
+  const text = lines.join("\n");
+  const maxProjectionChars = contextProjection.maxProjectionChars ?? 2_400;
+  if (maxProjectionChars <= 0) {
+    return undefined;
+  }
+
+  return {
+    checkpoint,
+    text: clipText(text, maxProjectionChars),
+  };
 }
 
 function clipText(value: string, maxChars: number): string {

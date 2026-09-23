@@ -81,7 +81,7 @@ Live acceptance for timeout, completion, continuation and undo is tracked in [th
 
 ## Decision/Checkpoint Integration Boundary
 
-Status: accepted boundary; implementation pending behind an experimental flag.
+Status: default-off experimental projection implemented; production use pending.
 
 The NavBrain/DecisionState experiments proved a minimum evidence-lifetime slice, but that slice is not yet part of the production `AgentRuntime`. The first runtime integration must be a prompt/context boundary, not a new authority layer.
 
@@ -112,16 +112,19 @@ The first slice must not:
 - hide ordinary runtime read/discovery tools such as `workspace.readFile`, `workspace.readRange`, `workspace.searchText` or `navbrain.search`;
 - introduce multi-hop association, structural graph expansion, procedural memory or a persistent NavNeuron database.
 
-The integration seam is after the runtime has a stable `AgentStep[]` history and before `NativeAgentTurnDriver` or `JsonAgentTurnDriver` serializes the next provider request. If the experimental checkpoint projection is unavailable, stale, unsupported, over budget or disabled, the runtime must fall back to the current `AgentWorkingMemory` suffix-plus-receipt behavior.
+The integration seam is after the runtime has a stable `AgentStep[]` history and before `NativeAgentTurnDriver` or `JsonAgentTurnDriver` serializes the next provider request. The implemented default-off request contract is `AgentRunRequest.contextProjection.enabled`. No production caller enables it by default. If the experimental checkpoint projection is unavailable, stale, unsupported, incomplete, has public material gaps, over budget or disabled, the runtime falls back to the current `AgentWorkingMemory` suffix-plus-receipt behavior.
+
+The first implementation accepts only a supplied sufficient/fresh checkpoint projection with complete path/sourceVersion provenance and explicit `consumedStepIndexes`. It injects a compact checkpoint summary into the prompt, omits only those consumed step indexes from active replay and reports working-memory telemetry for stored, replayed, receipted, consumed and projected evidence. It does not derive truth, choose sources, execute recovery or filter the ordinary runtime tool list.
 
 Native provider compatibility remains non-negotiable. Any retained native tool turn must still replay the assistant tool call, tool result and required `reasoning_content`; checkpoint projection may remove a consumed turn from active prompt replay only when doing so avoids constructing an incomplete native tool-history sequence.
 
-Minimum deterministic gate before enabling the flag:
+Minimum deterministic gate before production enablement:
 
 - sufficient checkpoint omits prior raw literal evidence from the effective request;
 - stale or unsupported checkpoint is rejected and does not replace history;
-- a public material gap still permits fresh read/search tools under the existing tool policy;
+- a public material gap still keeps evidence active and permits fresh read/search tools under the existing tool policy;
 - retained native tool turns still carry `reasoning_content`;
+- ordinary runtime tools remain available when projection is enabled;
 - runtime budgets, change-set enforcement, verification and approvals remain authoritative;
 - telemetry reports stored, active and projected evidence separately from provider-request size.
 

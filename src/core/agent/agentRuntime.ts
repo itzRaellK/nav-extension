@@ -118,6 +118,7 @@ export class AgentRuntime {
                 autonomy,
               ),
               steps: [...steps],
+              contextProjection: request.contextProjection,
               signal: request.signal,
             },
             decisionActivity,

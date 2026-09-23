@@ -248,6 +248,7 @@ export interface AgentTurnRequest {
   context?: string;
   tools: AgentToolDescriptor[];
   steps: AgentStep[];
+  contextProjection?: AgentRuntimeContextProjection;
   signal?: AbortSignal;
 }
 
@@ -259,6 +260,7 @@ export interface AgentRunRequest {
   runId?: string;
   goal: string;
   context?: string;
+  contextProjection?: AgentRuntimeContextProjection;
   signal?: AbortSignal;
   maxSteps?: number;
   budget?: AgentRuntimeBudget;
@@ -267,6 +269,29 @@ export interface AgentRunRequest {
   requestApproval?(
     request: AgentApprovalRequest,
   ): Promise<AgentApprovalDecision>;
+}
+
+export interface AgentRuntimeContextProjection {
+  enabled: boolean;
+  checkpoint?: AgentRuntimeDecisionCheckpointProjection;
+  maxProjectionChars?: number;
+}
+
+export interface AgentRuntimeDecisionCheckpointProjection {
+  id: string;
+  status: "sufficient" | "insufficient";
+  freshness: "fresh" | "needs_revalidation" | "unsupported";
+  summary: string;
+  provenance: AgentRuntimeDecisionCheckpointReference[];
+  consumedStepIndexes: number[];
+  materialGaps?: string[];
+}
+
+export interface AgentRuntimeDecisionCheckpointReference {
+  path: string;
+  sourceVersion: string;
+  range?: string;
+  summary?: string;
 }
 
 export interface AgentRunResult {
