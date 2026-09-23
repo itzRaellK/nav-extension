@@ -288,20 +288,21 @@ function buildRuntimeProjection(
   }
 
   const lines = [
-    "Experimental runtime checkpoint projection:",
+    "Experimental runtime checkpoint projection (current confirmed evidence; not a new task):",
     `- checkpoint: ${checkpoint.id}`,
-    `- status: sufficient; freshness: fresh`,
-    `- summary: ${checkpoint.summary}`,
-    "- provenance:",
+    "- state: sufficient, fresh, no material gaps",
+    `- claim: ${checkpoint.summary}`,
+    "- support:",
     ...checkpoint.provenance.map((reference) =>
       [
         `  - ${reference.path}`,
         reference.range ? `:${reference.range}` : "",
         ` @ ${reference.sourceVersion}`,
-        reference.summary ? ` — ${reference.summary}` : "",
+        reference.summary ? ` - ${reference.summary}` : "",
       ].join("")
     ),
-    "- raw evidence covered by this checkpoint has been omitted from active replay; request fresh data if exact current literal content is needed.",
+    "- use this checkpoint as confirmed support; do not reacquire or re-explain covered evidence solely for reassurance.",
+    "- if the remaining decision is answered by this checkpoint plus retained observations, return the final answer directly and concisely.",
   ];
   const text = lines.join("\n");
   const maxProjectionChars = contextProjection.maxProjectionChars ?? 2_400;

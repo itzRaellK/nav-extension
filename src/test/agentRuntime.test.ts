@@ -1419,6 +1419,14 @@ suite("Agent runtime", () => {
     );
     assert.match(
       projectedMessages[1].content,
+      /do not reacquire or re-explain covered evidence solely for reassurance/,
+    );
+    assert.match(
+      projectedMessages[1].content,
+      /return the final answer directly and concisely/,
+    );
+    assert.match(
+      projectedMessages[1].content,
       /AuthResult requires MFA support is already grounded/,
     );
     assert.match(projectedMessages[1].content, /sha-auth-current/);
@@ -1457,6 +1465,8 @@ suite("Agent runtime", () => {
     assert.match(projectedSerialized, /checkpointProjection/);
     assert.match(projectedSerialized, /projectionTelemetry/);
     assert.match(projectedSerialized, /checkpointConsumedSteps/);
+    assert.match(projectedSerialized, /do not reacquire or re-explain/);
+    assert.match(projectedSerialized, /directly and concisely/);
     assert.match(
       projectedSerialized,
       /AuthResult requires MFA support is already grounded/,

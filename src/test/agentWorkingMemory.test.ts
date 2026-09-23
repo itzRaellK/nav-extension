@@ -88,6 +88,9 @@ suite("Agent working memory", () => {
     assert.deepStrictEqual(memory.recentSteps.map((step) => step.index), [1]);
     assert.ok(memory.projection);
     assert.match(memory.projection, /AuthResult contains requiresMfa/);
+    assert.match(memory.projection, /current confirmed evidence; not a new task/);
+    assert.match(memory.projection, /do not reacquire or re-explain/);
+    assert.match(memory.projection, /return the final answer directly and concisely/);
     assert.doesNotMatch(
       JSON.stringify(memory),
       /literal auth source that should not replay/,
