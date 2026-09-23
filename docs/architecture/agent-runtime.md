@@ -81,7 +81,7 @@ Live acceptance for timeout, completion, continuation and undo is tracked in [th
 
 ## Decision/Checkpoint Integration Boundary
 
-Status: default-off experimental projection implemented; production use pending.
+Status: default-off experimental projection implemented; deterministic prompt-diff smoke passed; production use pending.
 
 The NavBrain/DecisionState experiments proved a minimum evidence-lifetime slice, but that slice is not yet part of the production `AgentRuntime`. The first runtime integration must be a prompt/context boundary, not a new authority layer.
 
@@ -118,6 +118,8 @@ The first implementation accepts only a supplied sufficient/fresh checkpoint pro
 
 Native provider compatibility remains non-negotiable. Any retained native tool turn must still replay the assistant tool call, tool result and required `reasoning_content`; checkpoint projection may remove a consumed turn from active prompt replay only when doing so avoids constructing an incomplete native tool-history sequence.
 
+The first no-provider smoke now compares the effective request shape with and without projection for both `NativeAgentTurnDriver` and `JsonAgentTurnDriver`. In the same two-step state, projection removes only the consumed raw literal evidence, inserts checkpoint summary/provenance, preserves retained evidence, keeps ordinary tools available and reduces serialized prompt characters. The JSON path also exposes projection telemetry in the request payload. This proves the seam changes provider-bound prompt assembly deterministically; it does not measure live provider output, hidden reasoning or latency.
+
 Minimum deterministic gate before production enablement:
 
 - sufficient checkpoint omits prior raw literal evidence from the effective request;
@@ -127,6 +129,7 @@ Minimum deterministic gate before production enablement:
 - ordinary runtime tools remain available when projection is enabled;
 - runtime budgets, change-set enforcement, verification and approvals remain authoritative;
 - telemetry reports stored, active and projected evidence separately from provider-request size.
+- bounded prompt-diff coverage compares raw replay against projection for Native and JSON requests without calling a provider.
 
 ## Tool Surface
 

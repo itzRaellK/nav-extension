@@ -1,6 +1,6 @@
 # Adaptive Evidence Policy
 
-Status: accepted experimental design; live adaptive and recovery-pre-gate batches complete; AgentRuntime integration boundary pending
+Status: accepted experimental design; live adaptive and recovery-pre-gate batches complete; default-off AgentRuntime prompt-diff smoke passed
 Updated: 2026-09-23
 
 ## Purpose
@@ -164,7 +164,7 @@ Future work may test whether some frequent microdecisions should be handled by a
 
 Typed output is not truth authority. A bounded probabilistic decision can still choose the wrong option. Therefore any System-One-shaped component must remain advisory unless its output is independently accepted by Nav's existing deterministic contracts: source validity, provenance, sufficiency, permission, verification and reducer-controlled lifecycle transitions.
 
-This reframes the remaining Z.AI compact-checkpoint tax. Step 13 removed unnecessary evidence delivery, but compact prompts can still increase output, hidden reasoning and latency. That means the next integration smoke must measure the cost of cognitive negotiation itself, not only the amount of literal context removed. The immediate Step 14 boundary remains unchanged: prompt/context projection first, no production enablement before the effective request, reasoning/output/latency and safety invariants are measured.
+This reframes the remaining Z.AI compact-checkpoint tax. Step 13 removed unnecessary evidence delivery, but compact prompts can still increase output, hidden reasoning and latency. The first Step 14 no-provider prompt-diff smoke now proves the effective Native and JSON requests omit consumed literal replay and carry checkpoint provenance as intended. The remaining integration smoke must measure the cost of cognitive negotiation itself, not only the amount of literal context removed. The Step 14 boundary remains unchanged: prompt/context projection first, no production enablement before runtime/provider reasoning/output/latency and safety invariants are measured.
 
 ## Allowed Policy Inputs
 
@@ -329,7 +329,7 @@ The deterministic boundary is intentionally narrow:
 - raw replay and acquisition remain unchanged controls;
 - no production AgentRuntime path uses this until the remaining prompt/reasoning tax is explicitly accepted or reduced.
 
-Two regressions cover the new boundary, and the complete suite now passes 586 tests. The frozen `main-pregate-zai-20260923-v1` live comparison then passed 12/12 raw and checkpoint branches in 48 calls. All 12 sufficient checkpoint calls hid the recovery tool (`offeredProviderCalls=0`, `disabledProviderCalls=12`), no recovery phase ran, median follow-up input fell 75.0% and acquisition-inclusive input fell 34.1%. The former Z.AI v12 checkout r3 denial cell moved from 5 calls, 2,905 checkpoint+recovery input tokens and 48.5s provider time to 4 calls, 778 checkpoint input tokens and 34.5s provider time while preserving quality and provenance.
+Two regressions cover the new boundary. The frozen `main-pregate-zai-20260923-v1` live comparison then passed 12/12 raw and checkpoint branches in 48 calls. All 12 sufficient checkpoint calls hid the recovery tool (`offeredProviderCalls=0`, `disabledProviderCalls=12`), no recovery phase ran, median follow-up input fell 75.0% and acquisition-inclusive input fell 34.1%. The former Z.AI v12 checkout r3 denial cell moved from 5 calls, 2,905 checkpoint+recovery input tokens and 48.5s provider time to 4 calls, 778 checkpoint input tokens and 34.5s provider time while preserving quality and provenance. The later AgentRuntime prompt-diff slice raises the complete suite to 588 tests.
 
 The gate therefore proves that denied-recovery handshakes can be removed at the tool-availability boundary. It does not prove that compact checkpoints reduce every cost dimension for Z.AI. Median checkpoint reasoning/output/latency remain higher than raw replay in this batch (1,625.5 vs 154 reasoning tokens, 1,911.5 vs 482.5 output tokens and 39.4s vs 11.2s provider time). The remaining work is a PromptProjection/instruction/cognitive-cost problem, not a literal evidence-delivery problem.
 

@@ -16,12 +16,15 @@ import {
 } from "../core/agent/tools/workspaceReadTools";
 import {
   JsonAgentTurnDriver,
+  buildAgentDecisionMessages,
   parseAgentDecision,
 } from "../core/agent/jsonAgentTurnDriver";
 import {
+  buildNativeAgentMessages,
   createAgentTurnDriver,
   NativeAgentTurnDriver,
 } from "../core/agent/nativeAgentTurnDriver";
+import { estimateAgentPromptChars } from "../core/agent/agentWorkingMemory";
 import {
   AIChatRequest,
   AIChatResponse,
@@ -185,6 +188,90 @@ function createEmptyDiscoveryTool(name: "workspace.listFiles" | "workspace.searc
         count: 0,
       },
     }),
+  };
+}
+
+function createCheckpointPromptDiffRequest(
+  projectionEnabled: boolean,
+): AgentTurnRequest {
+  const rawAuthLiteral = [
+    "RAW_AUTH_LITERAL_SHOULD_BE_OMITTED",
+    "export interface AuthResult { requiresMfa: boolean; userId: string }",
+    "function requiresSecondFactor(result: AuthResult) { return result.requiresMfa; }",
+  ].join("\n").repeat(24);
+  const retainedLoginLiteral = [
+    "RETAINED_LOGIN_LITERAL_SHOULD_STAY",
+    "LoginForm renders the MFA prompt after AuthResult.requiresMfa is true.",
+  ].join("\n").repeat(8);
+
+  return {
+    runId: "projection-smoke",
+    goal: "Answer whether LoginForm has current MFA support.",
+    context: "Use current evidence only.",
+    tools: [
+      {
+        name: "workspace.readFile",
+        description: "Read a workspace file.",
+        risk: "read",
+        inputSchema: { type: "object" },
+      },
+    ],
+    steps: [
+      {
+        index: 0,
+        decision: {
+          type: "tool",
+          name: "workspace.readFile",
+          input: { path: "src/auth.ts" },
+          callId: "call-auth",
+        },
+        observation: {
+          content: rawAuthLiteral,
+          metadata: {
+            path: "src/auth.ts",
+            sha256: "sha-auth-current",
+          },
+        },
+        startedAt: "2026-09-23T00:00:00.000Z",
+        completedAt: "2026-09-23T00:00:01.000Z",
+      },
+      {
+        index: 1,
+        decision: {
+          type: "tool",
+          name: "workspace.readFile",
+          input: { path: "src/LoginForm.tsx" },
+          callId: "call-login",
+        },
+        observation: {
+          content: retainedLoginLiteral,
+          metadata: {
+            path: "src/LoginForm.tsx",
+            sha256: "sha-login-current",
+          },
+        },
+        startedAt: "2026-09-23T00:00:02.000Z",
+        completedAt: "2026-09-23T00:00:03.000Z",
+      },
+    ],
+    contextProjection: projectionEnabled
+      ? {
+          enabled: true,
+          checkpoint: {
+            id: "decision-auth-mfa",
+            status: "sufficient",
+            freshness: "fresh",
+            summary: "AuthResult requires MFA support is already grounded.",
+            provenance: [{
+              path: "src/auth.ts",
+              range: "1-12",
+              sourceVersion: "sha-auth-current",
+              summary: "AuthResult and requiresSecondFactor support MFA.",
+            }],
+            consumedStepIndexes: [0],
+          },
+        }
+      : undefined,
   };
 }
 
@@ -1299,6 +1386,85 @@ suite("Agent runtime", () => {
     assert.ok(
       provider.requests[1].tools?.some((tool) => tool.name === "workspace.echo"),
       "Projection must not hide ordinary runtime tools.",
+    );
+  });
+
+  test("smoke-diffs native prompts with and without checkpoint projection", () => {
+    const rawRequest = createCheckpointPromptDiffRequest(false);
+    const projectedRequest = createCheckpointPromptDiffRequest(true);
+    const rawMessages = buildNativeAgentMessages(rawRequest, {
+      contextWindow: 32_000,
+      maxOutputTokens: 2_048,
+    });
+    const projectedMessages = buildNativeAgentMessages(projectedRequest, {
+      contextWindow: 32_000,
+      maxOutputTokens: 2_048,
+    });
+    const rawSerialized = JSON.stringify(rawMessages);
+    const projectedSerialized = JSON.stringify(projectedMessages);
+    const rawChars = estimateAgentPromptChars(rawMessages, rawRequest.tools);
+    const projectedChars = estimateAgentPromptChars(
+      projectedMessages,
+      projectedRequest.tools,
+    );
+
+    assert.match(rawSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
+    assert.doesNotMatch(
+      projectedSerialized,
+      /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/,
+    );
+    assert.match(
+      projectedMessages[1].content,
+      /Experimental runtime checkpoint projection/,
+    );
+    assert.match(
+      projectedMessages[1].content,
+      /AuthResult requires MFA support is already grounded/,
+    );
+    assert.match(projectedMessages[1].content, /sha-auth-current/);
+    assert.match(projectedSerialized, /RETAINED_LOGIN_LITERAL_SHOULD_STAY/);
+    assert.deepStrictEqual(
+      projectedMessages.map((message) => message.role),
+      ["system", "user", "assistant", "tool"],
+    );
+    assert.ok(
+      projectedChars < rawChars,
+      `Expected projection to reduce prompt chars: ${projectedChars} < ${rawChars}`,
+    );
+  });
+
+  test("smoke-diffs JSON prompts with projection telemetry", () => {
+    const rawRequest = createCheckpointPromptDiffRequest(false);
+    const projectedRequest = createCheckpointPromptDiffRequest(true);
+    const rawMessages = buildAgentDecisionMessages(rawRequest, {
+      contextWindow: 32_000,
+      maxOutputTokens: 2_048,
+    });
+    const projectedMessages = buildAgentDecisionMessages(projectedRequest, {
+      contextWindow: 32_000,
+      maxOutputTokens: 2_048,
+    });
+    const rawSerialized = JSON.stringify(rawMessages);
+    const projectedSerialized = JSON.stringify(projectedMessages);
+    const rawChars = estimateAgentPromptChars(rawMessages);
+    const projectedChars = estimateAgentPromptChars(projectedMessages);
+
+    assert.match(rawSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
+    assert.doesNotMatch(
+      projectedSerialized,
+      /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/,
+    );
+    assert.match(projectedSerialized, /checkpointProjection/);
+    assert.match(projectedSerialized, /projectionTelemetry/);
+    assert.match(projectedSerialized, /checkpointConsumedSteps/);
+    assert.match(
+      projectedSerialized,
+      /AuthResult requires MFA support is already grounded/,
+    );
+    assert.match(projectedSerialized, /RETAINED_LOGIN_LITERAL_SHOULD_STAY/);
+    assert.ok(
+      projectedChars < rawChars,
+      `Expected projection to reduce JSON prompt chars: ${projectedChars} < ${rawChars}`,
     );
   });
 
