@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { access, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -387,22 +387,18 @@ function launchCode(launcher, attempt, port) {
     `--extensionTestsPath=${extensionTestsPath}`,
     path.join(attempt.parent, "workspace"),
   ];
-  const launch = spawnSync(
+  const launch = spawn(
     launcher.executable,
     [...launcher.prefixArguments, ...args],
     {
       cwd: launcher.workingDirectory,
-      encoding: "utf8",
+      detached: true,
+      stdio: "ignore",
       windowsHide: true,
       env: launcher.environment,
     },
   );
-  if (launch.status !== 0) {
-    throw new Error(
-      `VS Code CLI failed with exit ${launch.status}.\n` +
-        `${launch.stdout ?? ""}${launch.stderr ?? ""}`,
-    );
-  }
+  launch.unref();
 }
 
 async function assertInspectorUnused(port) {
