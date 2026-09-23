@@ -20,6 +20,7 @@ import {
   AgentPromptBudgetOptions,
   createAgentPromptBudget,
   estimateAgentPromptChars,
+  isCommitOnlyDecisionTurn,
   selectAgentWorkingMemory,
 } from "./agentWorkingMemory";
 import { buildToolShapeCardsForDescriptors } from "./agentToolShapeCards";
@@ -93,8 +94,10 @@ export function buildAgentDecisionMessages(
 ): AIMessage[] {
   const budget = createAgentPromptBudget(promptBudgetOptions);
   const tools = request.tools.map(formatToolForPrompt);
-  const hasWriteTool = request.tools.some((tool) => tool.risk === "write");
   const toolShapeCards = buildToolShapeCardsForDescriptors(request.tools);
+  const commitOnlyTurn = isCommitOnlyDecisionTurn(request.contextProjection);
+  const hasWriteTool = !commitOnlyTurn &&
+    request.tools.some((tool) => tool.risk === "write");
   const contextLimit = request.steps.length
     ? budget.maxFollowupContextChars
     : budget.maxInitialContextChars;
@@ -102,11 +105,19 @@ export function buildAgentDecisionMessages(
   const system = [
     "You are Nav's repository agent decision engine.",
     getCurrentDatePrompt(),
-    "Choose exactly one next action. Return JSON only, without Markdown, commentary, or code fences.",
-    'To call a tool: {"type":"tool","name":"workspace.readFile","input":{"path":"src/file.ts"}}',
+    commitOnlyTurn
+      ? "This is a BoundedDecisionTurn COMMIT phase. Investigation is complete; produce only the final grounded decision. Return JSON only, without Markdown, commentary, or code fences."
+      : "Choose exactly one next action. Return JSON only, without Markdown, commentary, or code fences.",
+    commitOnlyTurn
+      ? undefined
+      : 'To call a tool: {"type":"tool","name":"workspace.readFile","input":{"path":"src/file.ts"}}',
     'To finish: {"type":"final","content":"Your answer to the user"}',
-    "Use only a tool listed below. Tool input must follow its JSON schema.",
-    "Repository references are discovery hints. Read real files before treating their content as confirmed.",
+    commitOnlyTurn
+      ? "Allowed action: FINAL only. No tools are available in this turn."
+      : "Use only a tool listed below. Tool input must follow its JSON schema.",
+    commitOnlyTurn
+      ? "Checkpoint references are already confirmed by the runtime for this turn; use only the supplied support and retained observations."
+      : "Repository references are discovery hints. Read real files before treating their content as confirmed.",
     hasWriteTool
       ? "Writing is available only through declared write tools and explicit user approval. Read the current file and use its sha256 before proposing a patch. Do not claim a change occurred unless the tool observation confirms it."
       : "This runtime is read-only. Do not claim that you edited, created, deleted, renamed, tested, or executed anything unless a corresponding tool observation exists.",
@@ -116,11 +127,17 @@ export function buildAgentDecisionMessages(
     hasWriteTool
       ? "When using workspace.applyPatch, the changes array must contain real file changes. For a small edit, use exact unique oldText snippets from the latest workspace.readFile observation. For a broad rewrite of any file type, use one edit where oldText is the entire current file content and newText is the complete replacement content. Never call workspace.applyPatch with empty changes or empty edits."
       : undefined,
-    toolShapeCards,
-    "If a tool observation is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
-    "Avoid repeating an identical tool call. Use observations from previous steps to make progress.",
-    `Available tools:\n${JSON.stringify(tools)}`,
-  ].join("\n\n");
+    commitOnlyTurn ? undefined : toolShapeCards,
+    commitOnlyTurn
+      ? "Do not search, read, recover, request files, run commands, edit files, verify, reopen resolved requirements, or reconsider whether more evidence is necessary."
+      : "If a tool observation is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
+    commitOnlyTurn
+      ? "Use the supplied checkpoint support and retained observations, emit the grounded decision, cite the supplied provenance, and stop."
+      : "Avoid repeating an identical tool call. Use observations from previous steps to make progress.",
+    commitOnlyTurn
+      ? "Available tools: []"
+      : `Available tools:\n${JSON.stringify(tools)}`,
+  ].filter(Boolean).join("\n\n");
   const fixedMessages: AIMessage[] = [{ role: "system", content: system }];
   const fixedChars = estimateAgentPromptChars(fixedMessages);
   const availableHistoryChars = Math.max(
@@ -150,9 +167,15 @@ export function buildAgentDecisionMessages(
     context: context || undefined,
     earlierStepReceipts: memory.receipts,
     checkpointProjection: memory.projection,
+    decisionTurn: commitOnlyTurn
+      ? request.contextProjection?.decisionTurn
+      : undefined,
     projectionTelemetry: memory.projection ? memory.telemetry : undefined,
     previousSteps: history,
   };
+  const userInstruction = commitOnlyTurn
+    ? "Produce the final grounded decision for this sufficient checkpoint state"
+    : "Decide the next action for this agent state";
 
   const messages = [
     {
@@ -161,7 +184,7 @@ export function buildAgentDecisionMessages(
     },
     {
       role: "user",
-      content: `Decide the next action for this agent state:\n${JSON.stringify(payload)}`,
+      content: `${userInstruction}:\n${JSON.stringify(payload)}`,
     },
   ] satisfies AIMessage[];
 

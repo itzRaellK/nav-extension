@@ -29,6 +29,7 @@ import {
   AgentRunCanceledError,
   AgentToolRegistry,
 } from "./agentToolRegistry";
+import { isCommitOnlyDecisionTurn } from "./agentWorkingMemory";
 import { commandLinesEqual, parsePlannedCommand } from "./agentCommandLine";
 
 const DEFAULT_MAX_STEPS = 12;
@@ -102,6 +103,15 @@ export class AgentRuntime {
             buildDynamicRuntimeGuidance(steps),
           ].filter(Boolean).join("\n\n") || undefined;
 
+          const selectedTools = selectAgentTurnTools(
+            this.tools.list(),
+            steps,
+            autonomy,
+          );
+          const turnTools = isCommitOnlyDecisionTurn(request.contextProjection)
+            ? []
+            : selectedTools;
+
           decision = await this.decideWithProviderRetry(
             {
               runId,
@@ -112,11 +122,7 @@ export class AgentRuntime {
                     request.context,
                   ].filter(Boolean).join("\n\n")
                 : request.context,
-              tools: selectAgentTurnTools(
-                this.tools.list(),
-                steps,
-                autonomy,
-              ),
+              tools: turnTools,
               steps: [...steps],
               contextProjection: request.contextProjection,
               signal: request.signal,

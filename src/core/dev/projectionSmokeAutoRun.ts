@@ -35,7 +35,7 @@ interface SmokeTarget {
 }
 
 interface BranchReport {
-  branch: "raw" | "projection";
+  branch: "raw" | "projection" | "boundedProjection";
   requestHash: string;
   requestChars: number;
   messageCount: number;
@@ -61,13 +61,20 @@ interface TargetReport {
   };
   raw: BranchReport;
   projection: BranchReport;
+  boundedProjection: BranchReport;
   deltas: {
+    projection: BranchDelta;
+    boundedProjection: BranchDelta;
+    boundedVsProjection: BranchDelta;
+  };
+}
+
+interface BranchDelta {
     requestChars: number;
     inputTokens?: number;
     outputTokens?: number;
     reasoningTokens?: number;
     elapsedMs: number;
-  };
 }
 
 export function maybeRunProjectionSmokeInDevelopmentHost(
@@ -128,9 +135,11 @@ async function runProjectionSmoke(
   checkedAt: string,
 ): Promise<Record<string, unknown>> {
   const targets = parseTargets(config.targets ?? "deepseek:deepseek-v4-flash");
-  const maxProviderCalls = config.maxProviderCalls ?? targets.length * 2;
-  if (maxProviderCalls < targets.length * 2) {
-    throw new Error("Call cap is lower than the required raw+projection calls.");
+  const callsPerTarget = 3;
+  const maxProviderCalls = config.maxProviderCalls ??
+    targets.length * callsPerTarget;
+  if (maxProviderCalls < targets.length * callsPerTarget) {
+    throw new Error("Call cap is lower than the required raw+projection+bounded calls.");
   }
 
   const reports: TargetReport[] = [];
@@ -146,6 +155,7 @@ async function runProjectionSmoke(
     const effectiveProfile = constrainProfile(profile, config);
     const rawRequest = createProjectionSmokeTurnRequest(false);
     const projectedRequest = createProjectionSmokeTurnRequest(true);
+    const boundedRequest = createProjectionSmokeTurnRequest(true, true);
     const rawMessages = buildAgentDecisionMessages(rawRequest, {
       contextWindow: effectiveProfile.contextWindow,
       maxOutputTokens: effectiveProfile.maxTokens,
@@ -154,14 +164,27 @@ async function runProjectionSmoke(
       contextWindow: effectiveProfile.contextWindow,
       maxOutputTokens: effectiveProfile.maxTokens,
     });
+    const boundedMessages = buildAgentDecisionMessages(boundedRequest, {
+      contextWindow: effectiveProfile.contextWindow,
+      maxOutputTokens: effectiveProfile.maxTokens,
+    });
     const rawSerialized = JSON.stringify(rawMessages);
     const projectedSerialized = JSON.stringify(projectedMessages);
+    const boundedSerialized = JSON.stringify(boundedMessages);
 
     requireMatch(rawSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
     requireNoMatch(projectedSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
+    requireNoMatch(boundedSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
     requireMatch(projectedSerialized, /checkpointProjection/);
+    requireMatch(boundedSerialized, /checkpointProjection/);
+    requireMatch(boundedSerialized, /BoundedDecisionTurn COMMIT phase/);
+    requireMatch(boundedSerialized, /Allowed action: FINAL only/);
+    requireMatch(boundedSerialized, /Produce the final grounded decision/);
     requireMatch(projectedSerialized, /sha-auth-current/);
+    requireMatch(boundedSerialized, /sha-auth-current/);
     requireMatch(projectedSerialized, /RETAINED_LOGIN_LITERAL_SHOULD_STAY/);
+    requireMatch(boundedSerialized, /RETAINED_LOGIN_LITERAL_SHOULD_STAY/);
+    requireNoMatch(boundedSerialized, /To call a tool/);
 
     const raw = await callBranch(secretStorage, {
       profile: effectiveProfile,
@@ -184,11 +207,28 @@ async function runProjectionSmoke(
     if (providerCalls > maxProviderCalls) {
       throw new Error("Provider call cap exceeded.");
     }
+
+    const boundedProjection = await callBranch(secretStorage, {
+      profile: effectiveProfile,
+      target,
+      branch: "boundedProjection",
+      messages: boundedMessages,
+    });
+    providerCalls += 1;
+    if (providerCalls > maxProviderCalls) {
+      throw new Error("Provider call cap exceeded.");
+    }
     if (projection.requestChars >= raw.requestChars) {
       throw new Error(`Projection request should be smaller for ${target.provider}/${target.model}.`);
     }
     if (projection.usage.inputTokens >= raw.usage.inputTokens) {
       throw new Error(`Projection input tokens should be smaller for ${target.provider}/${target.model}.`);
+    }
+    if (boundedProjection.requestChars >= raw.requestChars) {
+      throw new Error(`Bounded projection request should be smaller for ${target.provider}/${target.model}.`);
+    }
+    if (boundedProjection.usage.inputTokens >= raw.usage.inputTokens) {
+      throw new Error(`Bounded projection input tokens should be smaller for ${target.provider}/${target.model}.`);
     }
 
     reports.push({
@@ -202,15 +242,11 @@ async function runProjectionSmoke(
       },
       raw,
       projection,
+      boundedProjection,
       deltas: {
-        requestChars: projection.requestChars - raw.requestChars,
-        inputTokens: projection.usage.inputTokens - raw.usage.inputTokens,
-        outputTokens: projection.usage.outputTokens - raw.usage.outputTokens,
-        reasoningTokens: subtractOptional(
-          projection.usage.reasoningTokens,
-          raw.usage.reasoningTokens,
-        ),
-        elapsedMs: projection.elapsedMs - raw.elapsedMs,
+        projection: calculateDelta(projection, raw),
+        boundedProjection: calculateDelta(boundedProjection, raw),
+        boundedVsProjection: calculateDelta(boundedProjection, projection),
       },
     });
   }
@@ -226,6 +262,7 @@ async function runProjectionSmoke(
 
 function createProjectionSmokeTurnRequest(
   projectionEnabled: boolean,
+  commitOnlyTurn = false,
 ): AgentTurnRequest {
   const rawAuthLiteral = [
     "RAW_AUTH_LITERAL_SHOULD_BE_OMITTED",
@@ -300,6 +337,22 @@ function createProjectionSmokeTurnRequest(
             }],
             consumedStepIndexes: [0],
           },
+          decisionTurn: commitOnlyTurn
+            ? {
+                phase: "commit",
+                objective: "Commit the bounded projection smoke decision.",
+                epistemicState: {
+                  sufficiency: "sufficient",
+                  freshness: "fresh",
+                  openMaterialGaps: 0,
+                  criticalConflicts: 0,
+                  requiredContracts: "satisfied",
+                },
+                allowedActions: ["final"],
+                stopCondition: "grounded_decision_emitted",
+                outputContract: "concise_grounded_decision",
+              }
+            : undefined,
         }
       : undefined,
   };
@@ -343,6 +396,22 @@ async function callBranch(
     responseChars: response.content.length,
     contentHash: sha256(response.content),
     usage,
+  };
+}
+
+function calculateDelta(
+  left: BranchReport,
+  right: BranchReport,
+): BranchDelta {
+  return {
+    requestChars: left.requestChars - right.requestChars,
+    inputTokens: left.usage.inputTokens - right.usage.inputTokens,
+    outputTokens: left.usage.outputTokens - right.usage.outputTokens,
+    reasoningTokens: subtractOptional(
+      left.usage.reasoningTokens,
+      right.usage.reasoningTokens,
+    ),
+    elapsedMs: left.elapsedMs - right.elapsedMs,
   };
 }
 

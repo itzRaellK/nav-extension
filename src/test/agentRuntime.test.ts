@@ -193,6 +193,7 @@ function createEmptyDiscoveryTool(name: "workspace.listFiles" | "workspace.searc
 
 function createCheckpointPromptDiffRequest(
   projectionEnabled: boolean,
+  commitOnlyTurn = false,
 ): AgentTurnRequest {
   const rawAuthLiteral = [
     "RAW_AUTH_LITERAL_SHOULD_BE_OMITTED",
@@ -270,6 +271,22 @@ function createCheckpointPromptDiffRequest(
             }],
             consumedStepIndexes: [0],
           },
+          decisionTurn: commitOnlyTurn
+            ? {
+                phase: "commit",
+                objective: "Commit the LoginForm MFA support decision.",
+                epistemicState: {
+                  sufficiency: "sufficient",
+                  freshness: "fresh",
+                  openMaterialGaps: 0,
+                  criticalConflicts: 0,
+                  requiredContracts: "satisfied",
+                },
+                allowedActions: ["final"],
+                stopCondition: "grounded_decision_emitted",
+                outputContract: "concise_grounded_decision",
+              }
+            : undefined,
         }
       : undefined,
   };
@@ -1475,6 +1492,92 @@ suite("Agent runtime", () => {
     assert.ok(
       projectedChars < rawChars,
       `Expected projection to reduce JSON prompt chars: ${projectedChars} < ${rawChars}`,
+    );
+  });
+
+  test("frames JSON checkpoint projection as commit-only when bounded decision turn is active", () => {
+    const boundedRequest = createCheckpointPromptDiffRequest(true, true);
+    const messages = buildAgentDecisionMessages(boundedRequest, {
+      contextWindow: 32_000,
+      maxOutputTokens: 2_048,
+    });
+    const serialized = JSON.stringify(messages);
+
+    assert.match(serialized, /BoundedDecisionTurn COMMIT phase/);
+    assert.match(serialized, /Allowed action: FINAL only/);
+    assert.match(serialized, /Produce the final grounded decision/);
+    assert.match(serialized, /investigation complete/i);
+    assert.match(serialized, /do not search, read, recover/i);
+    assert.match(serialized, /Commit the LoginForm MFA support decision/);
+    assert.match(serialized, /decisionTurn/);
+    assert.doesNotMatch(serialized, /Decide the next action for this agent state/);
+    assert.doesNotMatch(serialized, /To call a tool/);
+    assert.doesNotMatch(serialized, /Available tools:\\n/);
+  });
+
+  test("frames native checkpoint projection as commit-only when bounded decision turn is active", () => {
+    const boundedRequest = createCheckpointPromptDiffRequest(true, true);
+    const messages = buildNativeAgentMessages(boundedRequest, {
+      contextWindow: 32_000,
+      maxOutputTokens: 2_048,
+    });
+    const serialized = JSON.stringify(messages);
+
+    assert.match(serialized, /BoundedDecisionTurn COMMIT phase/);
+    assert.match(serialized, /Allowed action: FINAL only/);
+    assert.match(serialized, /Phase: COMMIT/);
+    assert.match(serialized, /Stop condition: grounded decision emitted/);
+    assert.match(serialized, /do not search, read, recover/i);
+    assert.match(serialized, /Commit the LoginForm MFA support decision/);
+    assert.doesNotMatch(serialized, /call one declared tool/);
+    assert.doesNotMatch(serialized, /Read a workspace file/);
+  });
+
+  test("bounded decision turn hides tools only when the checkpoint is sufficient", async () => {
+    const boundedProjection = createCheckpointPromptDiffRequest(true, true)
+      .contextProjection;
+    assert.ok(boundedProjection);
+    const driver = new ScriptedDriver([
+      { type: "final", content: "Committed." },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([createEchoTool([])]),
+    );
+
+    await runtime.run({
+      runId: "bounded-turn-tools",
+      goal: "Commit with sufficient checkpoint.",
+      contextProjection: boundedProjection,
+    });
+
+    assert.deepStrictEqual(driver.requests[0].tools, []);
+
+    const insufficientProjection = {
+      ...boundedProjection,
+      checkpoint: {
+        ...boundedProjection.checkpoint!,
+        status: "insufficient" as const,
+      },
+    };
+    const fallbackDriver = new ScriptedDriver([
+      { type: "final", content: "Normal projection fallback." },
+    ]);
+    const fallbackRuntime = new AgentRuntime(
+      fallbackDriver,
+      new AgentToolRegistry([createEchoTool([])]),
+    );
+
+    await fallbackRuntime.run({
+      runId: "bounded-turn-fallback",
+      goal: "Do not commit-only when insufficient.",
+      contextProjection: insufficientProjection,
+    });
+
+    assert.ok(
+      fallbackDriver.requests[0].tools.some((tool) =>
+        tool.name === "workspace.echo"
+      ),
     );
   });
 

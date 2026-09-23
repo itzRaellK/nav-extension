@@ -150,6 +150,29 @@ export function selectAgentWorkingMemory(
   };
 }
 
+export function isCommitOnlyDecisionTurn(
+  contextProjection?: AgentRuntimeContextProjection,
+): boolean {
+  const checkpoint = contextProjection?.checkpoint;
+  const turn = contextProjection?.decisionTurn;
+  if (!contextProjection?.enabled || !checkpoint || !turn) {
+    return false;
+  }
+
+  return isProjectionCheckpointAdmissible(checkpoint) &&
+    turn.phase === "commit" &&
+    Boolean(turn.objective.trim()) &&
+    turn.epistemicState.sufficiency === "sufficient" &&
+    turn.epistemicState.freshness === "fresh" &&
+    turn.epistemicState.openMaterialGaps === 0 &&
+    turn.epistemicState.criticalConflicts === 0 &&
+    turn.epistemicState.requiredContracts === "satisfied" &&
+    turn.allowedActions.length === 1 &&
+    turn.allowedActions[0] === "final" &&
+    turn.stopCondition === "grounded_decision_emitted" &&
+    turn.outputContract === "concise_grounded_decision";
+}
+
 export function estimateAgentPromptChars(
   messages: Array<{
     content: string;
@@ -265,28 +288,11 @@ function buildRuntimeProjection(
   }
 
   const checkpoint = contextProjection.checkpoint;
-  if (
-    checkpoint.status !== "sufficient" ||
-    checkpoint.freshness !== "fresh" ||
-    checkpoint.materialGaps?.length
-  ) {
-    return undefined;
-  }
-  if (
-    !checkpoint.id.trim() ||
-    !checkpoint.summary.trim() ||
-    !checkpoint.provenance.length ||
-    !checkpoint.consumedStepIndexes.length ||
-    checkpoint.consumedStepIndexes.some((index) =>
-      !Number.isInteger(index) || index < 0
-    ) ||
-    checkpoint.provenance.some((reference) =>
-      !reference.path.trim() || !reference.sourceVersion.trim()
-    )
-  ) {
+  if (!isProjectionCheckpointAdmissible(checkpoint)) {
     return undefined;
   }
 
+  const commitTurn = isCommitOnlyDecisionTurn(contextProjection);
   const lines = [
     "Experimental runtime checkpoint projection (current confirmed evidence; not a new task):",
     `- checkpoint: ${checkpoint.id}`,
@@ -303,8 +309,18 @@ function buildRuntimeProjection(
     ),
     "- use this checkpoint as confirmed support; do not reacquire or re-explain covered evidence solely for reassurance.",
     "- if the remaining decision is answered by this checkpoint plus retained observations, return the final answer directly and concisely.",
+    commitTurn ? [
+      "",
+      "BoundedDecisionTurn:",
+      "- phase: COMMIT",
+      `- objective: ${contextProjection.decisionTurn?.objective}`,
+      "- runtime state: investigation complete; evidence sufficient; sources fresh; open material gaps: 0; critical conflicts: 0; required contracts: satisfied",
+      "- allowed action: FINAL only",
+      "- stop condition: emit the grounded decision and stop",
+      "- do not search, read, recover, request files, reopen resolved requirements, reconsider whether more evidence is necessary, or restate the investigation history.",
+    ].join("\n") : undefined,
   ];
-  const text = lines.join("\n");
+  const text = lines.filter(Boolean).join("\n");
   const maxProjectionChars = contextProjection.maxProjectionChars ?? 2_400;
   if (maxProjectionChars <= 0) {
     return undefined;
@@ -314,6 +330,28 @@ function buildRuntimeProjection(
     checkpoint,
     text: clipText(text, maxProjectionChars),
   };
+}
+
+function isProjectionCheckpointAdmissible(
+  checkpoint: AgentRuntimeDecisionCheckpointProjection,
+): boolean {
+  if (
+    checkpoint.status !== "sufficient" ||
+    checkpoint.freshness !== "fresh" ||
+    checkpoint.materialGaps?.length
+  ) {
+    return false;
+  }
+  return Boolean(checkpoint.id.trim()) &&
+    Boolean(checkpoint.summary.trim()) &&
+    Boolean(checkpoint.provenance.length) &&
+    Boolean(checkpoint.consumedStepIndexes.length) &&
+    checkpoint.consumedStepIndexes.every((index) =>
+      Number.isInteger(index) && index >= 0
+    ) &&
+    checkpoint.provenance.every((reference) =>
+      Boolean(reference.path.trim()) && Boolean(reference.sourceVersion.trim())
+    );
 }
 
 function clipText(value: string, maxChars: number): string {

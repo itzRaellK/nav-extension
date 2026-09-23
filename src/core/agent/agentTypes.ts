@@ -275,6 +275,24 @@ export interface AgentRuntimeContextProjection {
   enabled: boolean;
   checkpoint?: AgentRuntimeDecisionCheckpointProjection;
   maxProjectionChars?: number;
+  decisionTurn?: AgentRuntimeDecisionTurnProjection;
+}
+
+export interface AgentRuntimeDecisionTurnProjection {
+  phase: "commit";
+  objective: string;
+  epistemicState: AgentRuntimeDecisionTurnEpistemicState;
+  allowedActions: ["final"];
+  stopCondition: "grounded_decision_emitted";
+  outputContract: "concise_grounded_decision";
+}
+
+export interface AgentRuntimeDecisionTurnEpistemicState {
+  sufficiency: "sufficient";
+  freshness: "fresh";
+  openMaterialGaps: 0;
+  criticalConflicts: 0;
+  requiredContracts: "satisfied";
 }
 
 export interface AgentRuntimeDecisionCheckpointProjection {

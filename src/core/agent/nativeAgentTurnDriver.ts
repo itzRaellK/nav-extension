@@ -24,6 +24,7 @@ import {
   AgentPromptBudgetOptions,
   createAgentPromptBudget,
   estimateAgentPromptChars,
+  isCommitOnlyDecisionTurn,
   selectAgentWorkingMemory,
 } from "./agentWorkingMemory";
 import { buildToolShapeCardsForDescriptors } from "./agentToolShapeCards";
@@ -155,7 +156,9 @@ export function buildNativeAgentMessages(
   reasoningContentByCallId: ReadonlyMap<string, string> = new Map(),
 ): AIMessage[] {
   const budget = createAgentPromptBudget(promptBudgetOptions);
-  const hasWriteTool = request.tools.some((tool) => tool.risk === "write");
+  const commitOnlyTurn = isCommitOnlyDecisionTurn(request.contextProjection);
+  const hasWriteTool = !commitOnlyTurn &&
+    request.tools.some((tool) => tool.risk === "write");
   const toolShapeCards = buildToolShapeCardsForDescriptors(request.tools);
   const contextLimit = request.steps.length
     ? budget.maxFollowupContextChars
@@ -167,9 +170,15 @@ export function buildNativeAgentMessages(
       content: [
         "You are Nav's repository agent.",
         getCurrentDatePrompt(),
-        "Choose exactly one next action: call one declared tool or return the final answer.",
-        "Never describe a tool call instead of making it. Never invent tool observations.",
-        "Repository references are discovery hints. Read real files before treating their content as confirmed.",
+        commitOnlyTurn
+          ? "This is a BoundedDecisionTurn COMMIT phase. Investigation is complete; produce only the final grounded answer."
+          : "Choose exactly one next action: call one declared tool or return the final answer.",
+        commitOnlyTurn
+          ? "Allowed action: FINAL only. No tools are available in this turn."
+          : "Never describe a tool call instead of making it. Never invent tool observations.",
+        commitOnlyTurn
+          ? "Checkpoint references are already confirmed by the runtime for this turn; use only the supplied support and retained observations."
+          : "Repository references are discovery hints. Read real files before treating their content as confirmed.",
         hasWriteTool
           ? "Writing is available only through declared write tools and explicit user approval. Read the current file and use its sha256 before proposing a patch. Do not claim a change occurred unless the tool result confirms it."
           : "This runtime is read-only. Do not claim that you changed or executed anything without a corresponding tool result.",
@@ -179,15 +188,22 @@ export function buildNativeAgentMessages(
         hasWriteTool
           ? "When using workspace.applyPatch, the changes array must contain real file changes. For a small edit, use exact unique oldText snippets from the latest workspace.readFile result. For a broad rewrite of any file type, use one edit where oldText is the entire current file content and newText is the complete replacement content. Never call workspace.applyPatch with empty changes or empty edits."
           : undefined,
-        toolShapeCards,
-        "If a tool result is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
-        "Avoid repeating an identical tool call. Use previous tool results to make progress.",
+        commitOnlyTurn ? undefined : toolShapeCards,
+        commitOnlyTurn
+          ? "Do not search, read, recover, request files, run commands, edit files, verify, reopen resolved requirements, or reconsider whether more evidence is necessary."
+          : "If a tool result is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
+        commitOnlyTurn
+          ? "Use the supplied checkpoint support, produce the grounded final answer, cite the supplied provenance, and stop."
+          : "Avoid repeating an identical tool call. Use previous tool results to make progress.",
       ].filter(Boolean).join("\n\n"),
     },
     {
       role: "user",
       content: [
         `Goal:\n${request.goal}`,
+        commitOnlyTurn
+          ? "Decision turn:\nPhase: COMMIT\nState: sufficient, fresh, no open material gaps, no critical conflicts, required contracts satisfied.\nStop condition: grounded decision emitted."
+          : undefined,
         context ? `Context:\n${context}` : undefined,
       ]
         .filter(Boolean)

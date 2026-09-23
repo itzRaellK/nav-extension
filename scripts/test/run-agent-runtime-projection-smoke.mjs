@@ -19,7 +19,7 @@ const targets = stringOption(
 );
 const maxProviderCalls = integerOption(
   "--max-provider-calls",
-  targets.split(",").filter(Boolean).length * 2,
+  targets.split(",").filter(Boolean).length * 3,
 );
 const timeoutMs = integerOption("--timeout-ms", 120_000);
 const maxOutputTokens = integerOption("--max-output-tokens", 1_024);
@@ -75,11 +75,9 @@ console.log(JSON.stringify({
     provider: target.provider,
     model: target.model,
     requestedProvider: target.requestedProvider,
-    requestCharsDelta: target.deltas?.requestChars,
-    inputTokensDelta: target.deltas?.inputTokens,
-    outputTokensDelta: target.deltas?.outputTokens,
-    reasoningTokensDelta: target.deltas?.reasoningTokens,
-    elapsedMsDelta: target.deltas?.elapsedMs,
+    projectionDelta: target.deltas?.projection,
+    boundedProjectionDelta: target.deltas?.boundedProjection,
+    boundedVsProjectionDelta: target.deltas?.boundedVsProjection,
   })),
 }));
 if (report.status !== "passed") {

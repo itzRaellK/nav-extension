@@ -1,6 +1,6 @@
 # Bounded Decision Turn
 
-Status: proposed experimental gate
+Status: first implementation measured; primary economic gate not yet passed
 Updated: 2026-09-23
 
 ## Purpose
@@ -341,4 +341,53 @@ BoundedDecisionTurn answers:
 6. Extend the dev-host projection smoke to run normal projection versus bounded projection.
 7. Run DeepSeek and Z.AI live smokes with explicit call caps.
 8. Update this document and the discovery evaluation with measured results before considering production enablement.
+
+## First Implementation Result -- 2026-09-23
+
+The first implementation added the default-off decision-turn contract, deterministic admission helper, JSON/native commit-phase framing, runtime hard boundary (`tools = []`) for admitted commit-only turns, prompt/tool-surface regressions and a three-branch dev-host smoke:
+
+```text
+raw
+projection
+boundedProjection
+```
+
+The deterministic gate passed:
+
+- sufficient/fresh/gap-free checkpoints can activate commit-only mode;
+- insufficient checkpoints fall back to ordinary tool selection;
+- JSON and native prompts carry `COMMIT`, `FINAL only` and grounded-decision stop framing;
+- normal projection remains unchanged;
+- the full suite passed 591 tests.
+
+The live smoke passed quality/provenance on both configured cloud targets, but the primary Z.AI economic hypothesis did not pass in this first wording.
+
+| Target | Branch | Input tokens | Output tokens | Reasoning tokens | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek | raw | 2,140 | 151 | unavailable | 2,578 ms |
+| DeepSeek | projection | 822 | 158 | unavailable | 1,465 ms |
+| DeepSeek | boundedProjection | 1,020 | 134 | unavailable | 1,387 ms |
+| Z.AI/GLM | raw | 1,829 | 528 | 340 | 15,493 ms |
+| Z.AI/GLM | projection | 732 | 290 | 156 | 7,622 ms |
+| Z.AI/GLM | boundedProjection | 918 | 528 | 340 | 12,226 ms |
+
+DeepSeek showed the expected tradeoff shape: bounded projection added 198 input tokens versus normal projection, but reduced output by 24 tokens and latency by 78 ms.
+
+Z.AI showed the opposite of the desired effect relative to normal projection:
+
+```text
+boundedProjection vs projection
+input      +186
+output     +238
+reasoning  +184
+latency    +4,604 ms
+```
+
+Interpretation:
+
+- the hard runtime boundary is implemented;
+- the explicit commit-phase wording is recognized and remains grounded;
+- the first prompt frame appears too heavy for Z.AI and can cause it to re-enter a raw-like reasoning/output pattern;
+- the gate should not be considered economically passed;
+- the next revision should reduce the bounded prompt surface and/or add a smaller output contract before another live measurement.
 
