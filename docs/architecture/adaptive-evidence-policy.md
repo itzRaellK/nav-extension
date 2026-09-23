@@ -138,6 +138,34 @@ controller: "no material blocker remains; current support is sufficient;
 
 Sufficiency, provenance and validity are provider-independent invariants. Provider awareness is restricted to economic and operational policy.
 
+## System-One-Shaped Control Insight
+
+External discussion around System-One-style typed decision models, including Jev, is useful here as an architectural analogy rather than as a dependency, benchmark or vendor claim. The relevant lesson is not that Nav should adopt a specific model. The lesson is that a coding agent may need two different classes of intelligence:
+
+```text
+open reasoning:
+  understand code, infer behavior, explain, design and edit
+
+bounded control:
+  choose among typed options such as allow | narrow | deny,
+  stop | recover | verify | act, retain | release, cheap | expensive
+```
+
+The completed adaptive-policy gates already follow this split. The provider can interpret evidence and propose a recovery, but the controller receives structured public state and applies typed deterministic policy. This prevents a generative model from turning "I would like to confirm" into automatic literal evidence delivery or an extra provider turn.
+
+Future work may test whether some frequent microdecisions should be handled by a cheaper typed classifier/router or a deterministic rule before involving a large generative model. Candidate decisions include:
+
+- whether a recovery proposal has enough expected value to pay for;
+- which public option is the smallest current source set for a named blocker;
+- whether a gap is still material after support changes;
+- whether to continue acquisition, verify, answer with uncertainty or stop;
+- whether retained evidence still has an active consumer;
+- whether to escalate from a compact controller decision to open model reasoning.
+
+Typed output is not truth authority. A bounded probabilistic decision can still choose the wrong option. Therefore any System-One-shaped component must remain advisory unless its output is independently accepted by Nav's existing deterministic contracts: source validity, provenance, sufficiency, permission, verification and reducer-controlled lifecycle transitions.
+
+This reframes the remaining Z.AI compact-checkpoint tax. Step 13 removed unnecessary evidence delivery, but compact prompts can still increase output, hidden reasoning and latency. That means the next integration smoke must measure the cost of cognitive negotiation itself, not only the amount of literal context removed. The immediate Step 14 boundary remains unchanged: prompt/context projection first, no production enablement before the effective request, reasoning/output/latency and safety invariants are measured.
+
 ## Allowed Policy Inputs
 
 Only state available to the real runtime before private evaluation may enter the policy.

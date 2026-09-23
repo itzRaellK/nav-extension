@@ -1,7 +1,7 @@
 # Epistemic Memory Architecture
 
-Status: accepted conceptual architecture; decision-state through dense x sparse gates passed; adaptive evidence policy is next; production NavNeuron not implemented
-Updated: 2026-09-22
+Status: accepted conceptual architecture; decision-state through recovery pre-gate and default-off runtime projection slice passed; production NavNeuron not implemented
+Updated: 2026-09-23
 
 ## Purpose
 
@@ -115,6 +115,16 @@ This creates bounded curiosity. Investigation continues while new evidence can m
 The experimental [`navBrainExecutiveControllerHarness.ts`](../../src/test/navBrainExecutiveControllerHarness.ts) now implements the minimum policy boundary as a pure advisory function over one named DecisionState in an active ActivationSession. It recomputes structured sufficiency, derives blocking need identities, snapshots remaining transition/projection/character/checkpoint budgets and evaluates explicit evidence options against blocker type, authorized current references, expected decision impact and bounded acquisition cost. Its only outputs are `recover | verify | act | ask_user | answer_with_uncertainty | stop` plus an auditable next-step category, reason codes and candidate evaluation. `stop` explicitly means that investigation stops once sufficiency is present; the authoritative reducer still owns commitment and closure.
 
 The controller cannot execute a tool, mutate DecisionState, grant permission or determine truth. Execution requires an externally supplied permission state; high-risk or irreversible mutation cannot proceed without a verification policy; uncertain answers are limited to low-risk read-only work with at least one current support and no critical conflict or revalidation state. Recommendations are deeply immutable. Nine deterministic regressions cover evidence-value selection, pending recovery, stopping at sufficiency, approval, verification, uncertainty, budgets/risk, stale evidence, purity and terminal closure. This remains experimental and makes no claim about the dense/sparse economics that follow.
+
+### Open reasoning versus bounded control
+
+The dense, sparse, adaptive and recovery-pre-gate results point to a second architectural distinction beyond memory versus attention. Some agent work needs open generative reasoning: interpreting code, explaining behavior, proposing edits and handling ambiguous user intent. Other work is a bounded control decision over structured state: `allow | narrow | deny`, `recover | verify | act | stop`, retain or release evidence, keep using the current model or escalate.
+
+External System-One-style model discussions are useful as a design analogy because they ask what the smallest adequate decision primitive is for a workflow step. Nav should treat that as a hypothesis source, not a product dependency. A future controller may combine deterministic rules, measured provider profiles and possibly cheap typed classifiers for frequent microdecisions, while reserving large-model reasoning for cases where open interpretation or generation is actually needed.
+
+This does not relax authority. A typed or probabilistic microdecision is still only a signal until the authoritative runtime accepts it through public state, source validity, provenance, sufficiency, permission and verification contracts. In particular, a model or classifier may rank recovery options or propose that no more evidence is worth acquiring, but it cannot make stale evidence fresh, convert an observation into support, close a decision or authorize an edit.
+
+The practical near-term implication is measurement. After literal replay and denied-recovery handshakes are reduced, the next cost can move into output tokens, hidden reasoning and latency. PromptProjection and AgentRuntime smoke tests therefore must report cognitive-cost metrics alongside input-context reduction, because a compact prompt that causes a model to deliberate longer may still be economically worse for some providers.
 
 ### Salience and sparse attention
 
