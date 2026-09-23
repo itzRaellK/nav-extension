@@ -510,3 +510,50 @@ Interpretation:
 - production callers still do not enable `contextProjection` or bounded commit turns by default.
 
 This closes the experimental cognitive-cost gate for the synthetic sufficient-checkpoint smoke. The remaining production question is controlled enablement of the already default-off projection/commit path in real AgentRuntime tasks, not more proof that the synthetic bounded turn can be economical.
+
+## Real AgentRuntime Branch Smoke -- 2026-09-23
+
+The next controlled slice extended the Development Host smoke with a fourth branch:
+
+```text
+runtimeBoundedProjection
+  -> AgentRuntime.run()
+  -> AgentRuntimeContextProjection
+  -> BoundedDecisionTurn admission
+  -> tool surface filtered to []
+  -> createAgentTurnDriver(...)
+  -> real configured provider
+```
+
+This branch is still synthetic evidence, but it no longer bypasses `AgentRuntime.run()`. A fake `workspace.readFile` tool is registered in the runtime and the smoke fails if the provider request receives any tool definition or if the runtime executes a tool. The first attempt intentionally exposed a useful contract edge: a checkpoint with `consumedStepIndexes: []` is not admissible, so the commit-only boundary does not activate and the provider still receives tools. After the checkpoint declared a consumed evidence index, the same smoke passed.
+
+Final measured run:
+
+| Target | Branch | Preference | Request chars | Input | Output | Reasoning | Elapsed |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek | raw | balanced | 8,321 | 2,140 | 112 | unavailable | 1,538 ms |
+| DeepSeek | projection | balanced | 3,551 | 822 | 107 | unavailable | 1,202 ms |
+| DeepSeek | boundedProjection | fast | 3,068 | 732 | 98 | unavailable | 1,221 ms |
+| DeepSeek | runtimeBoundedProjection | fast | 1,609 | 314 | 92 | unavailable | 1,370 ms |
+| Z.AI/GLM | raw | balanced | 8,321 | 1,829 | 628 | 434 | 6,425 ms |
+| Z.AI/GLM | projection | balanced | 3,551 | 732 | 458 | 344 | 4,241 ms |
+| Z.AI/GLM | boundedProjection | fast | 3,068 | 644 | 90 | 0 | 1,790 ms |
+| Z.AI/GLM | runtimeBoundedProjection | fast | 1,609 | 312 | 78 | 0 | 1,832 ms |
+
+Runtime bounded versus normal projection:
+
+| Target | Input | Output | Reasoning | Latency |
+| --- | ---: | ---: | ---: | ---: |
+| DeepSeek | -508 | -15 | unavailable | +168 ms |
+| Z.AI/GLM | -420 | -380 | -344 | -2,409 ms |
+
+Interpretation:
+
+- the commit-only admission gate works: incomplete checkpoints do not hide tools;
+- once admitted, `AgentRuntime` removes investigative tools before the driver/provider call;
+- `latencyPreference: "fast"` survives the real runtime path;
+- quality/provenance assertions passed on both configured providers;
+- artifacts still contain only hashes, usage and latency;
+- this is controlled runtime proof with synthetic checkpoint evidence, not production enablement for arbitrary user tasks.
+
+The next gate is real-task enablement policy: deciding which production caller may construct `contextProjection` from actual runtime evidence and under which safety/economics conditions.

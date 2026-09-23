@@ -3,17 +3,33 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import * as vscode from "vscode";
 
+import { AgentRuntime } from "../agent/agentRuntime";
+import { AgentToolRegistry } from "../agent/agentToolRegistry";
+import {
+  AgentRuntimeContextProjection,
+  AgentTool,
+  AgentTurnRequest,
+} from "../agent/agentTypes";
 import { buildAgentDecisionMessages } from "../agent/jsonAgentTurnDriver";
-import { AgentTurnRequest } from "../agent/agentTypes";
+import { createAgentTurnDriver } from "../agent/nativeAgentTurnDriver";
 import { ModelProfile } from "../modelRegistry";
 import { ModelLatencyPreference } from "../modelRequestPolicy";
 import { SecretStorage } from "../secretStorage";
 import { getConfiguredModelProfiles } from "../userModelSettings";
 import { resolveProviderApiKey } from "../providerApiKeys";
 import { createAIProvider } from "../../providers/providerFactory";
-import { AIChatRequest, AIChatResponse, AIChatUsage } from "../../providers/aiProvider";
+import {
+  AIChatRequest,
+  AIChatResponse,
+  AIChatUsage,
+  AIProvider,
+} from "../../providers/aiProvider";
 import { OpenAICompatibleProvider } from "../../providers/openaiCompatible/openaiCompatibleProvider";
-import { measureAIChatRequest } from "../../providers/providerTelemetry";
+import {
+  AIProviderTelemetryCollector,
+  createInstrumentedAIProvider,
+  measureAIChatRequest,
+} from "../../providers/providerTelemetry";
 
 const CONFIG_FILE = ".nav-projection-smoke.json";
 
@@ -37,7 +53,11 @@ interface SmokeTarget {
 }
 
 interface BranchReport {
-  branch: "raw" | "projection" | "boundedProjection";
+  branch:
+    | "raw"
+    | "projection"
+    | "boundedProjection"
+    | "runtimeBoundedProjection";
   latencyPreference: ModelLatencyPreference;
   requestHash: string;
   requestChars: number;
@@ -67,10 +87,13 @@ interface TargetReport {
   raw: BranchReport;
   projection: BranchReport;
   boundedProjection: BranchReport;
+  runtimeBoundedProjection: BranchReport;
   deltas: {
     projection: BranchDelta;
     boundedProjection: BranchDelta;
     boundedVsProjection: BranchDelta;
+    runtimeBoundedProjection: BranchDelta;
+    runtimeBoundedVsProjection: BranchDelta;
   };
 }
 
@@ -140,11 +163,13 @@ async function runProjectionSmoke(
   checkedAt: string,
 ): Promise<Record<string, unknown>> {
   const targets = parseTargets(config.targets ?? "deepseek:deepseek-v4-flash");
-  const callsPerTarget = 3;
+  const callsPerTarget = 4;
   const maxProviderCalls = config.maxProviderCalls ??
     targets.length * callsPerTarget;
   if (maxProviderCalls < targets.length * callsPerTarget) {
-    throw new Error("Call cap is lower than the required raw+projection+bounded calls.");
+    throw new Error(
+      "Call cap is lower than the required raw+projection+bounded+runtime calls.",
+    );
   }
 
   const reports: TargetReport[] = [];
@@ -223,6 +248,18 @@ async function runProjectionSmoke(
     if (providerCalls > maxProviderCalls) {
       throw new Error("Provider call cap exceeded.");
     }
+
+    const runtimeBoundedProjection = await callRuntimeBoundedBranch(
+      secretStorage,
+      {
+        profile: effectiveProfile,
+        target,
+      },
+    );
+    providerCalls += 1;
+    if (providerCalls > maxProviderCalls) {
+      throw new Error("Provider call cap exceeded.");
+    }
     if (projection.requestChars >= raw.requestChars) {
       throw new Error(`Projection request should be smaller for ${target.provider}/${target.model}.`);
     }
@@ -234,6 +271,11 @@ async function runProjectionSmoke(
     }
     if (boundedProjection.usage.inputTokens >= raw.usage.inputTokens) {
       throw new Error(`Bounded projection input tokens should be smaller for ${target.provider}/${target.model}.`);
+    }
+    if (runtimeBoundedProjection.usage.inputTokens >= raw.usage.inputTokens) {
+      throw new Error(
+        `Runtime bounded projection input tokens should be smaller for ${target.provider}/${target.model}.`,
+      );
     }
 
     reports.push({
@@ -254,10 +296,16 @@ async function runProjectionSmoke(
       raw,
       projection,
       boundedProjection,
+      runtimeBoundedProjection,
       deltas: {
         projection: calculateDelta(projection, raw),
         boundedProjection: calculateDelta(boundedProjection, raw),
         boundedVsProjection: calculateDelta(boundedProjection, projection),
+        runtimeBoundedProjection: calculateDelta(runtimeBoundedProjection, raw),
+        runtimeBoundedVsProjection: calculateDelta(
+          runtimeBoundedProjection,
+          projection,
+        ),
       },
     });
   }
@@ -333,39 +381,79 @@ function createProjectionSmokeTurnRequest(
       },
     ],
     contextProjection: projectionEnabled
-      ? {
-          enabled: true,
-          checkpoint: {
-            id: "decision-auth-mfa",
-            status: "sufficient",
-            freshness: "fresh",
-            summary: "AuthResult requires MFA support is already grounded.",
-            provenance: [{
-              path: "src/auth.ts",
-              range: "1-12",
-              sourceVersion: "sha-auth-current",
-              summary: "AuthResult and requiresSecondFactor support MFA.",
-            }],
-            consumedStepIndexes: [0],
-          },
-          decisionTurn: commitOnlyTurn
-            ? {
-                phase: "commit",
-                objective: "Commit the bounded projection smoke decision.",
-                epistemicState: {
-                  sufficiency: "sufficient",
-                  freshness: "fresh",
-                  openMaterialGaps: 0,
-                  criticalConflicts: 0,
-                  requiredContracts: "satisfied",
-                },
-                allowedActions: ["final"],
-                stopCondition: "grounded_decision_emitted",
-                outputContract: "concise_grounded_decision",
-              }
-            : undefined,
-        }
+      ? createProjectionSmokeContextProjection(commitOnlyTurn)
       : undefined,
+  };
+}
+
+function createProjectionSmokeContextProjection(
+  commitOnlyTurn = false,
+): AgentRuntimeContextProjection {
+  return {
+    enabled: true,
+    checkpoint: {
+      id: "decision-auth-mfa",
+      status: "sufficient",
+      freshness: "fresh",
+      summary: "AuthResult requires MFA support is already grounded.",
+      provenance: [{
+        path: "src/auth.ts",
+        range: "1-12",
+        sourceVersion: "sha-auth-current",
+        summary: "AuthResult and requiresSecondFactor support MFA.",
+      }],
+      consumedStepIndexes: [0],
+    },
+    decisionTurn: commitOnlyTurn
+      ? createBoundedDecisionTurnProjection()
+      : undefined,
+  };
+}
+
+function createRuntimeBoundedContextProjection(): AgentRuntimeContextProjection {
+  return {
+    enabled: true,
+    checkpoint: {
+      id: "decision-auth-mfa-runtime",
+      status: "sufficient",
+      freshness: "fresh",
+      summary:
+        "AuthResult requires MFA support and LoginForm consumption are already grounded.",
+      provenance: [
+        {
+          path: "src/auth.ts",
+          range: "1-12",
+          sourceVersion: "sha-auth-current",
+          summary: "AuthResult and requiresSecondFactor support MFA.",
+        },
+        {
+          path: "src/LoginForm.tsx",
+          range: "20-44",
+          sourceVersion: "sha-login-current",
+          summary: "LoginForm consumes AuthResult.requiresMfa.",
+        },
+      ],
+      consumedStepIndexes: [0],
+    },
+    decisionTurn: createBoundedDecisionTurnProjection(),
+  };
+}
+
+function createBoundedDecisionTurnProjection():
+  NonNullable<AgentRuntimeContextProjection["decisionTurn"]> {
+  return {
+    phase: "commit",
+    objective: "Commit the bounded projection smoke decision.",
+    epistemicState: {
+      sufficiency: "sufficient",
+      freshness: "fresh",
+      openMaterialGaps: 0,
+      criticalConflicts: 0,
+      requiredContracts: "satisfied",
+    },
+    allowedActions: ["final"],
+    stopCondition: "grounded_decision_emitted",
+    outputContract: "concise_grounded_decision",
   };
 }
 
@@ -411,6 +499,135 @@ async function callBranch(
     contentHash: sha256(response.content),
     usage,
   };
+}
+
+async function callRuntimeBoundedBranch(
+  secretStorage: SecretStorage,
+  options: {
+    profile: ModelProfile;
+    target: SmokeTarget;
+  },
+): Promise<BranchReport> {
+  const requestHashes: string[] = [];
+  const collector = new AIProviderTelemetryCollector();
+  const provider = createInstrumentedAIProvider(
+    createRequestHashingProvider(
+      await createSmokeProvider(secretStorage, options.profile),
+      requestHashes,
+    ),
+    collector,
+    "runtimeBoundedProjection",
+  );
+  const runtime = new AgentRuntime(
+    createAgentTurnDriver(provider, {
+      contextWindow: options.profile.contextWindow,
+      maxOutputTokens: options.profile.maxTokens,
+    }),
+    new AgentToolRegistry([createRuntimeProbeTool()]),
+  );
+  const result = await runtime.run({
+    runId: `projection-runtime-smoke-${options.target.provider}-${Date.now()}`,
+    goal: [
+      "Return the final grounded decision.",
+      "The final content must include PROJECTION_SMOKE_OK, src/auth.ts, sha-auth-current and LoginForm.",
+      "Do not request tools; the decision state is already sufficient.",
+    ].join(" "),
+    context: "This is a real AgentRuntime bounded projection smoke. Preserve provenance.",
+    contextProjection: createRuntimeBoundedContextProjection(),
+    maxSteps: 1,
+  });
+  if (result.status !== "completed") {
+    throw new Error(`runtimeBoundedProjection did not complete: ${result.status}`);
+  }
+  requireMatch(result.content, /PROJECTION_SMOKE_OK/i);
+  requireMatch(result.content, /src\/auth\.ts/i);
+  requireMatch(result.content, /sha-auth-current/i);
+  requireMatch(result.content, /LoginForm/i);
+  if (result.metrics?.toolCalls !== 0) {
+    throw new Error("runtimeBoundedProjection executed an investigative tool.");
+  }
+  if (result.metrics?.modelDecisions !== 1) {
+    throw new Error("runtimeBoundedProjection should use exactly one model decision.");
+  }
+
+  const snapshot = collector.snapshot();
+  if (snapshot.totals.calls !== 1 || snapshot.totals.completedCalls !== 1) {
+    throw new Error("runtimeBoundedProjection should make exactly one provider call.");
+  }
+  const [call] = snapshot.calls;
+  if (call.toolDefinitionCount !== 0) {
+    throw new Error("runtimeBoundedProjection exposed tools to the provider.");
+  }
+  const usage = call.usage;
+  assertCompleteUsage(usage, "runtimeBoundedProjection");
+
+  return {
+    branch: "runtimeBoundedProjection",
+    latencyPreference: "fast",
+    requestHash: requestHashes[0] ?? sha256(JSON.stringify({
+      branch: "runtimeBoundedProjection",
+      requestChars: call.requestChars,
+    })),
+    requestChars: call.requestChars,
+    messageCount: call.messageCount,
+    elapsedMs: call.durationMs,
+    responseChars: call.responseChars ?? result.content.length,
+    contentHash: sha256(result.content),
+    usage,
+  };
+}
+
+function createRuntimeProbeTool(): AgentTool {
+  return {
+    name: "workspace.readFile",
+    description:
+      "Read fixture content. This tool must be hidden during runtime bounded commit smoke.",
+    risk: "read",
+    approvalPolicy: "auto",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    execute: async () => {
+      throw new Error(
+        "runtimeBoundedProjection unexpectedly executed workspace.readFile.",
+      );
+    },
+  };
+}
+
+function createRequestHashingProvider(
+  provider: AIProvider,
+  hashes: string[],
+): AIProvider {
+  const hashingProvider: AIProvider = {
+    capabilities: provider.capabilities,
+    supportsNativeTools: provider.supportsNativeTools,
+    chat: async (request) => {
+      hashes.push(sha256(JSON.stringify({
+        messages: request.messages,
+        tools: request.tools,
+        toolChoice: request.toolChoice,
+        parallelToolCalls: request.parallelToolCalls,
+        allowEmptyResponse: request.allowEmptyResponse,
+        latencyPreference: request.latencyPreference,
+      })));
+      return provider.chat(request);
+    },
+  };
+
+  if (provider.streamChat) {
+    hashingProvider.streamChat = provider.streamChat.bind(provider);
+  }
+  if (provider.warmup) {
+    hashingProvider.warmup = provider.warmup.bind(provider);
+  }
+
+  return hashingProvider;
 }
 
 function calculateDelta(
