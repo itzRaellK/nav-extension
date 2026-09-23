@@ -556,6 +556,20 @@ Consequences: the recovery handshake can be removed without weakening quality/pr
 
 This does not eliminate every Z.AI compact-checkpoint cost. In the same pre-gated batch, median checkpoint reasoning/output/latency remained higher than raw replay: 1,625.5 vs 154 reasoning tokens, 1,911.5 vs 482.5 output tokens and 39.4s vs 11.2s provider time. AgentRuntime integration should therefore carry only the demonstrated evidence/lifetime contracts and explicitly account for the remaining PromptProjection/instruction/cognitive-cost boundary. The full suite passes 582 tests; production remains unchanged.
 
+### ADR-2026-09-23-35: Freeze Minimum AgentRuntime Integration Boundary
+
+Date: 2026-09-23. Status: accepted boundary; implementation pending.
+
+Context: Step 13 closed the recovery-deny handshake gate, leaving one macro step: integrate the demonstrated evidence-lifetime slice into `AgentRuntime`. The production runtime already owns tool execution, permissions, change-set enforcement, budgets, verification, review, undo, native tool-history replay and compact working-memory receipts. The experimental NavBrain/DecisionState harnesses own richer concepts such as DecisionCheckpoint, sufficiency, provenance, source validity, PromptProjection and recovery pre-gating. Moving too much of that architecture at once would mix proven contracts with still-experimental NavNeuron ideas.
+
+Decision: integrate only a minimum, default-off, prompt/context boundary first. The slice may consume confirmed runtime evidence and produce compact checkpoint-style prompt projection with exact provenance/sourceVersion, freshness/sufficiency checks and omission of raw literal/tool-history replay when a checkpoint is sufficient. It may pre-gate only checkpoint-specific reacquisition guidance when no public material gap remains. It must not execute tools, approve tools, mutate state, determine truth, relax provenance/freshness, hide ordinary workspace read/discovery tools or replace any `AgentRuntime` safety authority.
+
+The seam is after the `AgentStep[]` ledger exists and before `NativeAgentTurnDriver`/`JsonAgentTurnDriver` serializes the next provider request. The existing `AgentWorkingMemory` suffix-plus-receipt selector remains the fallback. Native provider protocol remains authoritative: any retained native tool turn must still replay the assistant tool call, tool result and required `reasoning_content`; checkpoint projection can only remove a consumed turn when doing so avoids replaying an incomplete native sequence.
+
+Alternatives: implementing a full NavNeuron service was rejected because multi-hop association, structural graphs and procedural memory have not passed runtime gates. Hiding generic read tools was rejected because production tasks still need ordinary exploration. Replacing runtime budgets or verifier authority with sufficiency was rejected because sufficiency, commitment, execution, verification and closure remain distinct.
+
+Consequences: the next code slice is not a product-wide memory system. It is an experimental AgentRuntime projection flag with deterministic tests for sufficient-checkpoint omission, stale/unsupported rejection, material-gap read availability, native `reasoning_content` preservation, unchanged safety/verification authority and telemetry that separates stored, active and projected evidence from effective provider-request size. Production behavior remains unchanged until that flag and its tests pass.
+
 ## Open Work
 
 - Promote only durable decisions here.

@@ -1,7 +1,7 @@
 # Agent Runtime
 
 Status: active
-Updated: 2026-09-18
+Updated: 2026-09-23
 
 ## Purpose
 
@@ -78,6 +78,52 @@ Code baseline: `b7b3873` (2026-08-27). These are implemented limits, not proof t
 - Final verification includes a Vite index-location check. Child verification defers browser preview to final verification, avoiding premature preview of unfinished linked artifacts.
 
 Live acceptance for timeout, completion, continuation and undo is tracked in [the model matrix](../diagnostics/agent-model-matrix.md#deepseek-v4-flash-retomada-2026-09-17).
+
+## Decision/Checkpoint Integration Boundary
+
+Status: accepted boundary; implementation pending behind an experimental flag.
+
+The NavBrain/DecisionState experiments proved a minimum evidence-lifetime slice, but that slice is not yet part of the production `AgentRuntime`. The first runtime integration must be a prompt/context boundary, not a new authority layer.
+
+The current runtime source of truth remains:
+
+- `AgentStep` ledger for model decisions and tool observations;
+- `AgentRuntime` for loop control, tool validation, permissions, change-set enforcement, budgets and stopping;
+- `AgentVerifier`/review for verification and post-edit assessment;
+- provider drivers for native/tool-history protocol correctness;
+- `AgentWorkingMemory` for current suffix selection and compact receipts.
+
+The first allowed integration slice is deliberately narrow:
+
+- build a compact checkpoint-style projection from already-confirmed evidence;
+- preserve exact path/range/sourceVersion provenance when available;
+- assess whether the compact checkpoint is fresh and sufficient for replay;
+- omit raw literal evidence and obsolete tool transcript replay only when the checkpoint is sufficient;
+- keep a recoverable reference to the original evidence instead of keeping it active in the prompt;
+- pre-gate only checkpoint-specific reacquisition guidance when no public material gap remains.
+
+The first slice must not:
+
+- execute tools;
+- approve tools;
+- mutate workspace state;
+- declare truth independently of confirmed observations;
+- weaken change-set, SHA, approval, command, verification or undo rules;
+- hide ordinary runtime read/discovery tools such as `workspace.readFile`, `workspace.readRange`, `workspace.searchText` or `navbrain.search`;
+- introduce multi-hop association, structural graph expansion, procedural memory or a persistent NavNeuron database.
+
+The integration seam is after the runtime has a stable `AgentStep[]` history and before `NativeAgentTurnDriver` or `JsonAgentTurnDriver` serializes the next provider request. If the experimental checkpoint projection is unavailable, stale, unsupported, over budget or disabled, the runtime must fall back to the current `AgentWorkingMemory` suffix-plus-receipt behavior.
+
+Native provider compatibility remains non-negotiable. Any retained native tool turn must still replay the assistant tool call, tool result and required `reasoning_content`; checkpoint projection may remove a consumed turn from active prompt replay only when doing so avoids constructing an incomplete native tool-history sequence.
+
+Minimum deterministic gate before enabling the flag:
+
+- sufficient checkpoint omits prior raw literal evidence from the effective request;
+- stale or unsupported checkpoint is rejected and does not replace history;
+- a public material gap still permits fresh read/search tools under the existing tool policy;
+- retained native tool turns still carry `reasoning_content`;
+- runtime budgets, change-set enforcement, verification and approvals remain authoritative;
+- telemetry reports stored, active and projected evidence separately from provider-request size.
 
 ## Tool Surface
 
