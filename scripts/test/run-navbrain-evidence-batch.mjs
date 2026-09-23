@@ -366,6 +366,7 @@ function launchCode(launcher, attempt, port) {
   const args = [
     `--debugId=nav-${protocol}-${attempt.manifest.attemptId}`,
     `--inspect-brk-extensions=${port}`,
+    "--new-window",
     "--disable-updates",
     "--skip-welcome",
     "--skip-release-notes",
