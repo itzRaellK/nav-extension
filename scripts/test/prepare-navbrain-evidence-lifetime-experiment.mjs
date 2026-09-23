@@ -988,6 +988,13 @@ function runtimeFor(targetId) {
       estimatedReasoningTokens: "unavailable",
       estimatedLatencyMs: 1_840,
     };
+  const transientRetry = adaptiveEvidence
+    ? {
+      maxRetriesPerCall: 1,
+      retryableCategories: ["network", "timeout", "overloaded"],
+      retryDelayMs: 1_000,
+    }
+    : undefined;
   return Object.freeze({
     ...protocolBase,
     maxOutputTokens: target.maxOutputTokens ?? protocolBase.maxOutputTokens,
@@ -996,6 +1003,13 @@ function runtimeFor(targetId) {
     model: target.model,
     expectedContextWindow: target.expectedContextWindow,
     allowUnavailableProfile: target.allowUnavailableProfile ?? false,
+    ...(transientRetry
+      ? {
+        transientRetry,
+        maxProviderAttempts: protocolBase.maxProviderCalls *
+          (1 + transientRetry.maxRetriesPerCall),
+      }
+      : {}),
     ...(adaptiveEvidence
       ? {
         adaptivePolicy: {

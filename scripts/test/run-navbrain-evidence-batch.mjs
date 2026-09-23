@@ -62,7 +62,7 @@ if (targets.length !== 1) {
   throw new Error("A live batch must contain exactly one target.");
 }
 const frozenCallCap = attempts.reduce(
-  (total, { manifest }) => total + manifest.runtime.maxProviderCalls,
+  (total, { manifest }) => total + providerCallCeiling(manifest),
   0,
 );
 const callCap = explicitCallCap ?? frozenCallCap;
@@ -137,7 +137,7 @@ for (const [index, attempt] of attempts.entries()) {
   }
 
   if (
-    observedProviderCalls + attempt.manifest.runtime.maxProviderCalls > callCap
+    observedProviderCalls + providerCallCeiling(attempt.manifest) > callCap
   ) {
     throw new Error(
       `Starting ${attempt.manifest.attemptId} could exceed the provider-call cap ` +
@@ -504,6 +504,15 @@ function providerCalls(summary) {
   const value = summary.providerTelemetry?.totals?.calls;
   if (!Number.isInteger(value) || value < 0) {
     throw new Error("Attempt summary has no valid provider-call count.");
+  }
+  return value;
+}
+
+function providerCallCeiling(manifest) {
+  const value = manifest.runtime?.maxProviderAttempts ??
+    manifest.runtime?.maxProviderCalls;
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error("Experiment manifest has no valid provider-call ceiling.");
   }
   return value;
 }

@@ -28,6 +28,8 @@ import {
 import {
   aggregateUsageByPhase,
   classifyLifetimeRequest,
+  createLifetimeTransientRetryAudit,
+  createTransientRetryingProvider,
 } from "./navBrainEvidenceLifetime.live";
 import { NavBrainDiscoveryFixtureDefinition } from "./navBrainDiscoveryEvaluation";
 
@@ -620,6 +622,79 @@ suite("NavBrain evidence lifetime experiment", () => {
     assert.strictEqual(result.rawReplay.evaluation.passed, false);
     assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
     assert.strictEqual(result.providerCalls, 4);
+  });
+
+  test("retries transient live failures without consuming lifetime call budget", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const followUpAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "requiresSecondFactor returns false for a rejected AuthResult because rejected has requiresMfa false.",
+      evidence: phaseOneAnswer.evidence,
+      uncertainties: [],
+    };
+    const requests: AIChatRequest[] = [];
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "retry-read-auth",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      new AIProviderError({
+        category: "network",
+        message: "Connection error.",
+      }),
+      { content: JSON.stringify(followUpAnswer) },
+      { content: JSON.stringify(followUpAnswer) },
+    ], requests);
+    const retryAudit = createLifetimeTransientRetryAudit({
+      maxRetriesPerCall: 1,
+      retryableCategories: ["network"],
+      retryDelayMs: 0,
+    });
+    const retryingProvider = createTransientRetryingProvider(
+      provider,
+      retryAudit.policy,
+      retryAudit,
+    );
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider: retryingProvider,
+      prepared,
+      followUp: {
+        id: "provider-transient-retry",
+        question:
+          "Decide whether requiresSecondFactor returns false for a rejected AuthResult.",
+        requiredPaths: [...prepared.requiredPaths],
+        answerAssertions: [{
+          id: "decision",
+          patterns: ["requiresSecondFactor", "false", "rejected"],
+        }],
+      },
+      branchOrder: ["raw-replay", "checkpoint"],
+    });
+
+    assert.strictEqual(result.providerCalls, 4);
+    assert.strictEqual(result.rawReplay.providerCalls, 1);
+    assert.strictEqual(result.rawReplay.evaluation.passed, true);
+    assert.strictEqual(requests.length, 5);
+    assert.strictEqual(retryAudit.logicalCalls, 4);
+    assert.strictEqual(retryAudit.physicalAttempts, 5);
+    assert.strictEqual(retryAudit.retries, 1);
+    assert.strictEqual(retryAudit.records.length, 1);
+    assert.deepStrictEqual(retryAudit.records[0], {
+      ...retryAudit.records[0],
+      logicalCall: 3,
+      attempt: 1,
+      phase: "raw-replay",
+      category: "network",
+      message: "Connection error.",
+      retrying: true,
+    });
   });
 
   test("recovers bounded literal source only when the checkpoint decision requires it", async () => {

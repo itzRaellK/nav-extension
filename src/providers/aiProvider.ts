@@ -235,7 +235,10 @@ export function normalizeOpenAICompatibleError(
     });
   }
 
-  if (/fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|network/i.test(message)) {
+  if (
+    /fetch failed|connection error|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|network/i
+      .test(message)
+  ) {
     return createAIProviderError({
       category: "network",
       message: `${options.label} provider endpoint is not reachable.`,

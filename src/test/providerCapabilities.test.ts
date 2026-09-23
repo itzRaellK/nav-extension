@@ -87,6 +87,21 @@ suite("Provider capabilities", () => {
     assert.match(normalized.message, /temporarily overloaded/i);
   });
 
+  test("normalizes bridge connection errors as network failures", () => {
+    const normalized = normalizeOpenAICompatibleError(
+      new Error("Connection error."),
+      {
+        provider: "openai",
+        model: "glm-5.3-flash",
+        label: "Model",
+        timeoutMs: 120_000,
+      },
+    );
+
+    assert.strictEqual(normalized.category, "network");
+    assert.match(normalized.message, /not reachable/i);
+  });
+
   test("keeps unsupported native tool errors categorizable", () => {
     const error = new NativeToolCallingUnsupportedError(
       "Tool calls are unsupported.",

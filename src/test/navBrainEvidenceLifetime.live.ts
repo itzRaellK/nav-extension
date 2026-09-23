@@ -17,6 +17,8 @@ import {
   AIProviderErrorCategory,
   NativeToolCallingUnsupportedError,
   createAIProviderError,
+  isAIProviderError,
+  normalizeOpenAICompatibleError,
 } from "../providers/aiProvider";
 import {
   AIProviderCallTelemetry,
@@ -88,6 +90,7 @@ interface LifetimeExperimentManifest {
     callTimeoutMs: number;
     attemptDeadlineMs: number;
     maxProviderCalls: number;
+    maxProviderAttempts?: number;
     maxAcquisitionCalls: number;
     maxBranchCalls: number;
     maxCandidateReads: number;
@@ -100,6 +103,7 @@ interface LifetimeExperimentManifest {
     > & {
       profileHash: string;
     };
+    transientRetry?: LifetimeTransientRetryPolicy;
   };
   evaluatorManifestFile: string;
 }
@@ -131,6 +135,30 @@ interface PhaseUsageSummary {
   cachedInputTokens?: number;
   cacheMissInputTokens?: number;
   reasoningTokens?: number;
+}
+
+export interface LifetimeTransientRetryPolicy {
+  maxRetriesPerCall: number;
+  retryableCategories: AIProviderErrorCategory[];
+  retryDelayMs: number;
+}
+
+export interface LifetimeTransientRetryRecord {
+  logicalCall: number;
+  attempt: number;
+  phase: LifetimeTelemetryPhase;
+  category: AIProviderErrorCategory | "unknown";
+  message: string;
+  retrying: boolean;
+  at: string;
+}
+
+export interface LifetimeTransientRetryAudit {
+  policy?: LifetimeTransientRetryPolicy;
+  logicalCalls: number;
+  physicalAttempts: number;
+  retries: number;
+  records: LifetimeTransientRetryRecord[];
 }
 
 export async function run(): Promise<void> {
@@ -239,9 +267,16 @@ export async function run(): Promise<void> {
     answerAssertions: evaluator.followUp.answerAssertions,
   };
   const telemetry = new AIProviderTelemetryCollector();
-  const provider = createPhaseAwareProvider(
-    createConfiguredBridgeProvider(effectiveProfile),
-    telemetry,
+  const retryAudit = createLifetimeTransientRetryAudit(
+    manifest.runtime.transientRetry,
+  );
+  const provider = createTransientRetryingProvider(
+    createPhaseAwareProvider(
+      createConfiguredBridgeProvider(effectiveProfile),
+      telemetry,
+    ),
+    manifest.runtime.transientRetry,
+    retryAudit,
   );
   const controller = new AbortController();
   const timeout = setTimeout(
@@ -293,10 +328,26 @@ export async function run(): Promise<void> {
       result.checkpointProjection.evaluation.passed &&
       workspaceUnchanged;
     const providerTelemetry = telemetry.snapshot();
+    const maxProviderAttempts = manifest.runtime.maxProviderAttempts ??
+      manifest.runtime.maxProviderCalls;
+    const terminalFailedLogicalCalls = new Set(
+      retryAudit.records
+        .filter((record) => !record.retrying)
+        .map((record) => record.logicalCall),
+    ).size;
+    assert.ok(
+      providerTelemetry.totals.calls <= maxProviderAttempts,
+      "Lifetime fork exceeded the frozen provider-attempt cap.",
+    );
     assert.strictEqual(
-      providerTelemetry.totals.calls,
+      providerTelemetry.totals.completedCalls + terminalFailedLogicalCalls,
       result.providerCalls,
-      "Phase telemetry did not classify every lifetime provider call.",
+      "Completed phase telemetry did not match lifetime logical provider calls.",
+    );
+    assert.strictEqual(
+      providerTelemetry.totals.failedCalls,
+      retryAudit.records.length,
+      "Transient retry audit did not account for every failed provider attempt.",
     );
     const usageByPhase = aggregateUsageByPhase(providerTelemetry);
     assert.strictEqual(
@@ -304,8 +355,8 @@ export async function run(): Promise<void> {
         (total, phase) => total + phase.calls,
         0,
       ),
-      result.providerCalls,
-      "Phase usage totals do not match the lifetime fork.",
+      providerTelemetry.totals.calls,
+      "Phase usage totals do not match provider attempts.",
     );
     const summary = {
       schemaVersion: 1,
@@ -320,6 +371,7 @@ export async function run(): Promise<void> {
       timing: { startedAt, completedAt },
       result,
       providerTelemetry,
+      transientRetry: retryAudit,
       usageByPhase,
       workspace: {
         unchanged: workspaceUnchanged,
@@ -377,6 +429,7 @@ export async function run(): Promise<void> {
         branchOrder: manifest.order.branchOrder,
         timing: { startedAt, completedAt },
         providerTelemetry,
+        transientRetry: retryAudit,
         usageByPhase: aggregateUsageByPhase(providerTelemetry),
         error: error instanceof Error ? error.message : String(error),
       }, null, 2));
@@ -446,6 +499,133 @@ function createPhaseAwareProvider(
       return instrumented.chat(request);
     },
   };
+}
+
+export function createLifetimeTransientRetryAudit(
+  policy?: LifetimeTransientRetryPolicy,
+): LifetimeTransientRetryAudit {
+  return {
+    policy: policy
+      ? {
+        maxRetriesPerCall: policy.maxRetriesPerCall,
+        retryableCategories: [...policy.retryableCategories],
+        retryDelayMs: policy.retryDelayMs,
+      }
+      : undefined,
+    logicalCalls: 0,
+    physicalAttempts: 0,
+    retries: 0,
+    records: [],
+  };
+}
+
+export function createTransientRetryingProvider(
+  provider: AIProvider,
+  policy: LifetimeTransientRetryPolicy | undefined,
+  audit = createLifetimeTransientRetryAudit(policy),
+): AIProvider {
+  const normalizedPolicy = normalizeTransientRetryPolicy(policy);
+  return {
+    supportsNativeTools: provider.supportsNativeTools,
+    capabilities: provider.capabilities,
+    chat: async (request) => {
+      audit.logicalCalls += 1;
+      const logicalCall = audit.logicalCalls;
+      let attempt = 0;
+
+      while (true) {
+        attempt += 1;
+        audit.physicalAttempts += 1;
+        try {
+          return await provider.chat(request);
+        } catch (error) {
+          if (request.signal?.aborted) {
+            throw error;
+          }
+          const category = isAIProviderError(error)
+            ? error.category
+            : "unknown";
+          const retrying = Boolean(
+            normalizedPolicy &&
+              attempt <= normalizedPolicy.maxRetriesPerCall &&
+              normalizedPolicy.retryableCategories.has(category),
+          );
+          audit.records.push({
+            logicalCall,
+            attempt,
+            phase: classifyLifetimeRequest(request),
+            category,
+            message: error instanceof Error ? error.message : String(error),
+            retrying,
+            at: new Date().toISOString(),
+          });
+
+          if (!retrying || !normalizedPolicy) {
+            throw error;
+          }
+
+          audit.retries += 1;
+          await delayTransientRetry(
+            normalizedPolicy.retryDelayMs,
+            request.signal,
+          );
+        }
+      }
+    },
+  };
+}
+
+function normalizeTransientRetryPolicy(
+  policy: LifetimeTransientRetryPolicy | undefined,
+): {
+  maxRetriesPerCall: number;
+  retryableCategories: Set<AIProviderErrorCategory | "unknown">;
+  retryDelayMs: number;
+} | undefined {
+  if (!policy || policy.maxRetriesPerCall <= 0) {
+    return undefined;
+  }
+  return {
+    maxRetriesPerCall: Math.max(0, Math.floor(policy.maxRetriesPerCall)),
+    retryableCategories: new Set(policy.retryableCategories),
+    retryDelayMs: Math.max(0, Math.floor(policy.retryDelayMs)),
+  };
+}
+
+async function delayTransientRetry(
+  ms: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (ms <= 0) {
+    return;
+  }
+  if (signal?.aborted) {
+    throw createAIProviderError({
+      category: "canceled",
+      message: "Request canceled.",
+    });
+  }
+  await new Promise<void>((resolve, reject) => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      if (timeout !== undefined) {
+        clearTimeout(timeout);
+      }
+      signal?.removeEventListener("abort", cancel);
+    };
+    const cancel = () => {
+      cleanup();
+      reject(createAIProviderError({
+        category: "canceled",
+        message: "Request canceled.",
+      }));
+    };
+    timeout = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", cancel, { once: true });
+  });
 }
 
 export function classifyLifetimeRequest(
@@ -561,7 +741,12 @@ function createConfiguredBridgeProvider(profile: ModelProfile): AIProvider {
             cause: error,
           });
         }
-        throw error;
+        throw normalizeOpenAICompatibleError(error, {
+          provider: profile.provider,
+          model: profile.id,
+          label: profile.label,
+          timeoutMs: profile.timeoutMs ?? 120_000,
+        });
       } finally {
         request.signal?.removeEventListener("abort", cancel);
       }
