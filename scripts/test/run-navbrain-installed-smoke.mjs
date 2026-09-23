@@ -11,7 +11,7 @@ import testElectron from "@vscode/test-electron";
 const { runTests } = testElectron;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const extensionVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
-const vscodeExecutablePath = path.join(root, ".vscode-test", "vscode-win32-x64-archive-1.138.0", "Code.exe");
+const vscodeExecutablePath = resolveVscodeExecutablePath();
 const vsixPath = path.join(root, "artifacts", "vsix", `nav-${extensionVersion}.vsix`);
 const driverDir = path.join(root, "scripts", "test", "fixtures", "navbrain-installed-smoke-driver");
 const smokeRoot = path.join(root, "artifacts", "navbrain-reopen-smoke", timestamp());
@@ -161,6 +161,38 @@ async function runPhase(phase) {
       NAV_NAVBRAIN_SMOKE_EXPECTED_VERSION: extensionVersion,
     },
   });
+}
+
+function resolveVscodeExecutablePath() {
+  const explicit = process.env.NAV_VSCODE_TEST_HOST;
+  if (explicit) return path.resolve(explicit);
+
+  const vscodeTestDir = path.join(root, ".vscode-test");
+  const prefix = "vscode-win32-x64-archive-";
+  const candidates = fs.existsSync(vscodeTestDir)
+    ? fs.readdirSync(vscodeTestDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix))
+      .map((entry) => ({
+        version: entry.name.slice(prefix.length),
+        executable: path.join(vscodeTestDir, entry.name, "Code.exe"),
+      }))
+      .filter((candidate) => fs.existsSync(candidate.executable))
+    : [];
+  candidates.sort((left, right) => compareVersion(left.version, right.version));
+  if (candidates.length > 0) return candidates[candidates.length - 1].executable;
+
+  return path.join(vscodeTestDir, `${prefix}1.138.0`, "Code.exe");
+}
+
+function compareVersion(left, right) {
+  const leftParts = left.split(".").map((part) => Number.parseInt(part, 10));
+  const rightParts = right.split(".").map((part) => Number.parseInt(part, 10));
+  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
+    const leftPart = Number.isFinite(leftParts[index]) ? leftParts[index] : 0;
+    const rightPart = Number.isFinite(rightParts[index]) ? rightParts[index] : 0;
+    if (leftPart !== rightPart) return leftPart - rightPart;
+  }
+  return 0;
 }
 
 async function collect(request) {
