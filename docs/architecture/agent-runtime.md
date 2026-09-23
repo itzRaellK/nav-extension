@@ -124,6 +124,8 @@ The bounded runtime/provider smoke is invoked by `npm run test:agent:projection-
 
 On 2026-09-23 the dev-host smoke passed on both configured cloud targets. DeepSeek `deepseek-v4-flash` used 2 calls and reduced provider input from 2,141 to 823 tokens (-61.6%) with request characters 8,333 -> 3,563 (-57.2%); output rose 65 -> 88 tokens and elapsed provider time fell 2,320 ms -> 1,038 ms. Z.AI/GLM via `zai:glm-5.3-flash` (mapped to provider `openai`) also used 2 calls and reduced provider input from 1,829 to 732 tokens (-60.0%) with the same request-character reduction; output rose 306 -> 454 tokens, reasoning rose 162 -> 346 tokens and elapsed provider time rose 11,756 ms -> 13,029 ms. This closes the live smoke gate for the default-off slice through the real VS Code profile path, but no production caller enables `contextProjection` automatically.
 
+The next proposed gate is [`BoundedDecisionTurn`](bounded-decision-turn.md). It keeps the same default-off projection seam but tests a narrower provider call when the checkpoint is already sufficient, fresh and gap-free: the runtime removes investigative tools for that turn and frames the prompt as commitment rather than open-ended next-action selection. This is a cognitive-cost experiment, not a new authority layer.
+
 Minimum deterministic gate before production enablement:
 
 - sufficient checkpoint omits prior raw literal evidence from the effective request;
