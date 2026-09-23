@@ -126,6 +126,37 @@ suite("NavBrain evidence acquisition experiment", () => {
     );
     assert.strictEqual(evaluation.passed, false);
   });
+
+  test("instructs locator acquisition to prefer implementation evidence over adjacent context", async () => {
+    const prepared = prepareNavBrainEvidenceCase(
+      fixture.definition,
+      fixture.files,
+      "auth-result-contract",
+      "locators",
+    );
+    let captured: AIChatRequest | undefined;
+    const provider: AIProvider = {
+      capabilities: { nativeTools: true },
+      supportsNativeTools: true,
+      chat: async (request) => {
+        captured = request;
+        return { content: JSON.stringify(authAnswer(prepared)) };
+      },
+    };
+
+    await runNavBrainEvidenceSession({ provider, prepared });
+
+    assert.ok(captured);
+    assert.match(
+      captured.messages[0].content,
+      /consumer alone as sufficient/i,
+    );
+    assert.match(
+      captured.tools?.find((tool) => tool.name === NAVBRAIN_EVIDENCE_TOOL_NAME)
+        ?.description ?? "",
+      /implementation or contract sources/i,
+    );
+  });
 });
 
 function authAnswer(

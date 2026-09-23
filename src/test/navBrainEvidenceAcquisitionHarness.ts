@@ -422,7 +422,7 @@ export function sha256(value: string): string {
 
 const EVIDENCE_READ_TOOL = {
   name: NAVBRAIN_EVIDENCE_TOOL_NAME,
-  description: "Load current source text for one or more ranked candidates when the supplied packet contains only locators or lacks a material fact. Prefer the smallest sufficient set and do not reread a candidate already returned.",
+  description: "Load current source text for one or more ranked candidates when the supplied packet contains only locators or lacks a material fact. Prefer current implementation or contract sources over adjacent tests, docs, or helpers; choose the smallest sufficient set and do not reread a candidate already returned.",
   inputSchema: {
     type: "object",
     required: ["ranks"],
@@ -443,6 +443,7 @@ function buildSystemInstruction(): string {
   return [
     "Answer the repository question using only current evidence in the packet or returned by the evidence tool.",
     "Candidate metadata and query signals are orientation, not proof of source contents.",
+    "When the question asks about a component calling a named service or function, do not treat the consumer alone as sufficient if a current implementation or contract candidate for that service/function is available.",
     "Acquire only the smallest set of candidates needed, stop when the answer is sufficiently supported, and never invent a path or source version.",
     "Return only JSON with this exact shape:",
     '{"answer":"concise grounded answer","evidence":[{"path":"relative/path","sourceVersion":"sha256","supports":"fact supported by this source"}],"uncertainties":[]}',
