@@ -1,0 +1,551 @@
+import { createHash } from "crypto";
+import * as fs from "fs/promises";
+import * as path from "path";
+import * as vscode from "vscode";
+
+import { buildAgentDecisionMessages } from "../agent/jsonAgentTurnDriver";
+import { AgentTurnRequest } from "../agent/agentTypes";
+import { ModelProfile } from "../modelRegistry";
+import { SecretStorage } from "../secretStorage";
+import { getConfiguredModelProfiles } from "../userModelSettings";
+import { resolveProviderApiKey } from "../providerApiKeys";
+import { createAIProvider } from "../../providers/providerFactory";
+import { AIChatRequest, AIChatResponse, AIChatUsage } from "../../providers/aiProvider";
+import { OpenAICompatibleProvider } from "../../providers/openaiCompatible/openaiCompatibleProvider";
+import { measureAIChatRequest } from "../../providers/providerTelemetry";
+
+const CONFIG_FILE = ".nav-projection-smoke.json";
+
+interface ProjectionSmokeConfig {
+  schemaVersion?: number;
+  runId?: string;
+  targets?: string;
+  maxProviderCalls?: number;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  allowUnavailableProfile?: boolean;
+  reportPath?: string;
+  autoClose?: boolean;
+}
+
+interface SmokeTarget {
+  requestedProvider: string;
+  provider: string;
+  model: string;
+}
+
+interface BranchReport {
+  branch: "raw" | "projection";
+  requestHash: string;
+  requestChars: number;
+  messageCount: number;
+  elapsedMs: number;
+  responseChars: number;
+  contentHash: string;
+  usage: MeasuredUsage;
+}
+
+type MeasuredUsage = AIChatUsage & {
+  inputTokens: number;
+  outputTokens: number;
+};
+
+interface TargetReport {
+  requestedProvider: string;
+  provider: string;
+  model: string;
+  profile: {
+    contextWindow?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+  };
+  raw: BranchReport;
+  projection: BranchReport;
+  deltas: {
+    requestChars: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    reasoningTokens?: number;
+    elapsedMs: number;
+  };
+}
+
+export function maybeRunProjectionSmokeInDevelopmentHost(
+  context: vscode.ExtensionContext,
+  secretStorage: SecretStorage,
+): void {
+  if (context.extensionMode !== vscode.ExtensionMode.Development) {
+    return;
+  }
+
+  void runFromWorkspace(context, secretStorage).catch((error) => {
+    console.error("Nav projection smoke failed before report setup.", error);
+  });
+}
+
+async function runFromWorkspace(
+  context: vscode.ExtensionContext,
+  secretStorage: SecretStorage,
+): Promise<void> {
+  const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!workspaceFolder) {
+    return;
+  }
+  const configPath = path.join(workspaceFolder, CONFIG_FILE);
+  let config: ProjectionSmokeConfig;
+  try {
+    config = JSON.parse(await fs.readFile(configPath, "utf8"));
+  } catch {
+    return;
+  }
+  if (config.schemaVersion !== undefined && config.schemaVersion !== 1) {
+    throw new Error("Unsupported projection smoke config schema.");
+  }
+
+  const checkedAt = new Date().toISOString();
+  try {
+    const report = await runProjectionSmoke(secretStorage, config, checkedAt);
+    await writeReport(context.extensionPath, checkedAt, report, config);
+  } catch (error) {
+    await writeReport(context.extensionPath, checkedAt, {
+      event: "agent-runtime-projection-smoke",
+      status: "failed",
+      checkedAt,
+      error: sanitizeError(error),
+    }, config);
+  } finally {
+    if (config.autoClose !== false) {
+      setTimeout(() => {
+        void vscode.commands.executeCommand("workbench.action.closeWindow");
+      }, 500);
+    }
+  }
+}
+
+async function runProjectionSmoke(
+  secretStorage: SecretStorage,
+  config: ProjectionSmokeConfig,
+  checkedAt: string,
+): Promise<Record<string, unknown>> {
+  const targets = parseTargets(config.targets ?? "deepseek:deepseek-v4-flash");
+  const maxProviderCalls = config.maxProviderCalls ?? targets.length * 2;
+  if (maxProviderCalls < targets.length * 2) {
+    throw new Error("Call cap is lower than the required raw+projection calls.");
+  }
+
+  const reports: TargetReport[] = [];
+  let providerCalls = 0;
+
+  for (const target of targets) {
+    const profile = await resolveProfile(
+      secretStorage,
+      target.provider,
+      target.model,
+      Boolean(config.allowUnavailableProfile),
+    );
+    const effectiveProfile = constrainProfile(profile, config);
+    const rawRequest = createProjectionSmokeTurnRequest(false);
+    const projectedRequest = createProjectionSmokeTurnRequest(true);
+    const rawMessages = buildAgentDecisionMessages(rawRequest, {
+      contextWindow: effectiveProfile.contextWindow,
+      maxOutputTokens: effectiveProfile.maxTokens,
+    });
+    const projectedMessages = buildAgentDecisionMessages(projectedRequest, {
+      contextWindow: effectiveProfile.contextWindow,
+      maxOutputTokens: effectiveProfile.maxTokens,
+    });
+    const rawSerialized = JSON.stringify(rawMessages);
+    const projectedSerialized = JSON.stringify(projectedMessages);
+
+    requireMatch(rawSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
+    requireNoMatch(projectedSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
+    requireMatch(projectedSerialized, /checkpointProjection/);
+    requireMatch(projectedSerialized, /sha-auth-current/);
+    requireMatch(projectedSerialized, /RETAINED_LOGIN_LITERAL_SHOULD_STAY/);
+
+    const raw = await callBranch(secretStorage, {
+      profile: effectiveProfile,
+      target,
+      branch: "raw",
+      messages: rawMessages,
+    });
+    providerCalls += 1;
+    if (providerCalls > maxProviderCalls) {
+      throw new Error("Provider call cap exceeded.");
+    }
+
+    const projection = await callBranch(secretStorage, {
+      profile: effectiveProfile,
+      target,
+      branch: "projection",
+      messages: projectedMessages,
+    });
+    providerCalls += 1;
+    if (providerCalls > maxProviderCalls) {
+      throw new Error("Provider call cap exceeded.");
+    }
+    if (projection.requestChars >= raw.requestChars) {
+      throw new Error(`Projection request should be smaller for ${target.provider}/${target.model}.`);
+    }
+    if (projection.usage.inputTokens >= raw.usage.inputTokens) {
+      throw new Error(`Projection input tokens should be smaller for ${target.provider}/${target.model}.`);
+    }
+
+    reports.push({
+      requestedProvider: target.requestedProvider,
+      provider: target.provider,
+      model: target.model,
+      profile: {
+        contextWindow: effectiveProfile.contextWindow,
+        maxTokens: effectiveProfile.maxTokens,
+        timeoutMs: effectiveProfile.timeoutMs,
+      },
+      raw,
+      projection,
+      deltas: {
+        requestChars: projection.requestChars - raw.requestChars,
+        inputTokens: projection.usage.inputTokens - raw.usage.inputTokens,
+        outputTokens: projection.usage.outputTokens - raw.usage.outputTokens,
+        reasoningTokens: subtractOptional(
+          projection.usage.reasoningTokens,
+          raw.usage.reasoningTokens,
+        ),
+        elapsedMs: projection.elapsedMs - raw.elapsedMs,
+      },
+    });
+  }
+
+  return {
+    event: "agent-runtime-projection-smoke",
+    status: "passed",
+    checkedAt,
+    providerCalls,
+    targets: reports,
+  };
+}
+
+function createProjectionSmokeTurnRequest(
+  projectionEnabled: boolean,
+): AgentTurnRequest {
+  const rawAuthLiteral = [
+    "RAW_AUTH_LITERAL_SHOULD_BE_OMITTED",
+    "export interface AuthResult { requiresMfa: boolean; userId: string }",
+    "function requiresSecondFactor(result: AuthResult) { return result.requiresMfa; }",
+  ].join("\n").repeat(28);
+  const retainedLoginLiteral = [
+    "RETAINED_LOGIN_LITERAL_SHOULD_STAY",
+    "LoginForm renders the MFA prompt after AuthResult.requiresMfa is true.",
+  ].join("\n").repeat(10);
+
+  return {
+    runId: "projection-provider-smoke",
+    goal: [
+      "Return a final JSON decision.",
+      "The final content must include PROJECTION_SMOKE_OK, src/auth.ts, sha-auth-current and LoginForm.",
+      "Do not request tools; answer from the current agent state.",
+    ].join(" "),
+    context: "This is a bounded runtime projection smoke. Preserve provenance.",
+    tools: [],
+    steps: [
+      {
+        index: 0,
+        decision: {
+          type: "tool",
+          name: "workspace.readFile",
+          input: { path: "src/auth.ts" },
+          callId: "call-auth",
+        },
+        observation: {
+          content: rawAuthLiteral,
+          metadata: {
+            path: "src/auth.ts",
+            sha256: "sha-auth-current",
+          },
+        },
+        startedAt: "2026-09-23T00:00:00.000Z",
+        completedAt: "2026-09-23T00:00:01.000Z",
+      },
+      {
+        index: 1,
+        decision: {
+          type: "tool",
+          name: "workspace.readFile",
+          input: { path: "src/LoginForm.tsx" },
+          callId: "call-login",
+        },
+        observation: {
+          content: retainedLoginLiteral,
+          metadata: {
+            path: "src/LoginForm.tsx",
+            sha256: "sha-login-current",
+          },
+        },
+        startedAt: "2026-09-23T00:00:02.000Z",
+        completedAt: "2026-09-23T00:00:03.000Z",
+      },
+    ],
+    contextProjection: projectionEnabled
+      ? {
+          enabled: true,
+          checkpoint: {
+            id: "decision-auth-mfa",
+            status: "sufficient",
+            freshness: "fresh",
+            summary: "AuthResult requires MFA support is already grounded.",
+            provenance: [{
+              path: "src/auth.ts",
+              range: "1-12",
+              sourceVersion: "sha-auth-current",
+              summary: "AuthResult and requiresSecondFactor support MFA.",
+            }],
+            consumedStepIndexes: [0],
+          },
+        }
+      : undefined,
+  };
+}
+
+async function callBranch(
+  secretStorage: SecretStorage,
+  options: {
+    profile: ModelProfile;
+    target: SmokeTarget;
+    branch: BranchReport["branch"];
+    messages: AIChatRequest["messages"];
+  },
+): Promise<BranchReport> {
+  const request: AIChatRequest = {
+    messages: options.messages,
+    latencyPreference: "balanced",
+    allowEmptyResponse: false,
+  };
+  const measurement = measureAIChatRequest(request);
+  const provider = await createSmokeProvider(secretStorage, options.profile);
+  const startedAt = Date.now();
+  const response = await provider.chat(request);
+  const elapsedMs = Date.now() - startedAt;
+  if (!response?.content.trim()) {
+    throw new Error(`${options.branch} response is empty.`);
+  }
+  requireMatch(response.content, /PROJECTION_SMOKE_OK/i);
+  requireMatch(response.content, /src\/auth\.ts/i);
+  requireMatch(response.content, /sha-auth-current/i);
+  requireMatch(response.content, /LoginForm/i);
+  const usage = response.usage;
+  assertCompleteUsage(usage, options.branch);
+
+  return {
+    branch: options.branch,
+    requestHash: sha256(JSON.stringify(request.messages)),
+    requestChars: measurement.requestChars,
+    messageCount: measurement.messageCount,
+    elapsedMs,
+    responseChars: response.content.length,
+    contentHash: sha256(response.content),
+    usage,
+  };
+}
+
+async function resolveProfile(
+  secretStorage: SecretStorage,
+  provider: string,
+  id: string,
+  allowUnavailable: boolean,
+): Promise<ModelProfile> {
+  const profile = getConfiguredModelProfiles().find((candidate) =>
+    candidate.provider === provider && candidate.id === id &&
+    (allowUnavailable || candidate.status !== "unavailable")
+  ) ?? getAgentE2EEnvProfile(provider, id);
+  if (!profile) {
+    throw new Error("Requested live-test model is not configured and enabled.");
+  }
+  if (
+    !getAgentE2EEnvApiKey(profile) &&
+    !(await resolveProviderApiKey(secretStorage, provider, profile.apiKeySecretKey))
+  ) {
+    throw new Error("Requested live-test model has no key in this VS Code profile.");
+  }
+  return profile;
+}
+
+async function createSmokeProvider(
+  secretStorage: SecretStorage,
+  profile: ModelProfile,
+) {
+  const envApiKey = getAgentE2EEnvApiKey(profile);
+  return envApiKey && profile.endpoint
+    ? new OpenAICompatibleProvider(envApiKey, profile)
+    : createAIProvider(profile, secretStorage);
+}
+
+function constrainProfile(
+  profile: ModelProfile,
+  config: ProjectionSmokeConfig,
+): ModelProfile {
+  const maxOutputTokens = config.maxOutputTokens ?? 1_024;
+  const timeoutMs = config.timeoutMs ?? 120_000;
+
+  return {
+    ...profile,
+    maxTokens: Math.min(profile.maxTokens ?? maxOutputTokens, maxOutputTokens),
+    timeoutMs: Math.min(profile.timeoutMs ?? timeoutMs, timeoutMs),
+  };
+}
+
+function parseTargets(value: string): SmokeTarget[] {
+  const targets = value.split(",").map((entry) => entry.trim()).filter(Boolean)
+    .map((entry) => {
+      const [provider, model] = entry.split(":");
+      if (!provider || !model) {
+        throw new Error(`Invalid target '${entry}'. Use provider:model.`);
+      }
+      return normalizeTarget({ provider, model });
+    });
+  if (!targets.length) {
+    throw new Error("At least one target is required.");
+  }
+  return targets;
+}
+
+function normalizeTarget(target: { provider: string; model: string }): SmokeTarget {
+  const provider = target.provider.toLowerCase();
+  if (provider === "zai" || provider === "z.ai" || provider === "glm") {
+    return {
+      requestedProvider: target.provider,
+      provider: "openai",
+      model: target.model,
+    };
+  }
+  return {
+    requestedProvider: target.provider,
+    provider: target.provider,
+    model: target.model,
+  };
+}
+
+function assertCompleteUsage(
+  usage: AIChatUsage | undefined,
+  branch: string,
+): asserts usage is MeasuredUsage {
+  if (!usage) {
+    throw new Error(`${branch} response did not include usage.`);
+  }
+  if (!Number.isFinite(usage.inputTokens)) {
+    throw new Error(`${branch} response did not include inputTokens.`);
+  }
+  if (!Number.isFinite(usage.outputTokens)) {
+    throw new Error(`${branch} response did not include outputTokens.`);
+  }
+}
+
+async function writeReport(
+  extensionPath: string,
+  checkedAt: string,
+  report: Record<string, unknown>,
+  config: ProjectionSmokeConfig,
+): Promise<string> {
+  const reportPath = config.reportPath ?? path.join(
+    extensionPath,
+    "artifacts",
+    "agent-runtime-projection-smoke",
+    `${config.runId ?? checkedAt.replace(/[:.]/g, "-")}.json`,
+  );
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+  return reportPath;
+}
+
+function sanitizeError(error: unknown): Record<string, unknown> {
+  const failure = error as Error & {
+    category?: string;
+    provider?: string;
+    model?: string;
+    statusCode?: number;
+  };
+  return {
+    name: failure?.name,
+    message: failure?.message ?? String(error),
+    category: failure?.category,
+    provider: failure?.provider,
+    model: failure?.model,
+    statusCode: failure?.statusCode,
+  };
+}
+
+function requireMatch(value: string, pattern: RegExp): void {
+  if (!pattern.test(value)) {
+    throw new Error(`Expected value to match ${pattern}.`);
+  }
+}
+
+function requireNoMatch(value: string, pattern: RegExp): void {
+  if (pattern.test(value)) {
+    throw new Error(`Expected value not to match ${pattern}.`);
+  }
+}
+
+function subtractOptional(
+  left: number | undefined,
+  right: number | undefined,
+): number | undefined {
+  return left !== undefined && right !== undefined ? left - right : undefined;
+}
+
+function getAgentE2EEnvProfile(provider: string, id: string): ModelProfile | undefined {
+  const envProvider = getAgentE2EEnv("PROVIDER");
+  const envModel = getAgentE2EEnv("MODEL");
+  const endpoint = getAgentE2EEnv("ENDPOINT");
+
+  if (
+    envProvider !== provider ||
+    envModel !== id ||
+    !endpoint ||
+    !getAgentE2EEnv("API_KEY")
+  ) {
+    return undefined;
+  }
+
+  return {
+    id,
+    label: getAgentE2EEnv("LABEL") ?? id,
+    provider,
+    capabilities: ["chat", "agent", "reasoning", "tool-use"],
+    contextWindow: getAgentE2EPositiveInteger("CONTEXT_WINDOW"),
+    maxTokens: getAgentE2EPositiveInteger("MAX_TOKENS"),
+    timeoutMs: getAgentE2EPositiveInteger("TIMEOUT_MS"),
+    status: "available",
+    endpoint,
+    requestOptions: {
+      temperature: getAgentE2ENumber("TEMPERATURE"),
+      top_p: getAgentE2ENumber("TOP_P"),
+    },
+  };
+}
+
+function getAgentE2EEnvApiKey(profile: ModelProfile): string | undefined {
+  const envProvider = getAgentE2EEnv("PROVIDER");
+  const envModel = getAgentE2EEnv("MODEL");
+  const apiKey = getAgentE2EEnv("API_KEY");
+
+  return envProvider === profile.provider && envModel === profile.id
+    ? apiKey
+    : undefined;
+}
+
+function getAgentE2EPositiveInteger(name: string): number | undefined {
+  const value = Number(getAgentE2EEnv(name));
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+function getAgentE2ENumber(name: string): number | undefined {
+  const value = Number(getAgentE2EEnv(name));
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function getAgentE2EEnv(name: string): string | undefined {
+  return process.env[`NAV_AGENT_E2E_${name}`];
+}
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}

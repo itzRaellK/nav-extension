@@ -15,7 +15,9 @@
   "categories": [
     "Other"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "workspaceContains:.nav-projection-smoke.json"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [

@@ -24,6 +24,7 @@ import {
   NavBrainSourceChangeEvent,
   onDidReconcileNavBrainSources,
 } from "./core/navBrain/navBrainSourceEvents";
+import { maybeRunProjectionSmokeInDevelopmentHost } from "./core/dev/projectionSmokeAutoRun";
 
 export interface NavExtensionApi {
   schemaVersion: 1;
@@ -71,6 +72,7 @@ export function activate(context: vscode.ExtensionContext): NavExtensionApi {
   registerNavBrainCommands(context);
   registerProjectMemoryCommands(context);
   registerNavBrainLifecycle(context);
+  maybeRunProjectionSmokeInDevelopmentHost(context, secretStorage);
   registerInternalAgentE2ECommands(context, secretStorage);
   context.subscriptions.push({
     dispose: () => NavBrainStore.clearMemoryCache(),

@@ -11,12 +11,7 @@ const artifactRoot = path.join(
   "artifacts",
   "agent-runtime-projection-smoke",
 );
-const extensionTestsPath = path.join(
-  repository,
-  "out",
-  "test",
-  "agentRuntimeProjection.live.js",
-);
+const configFileName = ".nav-projection-smoke.json";
 
 const targets = stringOption(
   "--targets",
@@ -28,17 +23,15 @@ const maxProviderCalls = integerOption(
 );
 const timeoutMs = integerOption("--timeout-ms", 120_000);
 const maxOutputTokens = integerOption("--max-output-tokens", 1_024);
-const startPort = integerOption("--start-port", 9_460);
 const allowUnavailableProfile = booleanOption(
   "--allow-unavailable-profile",
   true,
 );
 const runId = `runtime-projection-${timestamp()}`;
 const workspace = path.join(artifactRoot, runId, "workspace");
-const configPath = path.join(workspace, "projection-smoke-config.json");
+const configPath = path.join(workspace, configFileName);
 const reportPath = path.join(artifactRoot, `${runId}.json`);
 
-await access(extensionTestsPath);
 mkdirSync(workspace, { recursive: true });
 await writeFile(
   configPath,
@@ -51,6 +44,7 @@ await writeFile(
     maxOutputTokens,
     allowUnavailableProfile,
     reportPath,
+    autoClose: true,
   }, null, 2)}\n`,
 );
 
@@ -62,7 +56,6 @@ console.log(JSON.stringify({
   timeoutMs,
   maxOutputTokens,
   allowUnavailableProfile,
-  extensionTestsPath,
   configPath,
   reportPath,
   isolatedUserData: hasAgentE2EEnvProfile(),
@@ -70,10 +63,7 @@ console.log(JSON.stringify({
 
 const codeLauncher = await resolveCodeLauncher();
 verifyCodeLauncher(codeLauncher);
-await assertInspectorUnused(startPort);
-launchCode(codeLauncher, startPort);
-const inspector = await waitForInspector(startPort, 45_000);
-await resumeInspector(inspector.webSocketDebuggerUrl);
+launchCode(codeLauncher);
 const report = await waitForReport(reportPath, timeoutMs + 60_000);
 console.log(JSON.stringify({
   event: "agent-runtime-projection-smoke.finished",
@@ -204,7 +194,7 @@ function verifyCodeLauncher(launcher) {
   }));
 }
 
-function launchCode(launcher, port) {
+function launchCode(launcher) {
   const isolatedUserData = hasAgentE2EEnvProfile();
   const userDataDir = path.join(artifactRoot, runId, ".vscode-user-data");
   const extensionsDir = path.join(artifactRoot, runId, ".vscode-extensions");
@@ -214,7 +204,6 @@ function launchCode(launcher, port) {
   }
   const args = [
     `--debugId=nav-runtime-projection-${runId}`,
-    `--inspect-brk-extensions=${port}`,
     "--new-window",
     ...(isolatedUserData
       ? [`--user-data-dir=${userDataDir}`, `--extensions-dir=${extensionsDir}`]
@@ -223,7 +212,6 @@ function launchCode(launcher, port) {
     "--skip-welcome",
     "--skip-release-notes",
     `--extensionDevelopmentPath=${repository}`,
-    `--extensionTestsPath=${extensionTestsPath}`,
     workspace,
   ];
   const launch = spawn(
@@ -266,69 +254,6 @@ function sanitizeVSCodeEnvironment(environment) {
   const result = { ...environment };
   delete result.ELECTRON_RUN_AS_NODE;
   return result;
-}
-
-async function assertInspectorUnused(port) {
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}/json/list`);
-    if (response.ok) {
-      throw new Error(`Inspector port ${port} is already in use.`);
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("already in use")) {
-      throw error;
-    }
-  }
-}
-
-async function waitForInspector(port, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
-      if (response.ok) {
-        const targets = await response.json();
-        const target = targets.find((candidate) =>
-          candidate.type === "node" && candidate.webSocketDebuggerUrl
-        );
-        if (target) {
-          return target;
-        }
-      }
-    } catch {
-      // The Extension Host has not opened its local inspector yet.
-    }
-    await delay(500);
-  }
-  throw new Error(`Extension Host inspector did not open on port ${port}.`);
-}
-
-async function resumeInspector(webSocketDebuggerUrl) {
-  await new Promise((resolve, reject) => {
-    const socket = new WebSocket(webSocketDebuggerUrl);
-    const timer = setTimeout(() => {
-      socket.close();
-      reject(new Error("Timed out while resuming the Extension Host inspector."));
-    }, 5_000);
-    socket.addEventListener("error", () => {
-      clearTimeout(timer);
-      reject(new Error("Failed to connect to the Extension Host inspector."));
-    }, { once: true });
-    socket.addEventListener("open", () => {
-      socket.send(JSON.stringify({
-        id: 1,
-        method: "Runtime.runIfWaitingForDebugger",
-      }));
-    }, { once: true });
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      if (message.id === 1) {
-        clearTimeout(timer);
-        socket.close();
-        resolve();
-      }
-    });
-  });
 }
 
 async function waitForReport(file, timeoutMs) {
