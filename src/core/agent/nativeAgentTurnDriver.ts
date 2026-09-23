@@ -171,15 +171,17 @@ export function buildNativeAgentMessages(
         "You are Nav's repository agent.",
         getCurrentDatePrompt(),
         commitOnlyTurn
-          ? "This is a BoundedDecisionTurn COMMIT phase. Investigation is complete; produce only the final grounded answer."
+          ? "BoundedDecisionTurn: COMMIT. Return the final grounded answer only."
           : "Choose exactly one next action: call one declared tool or return the final answer.",
         commitOnlyTurn
-          ? "Allowed action: FINAL only. No tools are available in this turn."
+          ? "No tools. Use checkpoint support. Keep content concise."
           : "Never describe a tool call instead of making it. Never invent tool observations.",
         commitOnlyTurn
-          ? "Checkpoint references are already confirmed by the runtime for this turn; use only the supplied support and retained observations."
+          ? "Do not investigate, request files, or recap the investigation."
           : "Repository references are discovery hints. Read real files before treating their content as confirmed.",
-        hasWriteTool
+        commitOnlyTurn
+          ? "Do not claim edits or tool results. Cite supplied provenance."
+          : hasWriteTool
           ? "Writing is available only through declared write tools and explicit user approval. Read the current file and use its sha256 before proposing a patch. Do not claim a change occurred unless the tool result confirms it."
           : "This runtime is read-only. Do not claim that you changed or executed anything without a corresponding tool result.",
         hasWriteTool
@@ -190,10 +192,10 @@ export function buildNativeAgentMessages(
           : undefined,
         commitOnlyTurn ? undefined : toolShapeCards,
         commitOnlyTurn
-          ? "Do not search, read, recover, request files, run commands, edit files, verify, reopen resolved requirements, or reconsider whether more evidence is necessary."
+          ? undefined
           : "If a tool result is an error, treat it as corrective feedback. Fix the next tool input instead of repeating the same invalid call.",
         commitOnlyTurn
-          ? "Use the supplied checkpoint support, produce the grounded final answer, cite the supplied provenance, and stop."
+          ? undefined
           : "Avoid repeating an identical tool call. Use previous tool results to make progress.",
       ].filter(Boolean).join("\n\n"),
     },
@@ -202,7 +204,7 @@ export function buildNativeAgentMessages(
       content: [
         `Goal:\n${request.goal}`,
         commitOnlyTurn
-          ? "Decision turn:\nPhase: COMMIT\nState: sufficient, fresh, no open material gaps, no critical conflicts, required contracts satisfied.\nStop condition: grounded decision emitted."
+          ? "Decision turn: COMMIT; final only."
           : undefined,
         context ? `Context:\n${context}` : undefined,
       ]

@@ -1503,13 +1503,12 @@ suite("Agent runtime", () => {
     });
     const serialized = JSON.stringify(messages);
 
-    assert.match(serialized, /BoundedDecisionTurn COMMIT phase/);
-    assert.match(serialized, /Allowed action: FINAL only/);
-    assert.match(serialized, /Produce the final grounded decision/);
-    assert.match(serialized, /investigation complete/i);
-    assert.match(serialized, /do not search, read, recover/i);
-    assert.match(serialized, /Commit the LoginForm MFA support decision/);
-    assert.match(serialized, /decisionTurn/);
+    assert.match(serialized, /BoundedDecisionTurn: COMMIT/);
+    assert.match(serialized, /No tools/);
+    assert.match(serialized, /Commit the final grounded decision/);
+    assert.match(serialized, /Do not investigate/);
+    assert.doesNotMatch(serialized, /Commit the LoginForm MFA support decision/);
+    assert.doesNotMatch(serialized, /"decisionTurn"/);
     assert.doesNotMatch(serialized, /Decide the next action for this agent state/);
     assert.doesNotMatch(serialized, /To call a tool/);
     assert.doesNotMatch(serialized, /Available tools:\\n/);
@@ -1523,12 +1522,11 @@ suite("Agent runtime", () => {
     });
     const serialized = JSON.stringify(messages);
 
-    assert.match(serialized, /BoundedDecisionTurn COMMIT phase/);
-    assert.match(serialized, /Allowed action: FINAL only/);
-    assert.match(serialized, /Phase: COMMIT/);
-    assert.match(serialized, /Stop condition: grounded decision emitted/);
-    assert.match(serialized, /do not search, read, recover/i);
-    assert.match(serialized, /Commit the LoginForm MFA support decision/);
+    assert.match(serialized, /BoundedDecisionTurn: COMMIT/);
+    assert.match(serialized, /No tools/);
+    assert.match(serialized, /Decision turn: COMMIT; final only/);
+    assert.match(serialized, /Do not investigate/);
+    assert.doesNotMatch(serialized, /Commit the LoginForm MFA support decision/);
     assert.doesNotMatch(serialized, /call one declared tool/);
     assert.doesNotMatch(serialized, /Read a workspace file/);
   });

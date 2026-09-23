@@ -177,9 +177,9 @@ async function runProjectionSmoke(
     requireNoMatch(boundedSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
     requireMatch(projectedSerialized, /checkpointProjection/);
     requireMatch(boundedSerialized, /checkpointProjection/);
-    requireMatch(boundedSerialized, /BoundedDecisionTurn COMMIT phase/);
-    requireMatch(boundedSerialized, /Allowed action: FINAL only/);
-    requireMatch(boundedSerialized, /Produce the final grounded decision/);
+    requireMatch(boundedSerialized, /BoundedDecisionTurn: COMMIT/);
+    requireMatch(boundedSerialized, /No tools/);
+    requireMatch(boundedSerialized, /Commit the final grounded decision/);
     requireMatch(projectedSerialized, /sha-auth-current/);
     requireMatch(boundedSerialized, /sha-auth-current/);
     requireMatch(projectedSerialized, /RETAINED_LOGIN_LITERAL_SHOULD_STAY/);

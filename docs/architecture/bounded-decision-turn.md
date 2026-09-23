@@ -1,6 +1,6 @@
 # Bounded Decision Turn
 
-Status: first implementation measured; primary economic gate not yet passed
+Status: second implementation measured; hard boundary passed, Z.AI cognitive-cost gate still open
 Updated: 2026-09-23
 
 ## Purpose
@@ -391,3 +391,68 @@ Interpretation:
 - the gate should not be considered economically passed;
 - the next revision should reduce the bounded prompt surface and/or add a smaller output contract before another live measurement.
 
+## Compact Prompt Revision Result -- 2026-09-23
+
+The second implementation kept the same default-off decision-turn contract and hard runtime boundary, but intentionally reduced the bounded prompt surface:
+
+- the working-memory projection now emits one compact line: `BoundedDecisionTurn: COMMIT; FINAL only; evidence sufficient; no investigation.`;
+- JSON/native system prompts no longer repeat the full decision objective, epistemic state block, stop condition or available empty tool list;
+- the JSON payload no longer includes the full `decisionTurn` object;
+- the user instruction changed from open next-action selection to a short commitment command;
+- normal projection and production callers remain unchanged.
+
+Deterministic validation still passed:
+
+- `npm run check-types`;
+- `npm run lint`;
+- `npm run compile-tests`;
+- `npm test` with 591 passing tests.
+
+The live Extension Development Host smoke was rerun with three calls per provider:
+
+```powershell
+npm run test:agent:projection-smoke -- --targets=deepseek:deepseek-v4-flash --max-provider-calls=3 --max-output-tokens=1024 --timeout-ms=120000 --allow-unavailable-profile=true
+npm run test:agent:projection-smoke -- --targets=zai:glm-5.3-flash --max-provider-calls=3 --max-output-tokens=4096 --timeout-ms=180000 --allow-unavailable-profile=true
+```
+
+Both providers passed quality/provenance and the bounded branch remained final-only with no investigative tools.
+
+| Target | Branch | Request chars | Input tokens | Output tokens | Reasoning tokens | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek | raw | 8,321 | 2,140 | 66 | unavailable | 1,986 ms |
+| DeepSeek | projection | 3,551 | 822 | 85 | unavailable | 1,266 ms |
+| DeepSeek | boundedProjection v2 | 3,072 | 732 | 107 | unavailable | 1,214 ms |
+| Z.AI/GLM | raw | 8,321 | 1,829 | 1,425 | 1,330 | 33,916 ms |
+| Z.AI/GLM | projection | 3,551 | 732 | 518 | 398 | 5,080 ms |
+| Z.AI/GLM | boundedProjection v2 | 3,072 | 644 | 588 | 434 | 13,674 ms |
+
+DeepSeek now has the desired bounded-versus-projection direction on input and latency:
+
+```text
+boundedProjection v2 vs projection
+request    -479 chars
+input      -90 tokens
+output     +22 tokens
+latency    -52 ms
+```
+
+Z.AI also improved the bounded prompt economics versus the first wording on input and total tokens, but did not clear the cognitive-cost target:
+
+```text
+boundedProjection v2 vs projection
+request    -479 chars
+input      -88 tokens
+output     +70 tokens
+reasoning  +36 tokens
+latency    +8,594 ms
+```
+
+Interpretation:
+
+- shrinking the prompt fixed the obvious input-token regression;
+- DeepSeek accepts the compact commit framing well in this smoke;
+- Z.AI still spends more output, reasoning and latency than ordinary projection despite receiving fewer input tokens;
+- the remaining tax is no longer evidence delivery or tool availability, but provider behavior around compact commit instructions and final-answer generation;
+- production enablement remains blocked.
+
+The next bounded-turn gate should focus on the output/reasoning side of the microtask, not on adding more evidence controls. Candidate directions are stricter structured final output, smaller completion caps for commit-only turns, or another prompt variant that removes even more explanatory affordance. Any such revision must be measured against normal projection before enabling it outside the experimental path.

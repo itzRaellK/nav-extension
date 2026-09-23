@@ -309,16 +309,9 @@ function buildRuntimeProjection(
     ),
     "- use this checkpoint as confirmed support; do not reacquire or re-explain covered evidence solely for reassurance.",
     "- if the remaining decision is answered by this checkpoint plus retained observations, return the final answer directly and concisely.",
-    commitTurn ? [
-      "",
-      "BoundedDecisionTurn:",
-      "- phase: COMMIT",
-      `- objective: ${contextProjection.decisionTurn?.objective}`,
-      "- runtime state: investigation complete; evidence sufficient; sources fresh; open material gaps: 0; critical conflicts: 0; required contracts: satisfied",
-      "- allowed action: FINAL only",
-      "- stop condition: emit the grounded decision and stop",
-      "- do not search, read, recover, request files, reopen resolved requirements, reconsider whether more evidence is necessary, or restate the investigation history.",
-    ].join("\n") : undefined,
+    commitTurn
+      ? "BoundedDecisionTurn: COMMIT; FINAL only; evidence sufficient; no investigation."
+      : undefined,
   ];
   const text = lines.filter(Boolean).join("\n");
   const maxProjectionChars = contextProjection.maxProjectionChars ?? 2_400;

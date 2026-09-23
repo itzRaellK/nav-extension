@@ -1,7 +1,7 @@
 # Decisions
 
 Status: active
-Updated: 2026-09-22
+Updated: 2026-09-23
 
 ## Purpose
 
@@ -568,7 +568,21 @@ The seam is after the `AgentStep[]` ledger exists and before `NativeAgentTurnDri
 
 Alternatives: implementing a full NavNeuron service was rejected because multi-hop association, structural graphs and procedural memory have not passed runtime gates. Hiding generic read tools was rejected because production tasks still need ordinary exploration. Replacing runtime budgets or verifier authority with sufficiency was rejected because sufficiency, commitment, execution, verification and closure remain distinct.
 
-Consequences: the code slice is not a product-wide memory system. It is an experimental AgentRuntime projection flag, `AgentRunRequest.contextProjection.enabled`, with deterministic tests for sufficient-checkpoint omission, stale/unsupported rejection, material-gap evidence retention, ordinary tool availability, native `reasoning_content` preservation and telemetry that separates stored, replayed, receipted, consumed and projected evidence. A bounded no-provider prompt-diff smoke now compares the effective Native and JSON provider requests with and without projection: the projected request omits only consumed raw literal evidence, injects checkpoint summary/provenance/telemetry where applicable, preserves retained evidence and reduces serialized prompt characters. Production behavior remains unchanged because no production caller enables the flag by default and the slice does not execute, approve, filter or mutate tools. The full suite passes 588 tests.
+Consequences: the code slice is not a product-wide memory system. It is an experimental AgentRuntime projection flag, `AgentRunRequest.contextProjection.enabled`, with deterministic tests for sufficient-checkpoint omission, stale/unsupported rejection, material-gap evidence retention, ordinary tool availability, native `reasoning_content` preservation and telemetry that separates stored, replayed, receipted, consumed and projected evidence. A bounded no-provider prompt-diff smoke now compares the effective Native and JSON provider requests with and without projection: the projected request omits only consumed raw literal evidence, injects checkpoint summary/provenance/telemetry where applicable, preserves retained evidence and reduces serialized prompt characters. Production behavior remains unchanged because no production caller enables the flag by default and the slice does not execute, approve, filter or mutate tools. The later live dev-host smoke also passes through the real VS Code profile/Secret Storage path. The full suite passes 591 tests.
+
+### ADR-2026-09-23-36: Treat Bounded Commit Turns As A Separate Cognitive-Cost Gate
+
+Date: 2026-09-23. Status: accepted experimental boundary; production enablement blocked.
+
+Context: default-off `contextProjection` reduced provider input through the real Extension Host path, but Z.AI still spent more output, reasoning and latency on compact checkpoint prompts. Step 13 had already removed literal recovery delivery and denied-recovery handshakes as dominant causes. The remaining hypothesis was that a sufficient/fresh/gap-free checkpoint should not be presented as an open next-action agent turn.
+
+Decision: add `BoundedDecisionTurn` as a default-off commit-only microtask under `AgentRuntimeContextProjection`. Admission requires a sufficient, fresh checkpoint with complete provenance and zero public material gaps. When admitted, the runtime exposes no investigative tools for that turn and the JSON/native prompt builders frame the call as final commitment rather than open investigation. The model may produce the final grounded answer; it does not own sufficiency, freshness, provenance validation, tool authority, mutation authority, verification or closure.
+
+Alternatives: relying on ordinary projection wording preserved the model's opportunity to deliberate about more evidence. Hiding tools without changing the cognitive frame would remove action authority but not necessarily reduce deliberation. Enabling a full NavNeuron/controller in production was rejected because the measured integration slice is still prompt/context only.
+
+Consequences: the hard runtime boundary is implemented and tested, but live economics decide whether the bounded turn is useful. The first prompt wording passed quality/provenance but regressed Z.AI versus normal projection. The compact v2 wording reduced request/input size and improved DeepSeek bounded-versus-projection input/latency economics. Z.AI v2 fixed the input regression and slightly reduced total reported tokens versus normal projection, but still increased output, reasoning and latency. Therefore this gate remains experimental: production callers must not enable bounded commit turns until the remaining final-generation cost is reduced without lowering quality or provenance.
+
+Evidence: [`bounded-decision-turn.md`](../architecture/bounded-decision-turn.md) records the contract and both live smoke results. The implementation changes are in `AgentRuntimeContextProjection`, `AgentWorkingMemory`, `JsonAgentTurnDriver`, `NativeAgentTurnDriver`, `AgentRuntime` tool filtering and the dev-host projection smoke. The full suite passes 591 tests, and both DeepSeek/Z.AI v2 smokes passed through the real Extension Host profile path with sanitized hash/usage/latency artifacts.
 
 ## Open Work
 
