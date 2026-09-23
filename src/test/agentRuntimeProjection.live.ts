@@ -13,8 +13,20 @@ import { AIChatRequest, AIChatResponse, AIChatUsage } from "../providers/aiProvi
 import { measureAIChatRequest } from "../providers/providerTelemetry";
 
 interface SmokeTarget {
+  requestedProvider: string;
   provider: string;
   model: string;
+}
+
+interface SmokeConfig {
+  schemaVersion?: number;
+  runId?: string;
+  targets?: string;
+  maxProviderCalls?: number;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  allowUnavailableProfile?: boolean;
+  reportPath?: string;
 }
 
 interface BranchReport {
@@ -34,6 +46,7 @@ type MeasuredUsage = AIChatUsage & {
 };
 
 interface TargetReport {
+  requestedProvider: string;
   provider: string;
   model: string;
   profile: {
@@ -55,140 +68,155 @@ interface TargetReport {
 export async function run(): Promise<void> {
   const extension = vscode.extensions.getExtension("nav.nav");
   assert.ok(extension, "Nav extension is not available in the test host.");
-  await extension.activate();
-
-  const targets = parseTargets(
-    process.env.NAV_RUNTIME_PROJECTION_SMOKE_TARGETS ??
-      "deepseek:deepseek-v4-flash",
-  );
-  const maxProviderCalls = getPositiveIntegerEnv(
-    "NAV_RUNTIME_PROJECTION_SMOKE_MAX_PROVIDER_CALLS",
-    targets.length * 2,
-  );
-  assert.ok(
-    maxProviderCalls >= targets.length * 2,
-    "Call cap is lower than the required raw+projection calls.",
-  );
-
   const checkedAt = new Date().toISOString();
-  const reports: TargetReport[] = [];
-  let providerCalls = 0;
+  let config: SmokeConfig = {};
 
-  for (const target of targets) {
-    const profile = await vscode.commands.executeCommand<ModelProfile>(
-      "nav.internal.agentE2EConfiguredProfile",
-      target.provider,
-      target.model,
+  try {
+    await extension.activate();
+    config = await readSmokeConfig();
+    const targets = parseTargets(
+      config.targets ??
+        process.env.NAV_RUNTIME_PROJECTION_SMOKE_TARGETS ??
+        "deepseek:deepseek-v4-flash",
+    );
+    const maxProviderCalls = config.maxProviderCalls ?? getPositiveIntegerEnv(
+      "NAV_RUNTIME_PROJECTION_SMOKE_MAX_PROVIDER_CALLS",
+      targets.length * 2,
     );
     assert.ok(
-      profile,
-      `Configured profile not found for ${target.provider}/${target.model}.`,
-    );
-    const effectiveProfile = constrainProfile(profile);
-    const rawRequest = createProjectionSmokeTurnRequest(false);
-    const projectedRequest = createProjectionSmokeTurnRequest(true);
-    const rawMessages = buildAgentDecisionMessages(rawRequest, {
-      contextWindow: effectiveProfile.contextWindow,
-      maxOutputTokens: effectiveProfile.maxTokens,
-    });
-    const projectedMessages = buildAgentDecisionMessages(projectedRequest, {
-      contextWindow: effectiveProfile.contextWindow,
-      maxOutputTokens: effectiveProfile.maxTokens,
-    });
-    const rawSerialized = JSON.stringify(rawMessages);
-    const projectedSerialized = JSON.stringify(projectedMessages);
-
-    assert.match(rawSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
-    assert.doesNotMatch(
-      projectedSerialized,
-      /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/,
-    );
-    assert.match(projectedSerialized, /checkpointProjection/);
-    assert.match(projectedSerialized, /sha-auth-current/);
-    assert.match(projectedSerialized, /RETAINED_LOGIN_LITERAL_SHOULD_STAY/);
-
-    const raw = await callBranch({
-      extensionPath: extension.extensionPath,
-      profile: effectiveProfile,
-      target,
-      branch: "raw",
-      messages: rawMessages,
-    });
-    providerCalls += 1;
-    assert.ok(providerCalls <= maxProviderCalls, "Provider call cap exceeded.");
-
-    const projection = await callBranch({
-      extensionPath: extension.extensionPath,
-      profile: effectiveProfile,
-      target,
-      branch: "projection",
-      messages: projectedMessages,
-    });
-    providerCalls += 1;
-    assert.ok(providerCalls <= maxProviderCalls, "Provider call cap exceeded.");
-
-    assert.ok(
-      projection.requestChars < raw.requestChars,
-      `Projection request should be smaller for ${target.provider}/${target.model}.`,
-    );
-    assert.ok(
-      projection.usage.inputTokens < raw.usage.inputTokens,
-      `Projection input tokens should be smaller for ${target.provider}/${target.model}.`,
+      maxProviderCalls >= targets.length * 2,
+      "Call cap is lower than the required raw+projection calls.",
     );
 
-    reports.push({
-      provider: target.provider,
-      model: target.model,
-      profile: {
-        contextWindow: effectiveProfile.contextWindow,
-        maxTokens: effectiveProfile.maxTokens,
-        timeoutMs: effectiveProfile.timeoutMs,
-      },
-      raw,
-      projection,
-      deltas: {
-        requestChars: projection.requestChars - raw.requestChars,
-        inputTokens: projection.usage.inputTokens - raw.usage.inputTokens,
-        outputTokens: projection.usage.outputTokens - raw.usage.outputTokens,
-        reasoningTokens: subtractOptional(
-          projection.usage.reasoningTokens,
-          raw.usage.reasoningTokens,
+    const reports: TargetReport[] = [];
+    let providerCalls = 0;
+
+    for (const target of targets) {
+      const profile = await vscode.commands.executeCommand<ModelProfile>(
+        "nav.internal.agentE2EConfiguredProfile",
+        target.provider,
+        target.model,
+        config.allowUnavailableProfile ?? getBooleanEnv(
+          "NAV_RUNTIME_PROJECTION_SMOKE_ALLOW_UNAVAILABLE_PROFILE",
+          true,
         ),
-        elapsedMs: projection.elapsedMs - raw.elapsedMs,
-      },
-    });
-  }
+      );
+      assert.ok(
+        profile,
+        `Configured profile not found for ${target.provider}/${target.model}.`,
+      );
+      const effectiveProfile = constrainProfile(profile, config);
+      const rawRequest = createProjectionSmokeTurnRequest(false);
+      const projectedRequest = createProjectionSmokeTurnRequest(true);
+      const rawMessages = buildAgentDecisionMessages(rawRequest, {
+        contextWindow: effectiveProfile.contextWindow,
+        maxOutputTokens: effectiveProfile.maxTokens,
+      });
+      const projectedMessages = buildAgentDecisionMessages(projectedRequest, {
+        contextWindow: effectiveProfile.contextWindow,
+        maxOutputTokens: effectiveProfile.maxTokens,
+      });
+      const rawSerialized = JSON.stringify(rawMessages);
+      const projectedSerialized = JSON.stringify(projectedMessages);
 
-  const report = {
-    event: "agent-runtime-projection-smoke",
-    status: "passed",
-    checkedAt,
-    providerCalls,
-    targets: reports,
-  };
-  const reportPath = path.join(
-    extension.extensionPath,
-    "artifacts",
-    "agent-runtime-projection-smoke",
-    `${checkedAt.replace(/[:.]/g, "-")}.json`,
-  );
-  await fs.mkdir(path.dirname(reportPath), { recursive: true });
-  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-  console.log(JSON.stringify({
-    event: "agent-runtime-projection-smoke",
-    status: "passed",
-    providerCalls,
-    reportPath,
-    targets: reports.map((target) => ({
-      provider: target.provider,
-      model: target.model,
-      requestCharsDelta: target.deltas.requestChars,
-      inputTokensDelta: target.deltas.inputTokens,
-      outputTokensDelta: target.deltas.outputTokens,
-      reasoningTokensDelta: target.deltas.reasoningTokens,
-      elapsedMsDelta: target.deltas.elapsedMs,
-    })),
-  }));
+      assert.match(rawSerialized, /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/);
+      assert.doesNotMatch(
+        projectedSerialized,
+        /RAW_AUTH_LITERAL_SHOULD_BE_OMITTED/,
+      );
+      assert.match(projectedSerialized, /checkpointProjection/);
+      assert.match(projectedSerialized, /sha-auth-current/);
+      assert.match(projectedSerialized, /RETAINED_LOGIN_LITERAL_SHOULD_STAY/);
+
+      const raw = await callBranch({
+        profile: effectiveProfile,
+        target,
+        branch: "raw",
+        messages: rawMessages,
+      });
+      providerCalls += 1;
+      assert.ok(providerCalls <= maxProviderCalls, "Provider call cap exceeded.");
+
+      const projection = await callBranch({
+        profile: effectiveProfile,
+        target,
+        branch: "projection",
+        messages: projectedMessages,
+      });
+      providerCalls += 1;
+      assert.ok(providerCalls <= maxProviderCalls, "Provider call cap exceeded.");
+
+      assert.ok(
+        projection.requestChars < raw.requestChars,
+        `Projection request should be smaller for ${target.provider}/${target.model}.`,
+      );
+      assert.ok(
+        projection.usage.inputTokens < raw.usage.inputTokens,
+        `Projection input tokens should be smaller for ${target.provider}/${target.model}.`,
+      );
+
+      reports.push({
+        requestedProvider: target.requestedProvider,
+        provider: target.provider,
+        model: target.model,
+        profile: {
+          contextWindow: effectiveProfile.contextWindow,
+          maxTokens: effectiveProfile.maxTokens,
+          timeoutMs: effectiveProfile.timeoutMs,
+        },
+        raw,
+        projection,
+        deltas: {
+          requestChars: projection.requestChars - raw.requestChars,
+          inputTokens: projection.usage.inputTokens - raw.usage.inputTokens,
+          outputTokens: projection.usage.outputTokens - raw.usage.outputTokens,
+          reasoningTokens: subtractOptional(
+            projection.usage.reasoningTokens,
+            raw.usage.reasoningTokens,
+          ),
+          elapsedMs: projection.elapsedMs - raw.elapsedMs,
+        },
+      });
+    }
+
+    const report = {
+      event: "agent-runtime-projection-smoke",
+      status: "passed",
+      checkedAt,
+      providerCalls,
+      targets: reports,
+    };
+    const reportPath = await writeReport(
+      extension.extensionPath,
+      checkedAt,
+      report,
+      config,
+    );
+    console.log(JSON.stringify({
+      event: "agent-runtime-projection-smoke",
+      status: "passed",
+      providerCalls,
+      reportPath,
+      targets: reports.map((target) => ({
+        provider: target.provider,
+        model: target.model,
+        requestedProvider: target.requestedProvider,
+        requestCharsDelta: target.deltas.requestChars,
+        inputTokensDelta: target.deltas.inputTokens,
+        outputTokensDelta: target.deltas.outputTokens,
+        reasoningTokensDelta: target.deltas.reasoningTokens,
+        elapsedMsDelta: target.deltas.elapsedMs,
+      })),
+    }));
+  } catch (error) {
+    await writeReport(extension.extensionPath, checkedAt, {
+      event: "agent-runtime-projection-smoke",
+      status: "failed",
+      checkedAt,
+      error: sanitizeError(error),
+    }, config);
+    throw error;
+  }
 }
 
 function createProjectionSmokeTurnRequest(
@@ -273,7 +301,6 @@ function createProjectionSmokeTurnRequest(
 }
 
 async function callBranch(options: {
-  extensionPath: string;
   profile: ModelProfile;
   target: SmokeTarget;
   branch: BranchReport["branch"];
@@ -315,12 +342,15 @@ async function callBranch(options: {
   };
 }
 
-function constrainProfile(profile: ModelProfile): ModelProfile {
-  const maxOutputTokens = getPositiveIntegerEnv(
+function constrainProfile(
+  profile: ModelProfile,
+  config: SmokeConfig,
+): ModelProfile {
+  const maxOutputTokens = config.maxOutputTokens ?? getPositiveIntegerEnv(
     "NAV_RUNTIME_PROJECTION_SMOKE_MAX_OUTPUT_TOKENS",
     1_024,
   );
-  const timeoutMs = getPositiveIntegerEnv(
+  const timeoutMs = config.timeoutMs ?? getPositiveIntegerEnv(
     "NAV_RUNTIME_PROJECTION_SMOKE_TIMEOUT_MS",
     120_000,
   );
@@ -337,10 +367,26 @@ function parseTargets(value: string): SmokeTarget[] {
     .map((entry) => {
       const [provider, model] = entry.split(":");
       assert.ok(provider && model, `Invalid target '${entry}'. Use provider:model.`);
-      return { provider, model };
+      return normalizeTarget({ provider, model });
     });
   assert.ok(targets.length, "At least one target is required.");
   return targets;
+}
+
+function normalizeTarget(target: { provider: string; model: string }): SmokeTarget {
+  const provider = target.provider.toLowerCase();
+  if (provider === "zai" || provider === "z.ai" || provider === "glm") {
+    return {
+      requestedProvider: target.provider,
+      provider: "openai",
+      model: target.model,
+    };
+  }
+  return {
+    requestedProvider: target.provider,
+    provider: target.provider,
+    model: target.model,
+  };
 }
 
 function assertCompleteUsage(
@@ -371,6 +417,78 @@ function getPositiveIntegerEnv(name: string, fallback: number): number {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+function getBooleanEnv(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined) {
+    return fallback;
+  }
+  return /^(1|true|yes)$/i.test(raw);
+}
+
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+async function writeReport(
+  extensionPath: string,
+  checkedAt: string,
+  report: Record<string, unknown>,
+  config?: SmokeConfig,
+): Promise<string> {
+  const explicitPath = config?.reportPath ??
+    process.env.NAV_RUNTIME_PROJECTION_SMOKE_REPORT_PATH;
+  const reportPath = explicitPath ?? path.join(
+    extensionPath,
+    "artifacts",
+    "agent-runtime-projection-smoke",
+    `${config?.runId ??
+      process.env.NAV_RUNTIME_PROJECTION_SMOKE_RUN_ID ??
+      checkedAt.replace(/[:.]/g, "-")}.json`,
+  );
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+  return reportPath;
+}
+
+async function readSmokeConfig(): Promise<SmokeConfig> {
+  const explicitPath = process.env.NAV_RUNTIME_PROJECTION_SMOKE_CONFIG_PATH;
+  const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const candidates = [
+    explicitPath,
+    workspacePath
+      ? path.join(workspacePath, "projection-smoke-config.json")
+      : undefined,
+  ].filter((candidate): candidate is string => Boolean(candidate));
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(await fs.readFile(candidate, "utf8")) as SmokeConfig;
+      if (parsed.schemaVersion !== undefined) {
+        assert.strictEqual(parsed.schemaVersion, 1);
+      }
+      return parsed;
+    } catch (error) {
+      if (candidate === explicitPath) {
+        throw error;
+      }
+    }
+  }
+  return {};
+}
+
+function sanitizeError(error: unknown): Record<string, unknown> {
+  const failure = error as Error & {
+    category?: string;
+    provider?: string;
+    model?: string;
+    statusCode?: number;
+  };
+  return {
+    name: failure?.name,
+    message: failure?.message ?? String(error),
+    category: failure?.category,
+    provider: failure?.provider,
+    model: failure?.model,
+    statusCode: failure?.statusCode,
+  };
 }

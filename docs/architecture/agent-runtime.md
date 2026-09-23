@@ -81,7 +81,7 @@ Live acceptance for timeout, completion, continuation and undo is tracked in [th
 
 ## Decision/Checkpoint Integration Boundary
 
-Status: default-off experimental projection implemented; deterministic prompt-diff smoke passed; live provider smoke harness ready; production use pending.
+Status: default-off experimental projection implemented; deterministic prompt-diff and live provider smokes passed; production use still default-off.
 
 The NavBrain/DecisionState experiments proved a minimum evidence-lifetime slice, but that slice is not yet part of the production `AgentRuntime`. The first runtime integration must be a prompt/context boundary, not a new authority layer.
 
@@ -118,9 +118,11 @@ The first implementation accepts only a supplied sufficient/fresh checkpoint pro
 
 Native provider compatibility remains non-negotiable. Any retained native tool turn must still replay the assistant tool call, tool result and required `reasoning_content`; checkpoint projection may remove a consumed turn from active prompt replay only when doing so avoids constructing an incomplete native tool-history sequence.
 
-The first no-provider smoke now compares the effective request shape with and without projection for both `NativeAgentTurnDriver` and `JsonAgentTurnDriver`. In the same two-step state, projection removes only the consumed raw literal evidence, inserts checkpoint summary/provenance, preserves retained evidence, keeps ordinary tools available and reduces serialized prompt characters. The JSON path also exposes projection telemetry in the request payload. This proves the seam changes provider-bound prompt assembly deterministically; it does not measure live provider output, hidden reasoning or latency.
+The first no-provider smoke compares the effective request shape with and without projection for both `NativeAgentTurnDriver` and `JsonAgentTurnDriver`. In the same two-step state, projection removes only the consumed raw literal evidence, inserts checkpoint summary/provenance, preserves retained evidence, keeps ordinary tools available and reduces serialized prompt characters. The JSON path also exposes projection telemetry in the request payload. This proves the seam changes provider-bound prompt assembly deterministically.
 
-The bounded runtime/provider smoke harness is implemented as `agentRuntimeProjection.live.ts`, invoked by `npm run test:agent:projection-smoke -- --targets=provider:model`. It sends only synthetic AuthResult/LoginForm evidence through the existing Secret Storage bridge, compares raw and projected JSON-provider requests, requires visible provenance and usage, and writes only hashes plus usage/latency metrics under `artifacts/agent-runtime-projection-smoke/`. The harness is intentionally explicit and external-calling; production enablement remains blocked until an operator-approved run passes on the intended provider targets.
+The bounded runtime/provider smoke harness is implemented as `agentRuntimeProjection.live.ts`, invoked by `npm run test:agent:projection-smoke -- --targets=provider:model`. It sends only synthetic AuthResult/LoginForm evidence through the existing Secret Storage bridge, compares raw and projected JSON-provider requests, requires visible provenance and usage, and writes only hashes plus usage/latency metrics under `artifacts/agent-runtime-projection-smoke/`. The runner now follows the established live-runner pattern: it launches the Extension Host through the configured VS Code profile, writes a non-secret workspace manifest for target/report/budget settings, supports the documented `zai` alias for the OpenAI-compatible GLM profile and allows an explicitly requested unavailable profile only inside this operator-approved smoke.
+
+On 2026-09-23 the smoke passed on both configured cloud targets. DeepSeek `deepseek-v4-flash` used 2 calls and reduced provider input from 2,141 to 788 tokens (-63.2%) with request characters 8,333 -> 3,406 (-59.1%); output rose 126 -> 146 tokens and elapsed provider time fell 1,627 ms -> 1,225 ms. Z.AI/GLM via `zai:glm-5.3-flash` (mapped to provider `openai`) also used 2 calls and reduced provider input from 1,829 to 699 tokens (-61.8%) with the same request-character reduction; output rose 422 -> 631 tokens, reasoning rose 295 -> 464 tokens and elapsed provider time rose 5,939 ms -> 6,289 ms. This closes the live smoke gate for the default-off slice, but no production caller enables `contextProjection` automatically.
 
 Minimum deterministic gate before production enablement:
 
