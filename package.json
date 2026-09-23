@@ -585,7 +585,8 @@
     "test:navbrain:installed-smoke": "node scripts/test/run-navbrain-installed-smoke.mjs",
     "test:agent:e2e": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs",
     "test:agent:smoke": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-smoke.mjs",
-    "test:agent:e2e:cloud": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs"
+    "test:agent:e2e:cloud": "npm run compile-tests && npm run compile && vscode-test --config .vscode-test.agent-e2e.mjs",
+    "test:agent:projection-smoke": "npm run compile-tests && npm run compile && node scripts/test/run-agent-runtime-projection-smoke.mjs"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
