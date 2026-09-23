@@ -83,6 +83,9 @@ export interface NavBrainEvidenceRetentionComparison {
 }
 
 export type NavBrainEvidenceLifetimeBranch = "raw-replay" | "checkpoint";
+export type NavBrainEvidenceRecoveryToolMode =
+  | "auto"
+  | "disabled-when-sufficient";
 
 export interface NavBrainEvidenceLifetimeFollowUp {
   id: string;
@@ -113,6 +116,11 @@ export interface NavBrainEvidenceLifetimeBranchResult {
   repeatedRecoveryCount: number;
   invalidRecoveryCount: number;
   recoveryObservationChars: number;
+  recoveryToolAvailability: {
+    mode: NavBrainEvidenceRecoveryToolMode;
+    offeredProviderCalls: number;
+    disabledProviderCalls: number;
+  };
   recoveries: NavBrainEvidenceRecoveryRecord[];
   evaluation: NavBrainEvidenceLifetimeEvaluation;
 }
@@ -288,6 +296,7 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
   maxAcquisitionCalls?: number;
   maxCandidateReads?: number;
   maxBranchCalls?: number;
+  checkpointRecoveryToolMode?: NavBrainEvidenceRecoveryToolMode;
   recoveryController?: (
     request: NavBrainEvidenceRecoveryControlRequest,
   ) => NavBrainEvidenceRecoveryControlDecision;
@@ -373,6 +382,9 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
         recoveryController: branch === "checkpoint"
           ? options.recoveryController
           : undefined,
+        recoveryToolMode: branch === "checkpoint"
+          ? options.checkpointRecoveryToolMode ?? "auto"
+          : "auto",
         signal: options.signal,
       }),
     );
@@ -473,26 +485,45 @@ async function runLifetimeBranch(options: {
   recoveryController?: (
     request: NavBrainEvidenceRecoveryControlRequest,
   ) => NavBrainEvidenceRecoveryControlDecision;
+  recoveryToolMode?: NavBrainEvidenceRecoveryToolMode;
   signal?: AbortSignal;
 }): Promise<NavBrainEvidenceLifetimeBranchResult> {
   const startedAt = Date.now();
   const messages = options.messages.map((message) => ({ ...message }));
   const delivered = new Set<string>();
   const recoveries: NavBrainEvidenceRecoveryRecord[] = [];
+  const recoveryToolMode = options.recoveryToolMode ?? "auto";
+  let recoveryToolOfferedProviderCalls = 0;
+  let recoveryToolDisabledProviderCalls = 0;
   let providerCalls = 0;
   let messageChars = 0;
   let terminalAnswerRejections = 0;
   while (providerCalls < options.maxProviderCalls) {
     providerCalls += 1;
     messageChars += serializedMessageChars(messages);
+    const recoveryToolEnabled = shouldOfferRecoveryTool({
+      branch: options.branch,
+      recoveryController: options.recoveryController,
+      recoveryToolMode,
+      uncoveredIdentifiers: options.uncoveredIdentifiers,
+    });
+    if (recoveryToolEnabled) {
+      recoveryToolOfferedProviderCalls += 1;
+    } else {
+      recoveryToolDisabledProviderCalls += 1;
+    }
     let response;
     try {
       response = await options.provider.chat({
         messages,
         signal: options.signal,
-        tools: [EVIDENCE_RECOVERY_TOOL],
-        toolChoice: "auto",
-        parallelToolCalls: true,
+        ...(recoveryToolEnabled
+          ? {
+            tools: [EVIDENCE_RECOVERY_TOOL],
+            toolChoice: "auto" as const,
+            parallelToolCalls: true,
+          }
+          : {}),
         allowEmptyResponse: false,
         latencyPreference: "balanced",
       });
@@ -510,6 +541,9 @@ async function runLifetimeBranch(options: {
         messageChars,
         startedAt,
         recoveries,
+        recoveryToolMode,
+        recoveryToolOfferedProviderCalls,
+        recoveryToolDisabledProviderCalls,
         evaluation: emptyLifetimeEvaluation(options.followUp),
         terminalAnswerRejections,
       });
@@ -575,6 +609,9 @@ async function runLifetimeBranch(options: {
         messageChars,
         startedAt,
         recoveries,
+        recoveryToolMode,
+        recoveryToolOfferedProviderCalls,
+        recoveryToolDisabledProviderCalls,
         evaluation: evaluateLifetimeAnswer(
           answer,
           options.checkpoint,
@@ -596,6 +633,9 @@ async function runLifetimeBranch(options: {
         messageChars,
         startedAt,
         recoveries,
+        recoveryToolMode,
+        recoveryToolOfferedProviderCalls,
+        recoveryToolDisabledProviderCalls,
         evaluation: emptyLifetimeEvaluation(options.followUp),
         terminalAnswerRejections,
       });
@@ -607,9 +647,31 @@ async function runLifetimeBranch(options: {
     messageChars,
     startedAt,
     recoveries,
+    recoveryToolMode,
+    recoveryToolOfferedProviderCalls,
+    recoveryToolDisabledProviderCalls,
     evaluation: emptyLifetimeEvaluation(options.followUp),
     terminalAnswerRejections,
   });
+}
+
+function shouldOfferRecoveryTool(options: {
+  branch: NavBrainEvidenceLifetimeBranch;
+  recoveryController: ((
+    request: NavBrainEvidenceRecoveryControlRequest,
+  ) => NavBrainEvidenceRecoveryControlDecision) | undefined;
+  recoveryToolMode: NavBrainEvidenceRecoveryToolMode;
+  uncoveredIdentifiers: string[];
+}): boolean {
+  if (
+    options.branch === "checkpoint" &&
+    options.recoveryController &&
+    options.recoveryToolMode === "disabled-when-sufficient" &&
+    options.uncoveredIdentifiers.length === 0
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function evaluateLifetimeAnswer(
@@ -719,6 +781,9 @@ function buildLifetimeBranchResult(options: {
   messageChars: number;
   startedAt: number;
   recoveries: NavBrainEvidenceRecoveryRecord[];
+  recoveryToolMode: NavBrainEvidenceRecoveryToolMode;
+  recoveryToolOfferedProviderCalls: number;
+  recoveryToolDisabledProviderCalls: number;
   evaluation: NavBrainEvidenceLifetimeEvaluation;
   terminalAnswerRejections?: number;
 }): NavBrainEvidenceLifetimeBranchResult {
@@ -748,6 +813,11 @@ function buildLifetimeBranchResult(options: {
       (total, recovery) => total + recovery.observationChars,
       0,
     ),
+    recoveryToolAvailability: {
+      mode: options.recoveryToolMode,
+      offeredProviderCalls: options.recoveryToolOfferedProviderCalls,
+      disabledProviderCalls: options.recoveryToolDisabledProviderCalls,
+    },
     recoveries: options.recoveries,
     evaluation: options.evaluation,
   };

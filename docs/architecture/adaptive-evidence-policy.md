@@ -275,8 +275,9 @@ Implementation order:
 5. [x] verify that the recorded accepted answers retain frozen semantic, provenance and current-source evaluator coverage; fresh counterfactual quality remains part of the live gate;
 6. [x] add versioned provider cost profiles derived only from public telemetry;
 7. [x] implement and freeze the offline live-comparison protocol boundary;
-8. run a frozen DeepSeek/Z.AI adaptive comparison with input, output, reasoning, calls, latency, recoveries, rereads and correctness;
-9. authorize minimum AgentRuntime integration only if the policy passes.
+8. [x] run a frozen DeepSeek/Z.AI adaptive comparison with input, output, reasoning, calls, latency, recoveries, rereads and correctness;
+9. [ ] measure cognitive-cost control by pre-gating recovery tools away from already-sufficient checkpoint calls;
+10. authorize minimum AgentRuntime integration only if the policy and cognitive-cost gates pass.
 
 Required deterministic cases include sufficient/fresh denial, mandatory-gap allowance, over-broad narrowing, second-recovery rejection, stale-support revalidation, conflict-targeted recovery and exact-edit/verification literal need.
 
@@ -286,7 +287,21 @@ Required deterministic cases include sufficient/fresh denial, mandatory-gap allo
 
 The controller constructs schema-v3 input only from the public checkpoint and proposal: uncovered decision identifiers, current authorized checkpoint references, candidate source versions/content already acquired during phase one, retrieval size, budgets and the manifest-bound provider economic profile. Evaluator required paths, assertions and gold outcomes are loaded separately and never enter policy selection. A denied proposal receives a compact tool observation instructing the model to answer from the sufficient checkpoint; a narrowed proposal receives only the selected current source. If a model attempts a terminal answer while a public material identifier gap is still open, the runner rejects that terminal turn and requests the required recovery within the same frozen branch-call budget. All such turns are charged in the live result.
 
-Each prepared manifest freezes protocol/evaluator/checkpoint revisions `1/1/7`, provider/model identity, the schema-v3 profile payload and SHA-256, a public recovery estimate, source/fixture/runtime/context hashes, call/read caps and unchanged-workspace enforcement. DeepSeek and Z.AI use separate batches and profiles. Offline fixture validation and one no-call prepared manifest per target pass; no fresh provider result is claimed yet.
+DeepSeek then passed the frozen adaptive batch with 12/12 raw and checkpoint branches, 48 calls, 20.0% median acquisition ratio, -59.7% median follow-up input and -25.7% acquisition-inclusive input, with no recovery. Z.AI passed the revision-bound v12 batch with 12/12 raw and checkpoint branches, 49 calls, 13.3% median acquisition ratio, -66.7% median follow-up input and -29.9% acquisition-inclusive input. Its single recovery proposal was denied after sufficiency and remained correct, but still incurred a second checkpoint/recovery turn with high reasoning and latency. This closes Step 12 experimentally while preserving a distinct cognitive-cost problem.
+
+### Step 13 Cognitive-Cost Gate
+
+The next test-only gate moves one control point earlier. If a checkpoint branch has an adaptive controller, the public checkpoint is already sufficient and no uncovered identifiers remain, the harness can omit the recovery tool from the provider request instead of waiting for the model to request recovery and then denying it. This is exposed as `checkpointRecoveryToolMode: "disabled-when-sufficient"` and recorded per branch as `recoveryToolAvailability.offeredProviderCalls` and `disabledProviderCalls`.
+
+The deterministic boundary is intentionally narrow:
+
+- sufficient/fresh/no-gap checkpoint calls may hide recovery tools;
+- public material gaps still expose recovery tools;
+- the controller still owns `allow | narrow | deny` whenever a recovery proposal is possible;
+- raw replay and acquisition remain unchanged controls;
+- no production AgentRuntime path uses this until a fresh controlled live comparison preserves quality/provenance and reduces reasoning/output/latency.
+
+Two regressions cover the new boundary, and the complete suite passes 582 tests.
 
 ## Acceptance Conditions
 

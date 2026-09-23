@@ -843,6 +843,139 @@ suite("NavBrain evidence lifetime experiment", () => {
     );
   });
 
+  test("pre-gates recovery tools when an adaptive checkpoint is already sufficient", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const finalAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "requiresMfa is true only for the mfa-required AuthResult and false for rejected.",
+      evidence: phaseOneAnswer.evidence,
+      uncertainties: [],
+    };
+    const requests: AIChatRequest[] = [];
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "pre-gate-phase-one-read",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      { content: JSON.stringify(finalAnswer) },
+      { content: JSON.stringify(finalAnswer) },
+    ], requests);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      protocolVersion: NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL,
+      branchOrder: ["raw-replay", "checkpoint"],
+      checkpointRecoveryToolMode: "disabled-when-sufficient",
+      recoveryController: () => {
+        throw new Error("Recovery controller should not run for a pre-gated sufficient checkpoint.");
+      },
+      followUp: {
+        id: "requires-mfa-known-decision",
+        question:
+          "Decide when requiresMfa is true or false for the AuthResult variants.",
+        requiredPaths: [...prepared.requiredPaths],
+        answerAssertions: [{
+          id: "known-requires-mfa",
+          patterns: ["requiresMfa", "true", "mfa-required", "false"],
+        }],
+      },
+    });
+
+    assert.strictEqual(result.checkpointProjection.status, "completed");
+    assert.strictEqual(result.checkpointProjection.recoveryCalls, 0);
+    assert.deepStrictEqual(
+      result.checkpointProjection.recoveryToolAvailability,
+      {
+        mode: "disabled-when-sufficient",
+        offeredProviderCalls: 0,
+        disabledProviderCalls: 1,
+      },
+    );
+    assert.strictEqual(requests[3].tools, undefined);
+    assert.strictEqual(requests[3].toolChoice, undefined);
+    assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
+  });
+
+  test("keeps recovery tools available when a public checkpoint gap remains", async () => {
+    const prepared = prepareAuthCase(fixture);
+    const phaseOneAnswer = authAnswer(prepared);
+    const [servicePath] = prepared.requiredPaths;
+    const finalAnswer: NavBrainEvidenceAnswer = {
+      answer:
+        "requiresSecondFactor returns false for a rejected AuthResult because it returns result.requiresMfa and rejected has requiresMfa false.",
+      evidence: phaseOneAnswer.evidence,
+      uncertainties: [],
+    };
+    const requests: AIChatRequest[] = [];
+    const provider = sequenceProvider([
+      {
+        content: "",
+        toolCalls: [{
+          id: "gap-pre-gate-phase-one-read",
+          name: NAVBRAIN_EVIDENCE_TOOL_NAME,
+          input: { ranks: requiredRanks(prepared) },
+        }],
+      },
+      { content: JSON.stringify(phaseOneAnswer) },
+      {
+        content: "",
+        toolCalls: [{
+          id: "gap-still-offers-recovery",
+          name: NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME,
+          input: { paths: [servicePath] },
+        }],
+      },
+      { content: JSON.stringify(finalAnswer) },
+      { content: JSON.stringify(finalAnswer) },
+    ], requests);
+
+    const result = await runNavBrainEvidenceLifetimeFork({
+      provider,
+      prepared,
+      protocolVersion: NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL,
+      branchOrder: ["checkpoint", "raw-replay"],
+      checkpointRecoveryToolMode: "disabled-when-sufficient",
+      recoveryController: () => ({
+        disposition: "allow",
+        selectedPaths: [servicePath],
+        reasonCodes: ["mandatory_gap"],
+        profileId: "test-profile",
+        profileRevision: 1,
+      }),
+      followUp: {
+        id: "requires-second-factor-gap",
+        question:
+          "Decide whether requiresSecondFactor returns false for a rejected AuthResult.",
+        requiredPaths: [...prepared.requiredPaths],
+        requiredRecoveryPaths: [servicePath],
+        answerAssertions: [{
+          id: "decision",
+          patterns: ["requiresSecondFactor", "false", "rejected", "requiresMfa"],
+        }],
+      },
+    });
+
+    assert.strictEqual(requests[2].tools?.[0]?.name, NAVBRAIN_EVIDENCE_RECOVERY_TOOL_NAME);
+    assert.strictEqual(requests[2].toolChoice, "auto");
+    assert.strictEqual(result.checkpointProjection.recoveryCalls, 1);
+    assert.strictEqual(
+      result.checkpointProjection.recoveryToolAvailability.disabledProviderCalls,
+      0,
+    );
+    assert.strictEqual(
+      result.checkpointProjection.recoveryToolAvailability.offeredProviderCalls,
+      2,
+    );
+    assert.strictEqual(result.checkpointProjection.evaluation.passed, true);
+  });
+
   test("reserves a terminal decision call after two sequential recoveries", async () => {
     const prepared = prepareAuthCase(fixture);
     const phaseOneAnswer = authAnswer(prepared);
