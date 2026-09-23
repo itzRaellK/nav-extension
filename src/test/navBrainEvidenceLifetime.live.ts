@@ -34,6 +34,7 @@ import {
   NAVBRAIN_ADAPTIVE_EVIDENCE_PROTOCOL,
   NAVBRAIN_DENSE_SPARSE_MATRIX_PROTOCOL,
   NAVBRAIN_EVIDENCE_LIFETIME_PROTOCOL,
+  NavBrainEvidenceAcquisitionNotAcceptedError,
   NavBrainEvidenceLifetimeProtocol,
   NavBrainEvidenceLifetimeBranch,
   NavBrainEvidenceLifetimeFollowUp,
@@ -431,6 +432,13 @@ export async function run(): Promise<void> {
         providerTelemetry,
         transientRetry: retryAudit,
         usageByPhase: aggregateUsageByPhase(providerTelemetry),
+        acquisitionFailure: error instanceof
+            NavBrainEvidenceAcquisitionNotAcceptedError
+          ? {
+            run: error.phaseOneRun,
+            evaluation: error.phaseOneEvaluation,
+          }
+          : undefined,
         error: error instanceof Error ? error.message : String(error),
       }, null, 2));
       await appendIndex(parent, manifest, {

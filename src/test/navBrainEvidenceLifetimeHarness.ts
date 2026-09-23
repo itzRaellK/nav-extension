@@ -179,6 +179,16 @@ export interface NavBrainEvidenceLifetimeForkResult {
   providerCalls: number;
 }
 
+export class NavBrainEvidenceAcquisitionNotAcceptedError extends Error {
+  constructor(
+    readonly phaseOneRun: NavBrainEvidenceRunResult,
+    readonly phaseOneEvaluation: NavBrainEvidenceEvaluation,
+  ) {
+    super("Evidence lifetime v2 cannot fork before acquisition is accepted.");
+    this.name = "NavBrainEvidenceAcquisitionNotAcceptedError";
+  }
+}
+
 export function createNavBrainEvidenceCheckpoint(options: {
   prepared: PreparedNavBrainEvidenceCase;
   run: NavBrainEvidenceRunResult;
@@ -305,8 +315,9 @@ export async function runNavBrainEvidenceLifetimeFork(options: {
     phaseOneRun,
   );
   if (!phaseOneEvaluation.passed || !transientContinuation) {
-    throw new Error(
-      "Evidence lifetime v2 cannot fork before acquisition is accepted.",
+    throw new NavBrainEvidenceAcquisitionNotAcceptedError(
+      phaseOneRun,
+      phaseOneEvaluation,
     );
   }
 
