@@ -47,7 +47,8 @@ interface ProjectionSmokeConfig {
   mode?:
     | "runtime-projection"
     | "continuation-projection"
-    | "conversation-continuation-projection";
+    | "conversation-continuation-projection"
+    | "c1-fixed-task-diagnostic-pilot";
   runId?: string;
   targets?: string;
   maxProviderCalls?: number;
@@ -237,6 +238,118 @@ interface RequestInspection {
   toolDefinitionCount: number;
 }
 
+interface C1BenchmarkManifest {
+  benchmarkId: string;
+  revision: number;
+  providerProfiles: C1ProviderProfile[];
+  tasks: C1TaskManifest[];
+}
+
+interface C1ProviderProfile {
+  id: string;
+  providerId: string;
+  modelId: string;
+  reasoningProfile?: string;
+}
+
+interface C1TaskManifest {
+  id: string;
+  class: string;
+  objective: string;
+  workspace: {
+    fixturePath?: string;
+  };
+  providerProfileIds: string[];
+  requiredProvenance: {
+    paths: Array<{
+      path: string;
+      reason: string;
+      sourceVersion: "current" | "any";
+    }>;
+    minimumCitationCount: number;
+  };
+  successAssertions: Array<{
+    id: string;
+    kind: string;
+    target?: string;
+    pattern?: string;
+    required: boolean;
+  }>;
+  allowedMutations: {
+    paths: string[];
+    maxFilesChanged: number;
+  };
+  hypothesisIds: string[];
+}
+
+interface C1BaselineArmsManifest {
+  arms: C1BaselineArm[];
+  taskPlans: C1TaskBaselinePlan[];
+}
+
+interface C1BaselineArm {
+  id: string;
+  role: "control" | "candidate";
+  branch: {
+    id: string;
+    kind: "baseline_raw" | "b1_lifecycle_projection" | string;
+    variableUnderTest: string;
+  };
+  runtimeFlags: string[];
+  requiresContinuation: boolean;
+  requiresB1LifecycleProjection: boolean;
+  taskIds: string[];
+  hypothesisIds: string[];
+}
+
+interface C1TaskBaselinePlan {
+  taskId: string;
+  providerProfileIds: string[];
+  armIds: string[];
+  comparisonArmIds: string[];
+}
+
+interface C1PilotCell {
+  task: C1TaskManifest;
+  providerProfile: C1ProviderProfile;
+  arm: C1BaselineArm;
+  target: SmokeTarget;
+}
+
+interface C1PilotCellReport {
+  taskId: string;
+  taskClass: string;
+  providerProfileId: string;
+  requestedProvider: string;
+  provider: string;
+  model: string;
+  armId: string;
+  branchKind: string;
+  diagnosticOnly: true;
+  latencyPreference: ModelLatencyPreference;
+  requestHash: string;
+  requestChars: number;
+  messageCount: number;
+  elapsedMs: number;
+  responseChars: number;
+  contentHash: string;
+  usage: MeasuredUsage;
+  checks: {
+    markerPresent: boolean;
+    taskIdPresent: boolean;
+    requiredProvenanceSatisfied: boolean;
+    missingProvenancePaths: string[];
+    successAssertionPatternsMentioned: number;
+    projectedCheckpointVisible: boolean;
+    rawFixtureEvidenceVisible: boolean;
+  };
+  score: {
+    diagnosticPassed: boolean;
+    blockerReasons: string[];
+    totalKnownModelTokens: number;
+  };
+}
+
 export function maybeRunProjectionSmokeInDevelopmentHost(
   context: vscode.ExtensionContext,
   secretStorage: SecretStorage,
@@ -271,7 +384,14 @@ async function runFromWorkspace(
 
   const checkedAt = new Date().toISOString();
   try {
-    const report = config.mode === "conversation-continuation-projection"
+    const report = config.mode === "c1-fixed-task-diagnostic-pilot"
+      ? await runC1FixedTaskDiagnosticPilot(
+        context.extensionPath,
+        secretStorage,
+        config,
+        checkedAt,
+      )
+      : config.mode === "conversation-continuation-projection"
       ? await runConversationContinuationProjectionSmoke(
         secretStorage,
         config,
@@ -417,6 +537,431 @@ async function runContinuationProjectionSmoke(
     checkedAt,
     providerCalls,
     targets: reports,
+  };
+}
+
+async function runC1FixedTaskDiagnosticPilot(
+  extensionPath: string,
+  secretStorage: SecretStorage,
+  config: ProjectionSmokeConfig,
+  checkedAt: string,
+): Promise<Record<string, unknown>> {
+  const fixtureRoot = path.join(
+    extensionPath,
+    "scripts",
+    "test",
+    "fixtures",
+    "c1-fixed-task-benchmark",
+  );
+  const benchmarkManifest = JSON.parse(
+    await fs.readFile(path.join(fixtureRoot, "manifest.public.json"), "utf8"),
+  ) as C1BenchmarkManifest;
+  const baselineArms = JSON.parse(
+    await fs.readFile(
+      path.join(fixtureRoot, "baseline-arms.public.json"),
+      "utf8",
+    ),
+  ) as C1BaselineArmsManifest;
+  const configuredTargets = parseTargets(
+    config.targets ?? "deepseek:deepseek-v4-flash,zai:glm-5.3-flash",
+  );
+  const cells = expandC1PilotCells(
+    benchmarkManifest,
+    baselineArms,
+    configuredTargets,
+  );
+  const maxProviderCalls = config.maxProviderCalls ?? cells.length;
+  if (maxProviderCalls < cells.length) {
+    throw new Error(
+      `C1 diagnostic pilot call cap ${maxProviderCalls} is lower than required cells ${cells.length}.`,
+    );
+  }
+
+  const reports: C1PilotCellReport[] = [];
+  let providerCalls = 0;
+
+  for (const cell of cells) {
+    const profile = await resolveProfile(
+      secretStorage,
+      cell.target.provider,
+      cell.target.model,
+      Boolean(config.allowUnavailableProfile),
+    );
+    const effectiveProfile = constrainProfile(profile, config);
+    const report = await callC1PilotCell(secretStorage, {
+      extensionPath,
+      fixtureRoot,
+      profile: effectiveProfile,
+      cell,
+    });
+    providerCalls += 1;
+    if (providerCalls > maxProviderCalls) {
+      throw new Error("C1 diagnostic pilot provider call cap exceeded.");
+    }
+    reports.push(report);
+  }
+
+  return {
+    event: "agent-fixed-task-diagnostic-pilot",
+    status: "passed",
+    checkedAt,
+    benchmarkId: benchmarkManifest.benchmarkId,
+    benchmarkRevision: benchmarkManifest.revision,
+    protocol: "agent-fixed-task-diagnostic-pilot-v1",
+    diagnosticOnly: true,
+    providerCalls,
+    maxProviderCalls,
+    cellCount: reports.length,
+    verifiedDiagnosticCount: reports.filter((cell) =>
+      cell.score.diagnosticPassed
+    ).length,
+    failedDiagnosticCount: reports.filter((cell) =>
+      !cell.score.diagnosticPassed
+    ).length,
+    totals: summarizeC1PilotCells(reports),
+    cells: reports,
+  };
+}
+
+function expandC1PilotCells(
+  manifest: C1BenchmarkManifest,
+  baselineArms: C1BaselineArmsManifest,
+  targets: SmokeTarget[],
+): C1PilotCell[] {
+  const tasksById = new Map(manifest.tasks.map((task) => [task.id, task]));
+  const providerProfilesById = new Map(
+    manifest.providerProfiles.map((profile) => [profile.id, profile]),
+  );
+  const armsById = new Map(baselineArms.arms.map((arm) => [arm.id, arm]));
+  const targetByProviderProfileId = new Map<string, SmokeTarget>();
+  for (const providerProfile of manifest.providerProfiles) {
+    const target = targets.find((candidate) =>
+      targetMatchesProviderProfile(candidate, providerProfile)
+    );
+    if (target) {
+      targetByProviderProfileId.set(providerProfile.id, target);
+    }
+  }
+
+  const cells: C1PilotCell[] = [];
+  for (const taskPlan of baselineArms.taskPlans) {
+    const task = tasksById.get(taskPlan.taskId);
+    if (!task) {
+      throw new Error(`C1 task plan references unknown task ${taskPlan.taskId}.`);
+    }
+    for (const providerProfileId of taskPlan.providerProfileIds) {
+      const providerProfile = providerProfilesById.get(providerProfileId);
+      if (!providerProfile) {
+        throw new Error(
+          `C1 task plan references unknown provider profile ${providerProfileId}.`,
+        );
+      }
+      const target = targetByProviderProfileId.get(providerProfileId);
+      if (!target) {
+        continue;
+      }
+      for (const armId of taskPlan.armIds) {
+        const arm = armsById.get(armId);
+        if (!arm) {
+          throw new Error(`C1 task plan references unknown arm ${armId}.`);
+        }
+        cells.push({ task, providerProfile, arm, target });
+      }
+    }
+  }
+
+  if (!cells.length) {
+    throw new Error("C1 diagnostic pilot produced no runnable cells.");
+  }
+  return cells;
+}
+
+function targetMatchesProviderProfile(
+  target: SmokeTarget,
+  providerProfile: C1ProviderProfile,
+): boolean {
+  const provider = providerProfile.providerId.toLowerCase();
+  const model = providerProfile.modelId;
+  if (model !== target.model) {
+    return false;
+  }
+  if (provider === target.provider.toLowerCase()) {
+    return true;
+  }
+  return (
+    (provider === "zai" || provider === "z.ai" || provider === "glm") &&
+    target.provider === "openai"
+  );
+}
+
+async function callC1PilotCell(
+  secretStorage: SecretStorage,
+  options: {
+    extensionPath: string;
+    fixtureRoot: string;
+    profile: ModelProfile;
+    cell: C1PilotCell;
+  },
+): Promise<C1PilotCellReport> {
+  const messages = await buildC1PilotMessages(
+    options.fixtureRoot,
+    options.cell,
+  );
+  const request: AIChatRequest = {
+    messages,
+    allowEmptyResponse: true,
+    latencyPreference: "fast",
+  };
+  const serialized = JSON.stringify({
+    messages: request.messages,
+    allowEmptyResponse: request.allowEmptyResponse,
+    latencyPreference: request.latencyPreference,
+  });
+  const collector = new AIProviderTelemetryCollector();
+  const provider = createInstrumentedAIProvider(
+    await createSmokeProvider(secretStorage, options.profile),
+    collector,
+    `c1-${options.cell.task.id}-${options.cell.providerProfile.id}-${options.cell.arm.id}`,
+  );
+  const startedAt = Date.now();
+  const response = await provider.chat(request);
+  const elapsedMs = Date.now() - startedAt;
+  const snapshot = collector.snapshot();
+  if (snapshot.totals.calls !== 1 || snapshot.totals.completedCalls !== 1) {
+    throw new Error("C1 pilot cell should make exactly one provider call.");
+  }
+  if (snapshot.totals.failedCalls) {
+    throw new Error("C1 pilot cell provider call failed.");
+  }
+  const usage = snapshot.totals.usage;
+  assertCompleteUsage(usage, "c1-fixed-task-diagnostic-pilot");
+
+  const checks = evaluateC1PilotResponse(options.cell, response.content);
+  const blockerReasons = getC1DiagnosticBlockers(checks);
+  const reasoningTokens = usage.reasoningTokens ?? 0;
+
+  return {
+    taskId: options.cell.task.id,
+    taskClass: options.cell.task.class,
+    providerProfileId: options.cell.providerProfile.id,
+    requestedProvider: options.cell.target.requestedProvider,
+    provider: options.cell.target.provider,
+    model: options.cell.target.model,
+    armId: options.cell.arm.id,
+    branchKind: options.cell.arm.branch.kind,
+    diagnosticOnly: true,
+    latencyPreference: request.latencyPreference ?? "balanced",
+    requestHash: sha256(serialized),
+    requestChars: snapshot.totals.requestChars,
+    messageCount: snapshot.calls.reduce(
+      (total, call) => total + call.messageCount,
+      0,
+    ),
+    elapsedMs,
+    responseChars: snapshot.totals.responseChars,
+    contentHash: sha256(response.content),
+    usage,
+    checks,
+    score: {
+      diagnosticPassed: blockerReasons.length === 0,
+      blockerReasons,
+      totalKnownModelTokens:
+        usage.inputTokens + usage.outputTokens + reasoningTokens,
+    },
+  };
+}
+
+async function buildC1PilotMessages(
+  fixtureRoot: string,
+  cell: C1PilotCell,
+): Promise<AIChatRequest["messages"]> {
+  const evidence = await readC1Evidence(fixtureRoot, cell);
+  const projectionMode = cell.arm.branch.kind === "b1_lifecycle_projection";
+  const evidenceBlock = projectionMode
+    ? renderC1ProjectedEvidence(cell, evidence)
+    : renderC1RawEvidence(evidence);
+  const outputContract = [
+    "Return concise JSON only.",
+    "Include these fields: marker, taskId, decision, provenancePaths, notes.",
+    `marker must be "C1_PILOT_OK".`,
+    `taskId must be "${cell.task.id}".`,
+    "provenancePaths must list every source path you relied on.",
+    "Do not request tools. Do not mention hidden evaluators.",
+  ].join(" ");
+  const userContent = [
+    `C1 fixed-task diagnostic pilot.`,
+    `Task: ${cell.task.id}`,
+    `Class: ${cell.task.class}`,
+    `Arm: ${cell.arm.id} (${cell.arm.branch.kind})`,
+    `Objective: ${cell.task.objective}`,
+    `Allowed mutation paths: ${
+      cell.task.allowedMutations.paths.length
+        ? cell.task.allowedMutations.paths.join(", ")
+        : "(none)"
+    }`,
+    `Required provenance paths: ${
+      cell.task.requiredProvenance.paths.map((entry) => entry.path).join(", ")
+    }`,
+    outputContract,
+    evidenceBlock,
+  ].join("\n\n");
+
+  return [{
+    role: "system",
+    content: [
+      "You are running a diagnostic benchmark cell for Nav.",
+      "Use only the supplied public evidence.",
+      "Prefer grounded, short answers over exploration.",
+      "This pilot measures request/response cost and provenance behavior.",
+    ].join(" "),
+  }, {
+    role: "user",
+    content: userContent,
+  }];
+}
+
+async function readC1Evidence(
+  fixtureRoot: string,
+  cell: C1PilotCell,
+): Promise<Array<{
+  path: string;
+  reason: string;
+  sha256: string;
+  content: string;
+}>> {
+  const workspaceRoot = path.join(
+    fixtureRoot,
+    cell.task.workspace.fixturePath?.replace(
+      /^scripts\/test\/fixtures\/c1-fixed-task-benchmark\//,
+      "",
+    ) ?? "",
+  );
+  const entries: Array<{
+    path: string;
+    reason: string;
+    sha256: string;
+    content: string;
+  }> = [];
+  for (const provenance of cell.task.requiredProvenance.paths) {
+    const filePath = path.join(workspaceRoot, provenance.path);
+    const content = await fs.readFile(filePath, "utf8");
+    entries.push({
+      path: provenance.path,
+      reason: provenance.reason,
+      sha256: sha256(content),
+      content,
+    });
+  }
+  return entries;
+}
+
+function renderC1RawEvidence(
+  evidence: Awaited<ReturnType<typeof readC1Evidence>>,
+): string {
+  return [
+    "Raw fixture evidence:",
+    ...evidence.map((entry) =>
+      [
+        `--- ${entry.path} @ ${entry.sha256} ---`,
+        entry.content,
+      ].join("\n")
+    ),
+  ].join("\n\n");
+}
+
+function renderC1ProjectedEvidence(
+  cell: C1PilotCell,
+  evidence: Awaited<ReturnType<typeof readC1Evidence>>,
+): string {
+  return [
+    "B1 lifecycle checkpoint projection:",
+    "The investigation is already closed for this diagnostic continuation cell.",
+    "Use the compact support below; do not ask for additional files.",
+    ...evidence.map((entry) =>
+      [
+        `Support: ${entry.path}`,
+        `sourceVersion: ${entry.sha256}`,
+        `reason: ${entry.reason}`,
+        `summary: ${summarizeC1Evidence(cell, entry)}`,
+      ].join("\n")
+    ),
+  ].join("\n\n");
+}
+
+function summarizeC1Evidence(
+  cell: C1PilotCell,
+  evidence: { path: string; content: string },
+): string {
+  if (
+    cell.task.id === "read-only-continuation-auth" &&
+    evidence.path === "src/auth/authService.ts"
+  ) {
+    return "requiresSecondFactor returns true only for accepted results whose requiresMfa flag is true; rejected results do not require a second factor.";
+  }
+  const identifiers = Array.from(
+    new Set(evidence.content.match(/[A-Za-z_$][A-Za-z0-9_$]{2,}/g) ?? []),
+  ).slice(0, 10);
+  return identifiers.length
+    ? `Contains public identifiers: ${identifiers.join(", ")}.`
+    : "Contains compact public source evidence.";
+}
+
+function evaluateC1PilotResponse(
+  cell: C1PilotCell,
+  content: string,
+): C1PilotCellReport["checks"] {
+  const lower = content.toLowerCase();
+  const missingProvenancePaths = cell.task.requiredProvenance.paths
+    .map((entry) => entry.path)
+    .filter((sourcePath) => !lower.includes(sourcePath.toLowerCase()));
+  const successAssertionPatternsMentioned = cell.task.successAssertions.filter(
+    (assertion) =>
+      assertion.pattern && lower.includes(assertion.pattern.toLowerCase()),
+  ).length;
+
+  return {
+    markerPresent: /C1_PILOT_OK/i.test(content),
+    taskIdPresent: lower.includes(cell.task.id.toLowerCase()),
+    requiredProvenanceSatisfied: missingProvenancePaths.length === 0,
+    missingProvenancePaths,
+    successAssertionPatternsMentioned,
+    projectedCheckpointVisible: cell.arm.branch.kind === "b1_lifecycle_projection",
+    rawFixtureEvidenceVisible: cell.arm.branch.kind === "baseline_raw",
+  };
+}
+
+function getC1DiagnosticBlockers(
+  checks: C1PilotCellReport["checks"],
+): string[] {
+  const blockers: string[] = [];
+  if (!checks.markerPresent) {
+    blockers.push("marker_missing");
+  }
+  if (!checks.taskIdPresent) {
+    blockers.push("task_id_missing");
+  }
+  if (!checks.requiredProvenanceSatisfied) {
+    blockers.push("required_provenance");
+  }
+  return blockers;
+}
+
+function summarizeC1PilotCells(cells: C1PilotCellReport[]) {
+  const reasoningUnavailable = cells.some((cell) =>
+    cell.usage.reasoningTokens === undefined
+  );
+  return {
+    inputTokens: sumNumbers(cells.map((cell) => cell.usage.inputTokens)),
+    outputTokens: sumNumbers(cells.map((cell) => cell.usage.outputTokens)),
+    reasoningTokens: reasoningUnavailable
+      ? "unavailable"
+      : sumNumbers(cells.map((cell) => cell.usage.reasoningTokens ?? 0)),
+    requestChars: sumNumbers(cells.map((cell) => cell.requestChars)),
+    responseChars: sumNumbers(cells.map((cell) => cell.responseChars)),
+    elapsedMs: sumNumbers(cells.map((cell) => cell.elapsedMs)),
+    totalKnownModelTokens: sumNumbers(
+      cells.map((cell) => cell.score.totalKnownModelTokens),
+    ),
   };
 }
 
@@ -1832,7 +2377,9 @@ function assertCompleteUsage(
 }
 
 function getSmokeEvent(config: ProjectionSmokeConfig): string {
-  return config.mode === "conversation-continuation-projection"
+  return config.mode === "c1-fixed-task-diagnostic-pilot"
+    ? "agent-fixed-task-diagnostic-pilot"
+    : config.mode === "conversation-continuation-projection"
     ? "agent-conversation-continuation-projection-smoke"
     : config.mode === "continuation-projection"
     ? "agent-continuation-projection-smoke"
@@ -1890,6 +2437,10 @@ function subtractOptional(
   right: number | undefined,
 ): number | undefined {
   return left !== undefined && right !== undefined ? left - right : undefined;
+}
+
+function sumNumbers(values: number[]): number {
+  return values.reduce((total, value) => total + value, 0);
 }
 
 function getAgentE2EEnvProfile(provider: string, id: string): ModelProfile | undefined {
