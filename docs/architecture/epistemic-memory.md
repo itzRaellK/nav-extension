@@ -1,7 +1,7 @@
 # Epistemic Memory Architecture
 
-Status: accepted conceptual architecture; decision-state through recovery pre-gate and default-off runtime projection slice passed; production NavNeuron not implemented
-Updated: 2026-09-23
+Status: accepted conceptual architecture; decision-state through provider-aware runtime continuation projection passed; production NavNeuron not implemented
+Updated: 2026-09-24
 
 ## Purpose
 

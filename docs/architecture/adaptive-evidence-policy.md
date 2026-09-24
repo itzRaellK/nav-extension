@@ -1,7 +1,7 @@
 # Adaptive Evidence Policy
 
-Status: accepted experimental design; live adaptive and recovery-pre-gate batches complete; default-off AgentRuntime prompt-diff smoke passed
-Updated: 2026-09-23
+Status: accepted experimental design; live adaptive, recovery pre-gate, default-off runtime projection and provider-aware continuation economics gates complete
+Updated: 2026-09-24
 
 ## Purpose
 
@@ -11,7 +11,9 @@ The first policy is intentionally conservative. It prevents demonstrated waste b
 
 ## Current Implementation Slice
 
-The first deterministic slice now exists in [`navBrainAdaptiveEvidencePolicyHarness.ts`](../../src/test/navBrainAdaptiveEvidencePolicyHarness.ts). It remains test-only and composes the existing run-scoped `ActivationSession`; it does not alter Chat, Agent, Shadow, NavBrain search or provider transport.
+The first deterministic slice exists in [`navBrainAdaptiveEvidencePolicyHarness.ts`](../../src/test/navBrainAdaptiveEvidencePolicyHarness.ts). It remains test-only and composes the existing run-scoped `ActivationSession`; it does not alter Chat, Agent, Shadow, NavBrain search or provider transport.
+
+Subsequent gates carried the policy lesson into controlled runtime integration without making it a broad production default: recovery pre-gating, default-off AgentRuntime projection, bounded commit turns, continuation projection, deterministic admission/fallback and provider-aware economic fallback have all passed. Those runtime slices project confirmed evidence and can deny projection economically after epistemic admission, but they are still narrower than a production NavNeuron or a general adaptive representation policy for every task.
 
 `createNavBrainAdaptiveEvidencePolicyInput(...)` constructs and deeply freezes a schema-versioned DTO from public session state only. The current schema contains:
 

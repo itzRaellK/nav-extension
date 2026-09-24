@@ -1,7 +1,7 @@
 # Bounded Decision Turn
 
-Status: fast-effort cognitive-cost gate passed; production remains default-off
-Updated: 2026-09-23
+Status: fast-effort cognitive-cost gate passed; downstream runtime continuation and provider-aware economic gates passed; production remains controlled/default-off
+Updated: 2026-09-24
 
 ## Purpose
 
@@ -556,4 +556,4 @@ Interpretation:
 - artifacts still contain only hashes, usage and latency;
 - this is controlled runtime proof with synthetic checkpoint evidence, not production enablement for arbitrary user tasks.
 
-The next gate is real-task enablement policy: deciding which production caller may construct `contextProjection` from actual runtime evidence and under which safety/economics conditions.
+The downstream real-task enablement policy gate has now passed for the first narrow caller: conversation continuations may explicitly construct `contextProjection` from actual previous runtime evidence by path/sourceVersion, omit consumed raw literals, preserve ordinary tools and fall back to raw replay when admission fails. The later provider-aware economic gate also passed, adding `denied_economic` raw-replay fallback and `admitted_with_provider_preference` telemetry after epistemic admission. Broad/default production enablement remains intentionally off.

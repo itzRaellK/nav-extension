@@ -1,19 +1,45 @@
 # Auditoria técnica do estado atual da extensão Nav
 
-Data da auditoria: 2026-09-22
+Data da auditoria original: 2026-09-22
 
-Revisão auditada: `3d6fad6`; atualizada depois com os slices experimentais e a matriz dense × sparse executada sobre `a5a3de8`
+Atualização consolidada: 2026-09-24
+
+Revisão-base consolidada: `7768a08`; este documento também registra as alterações documentais posteriores deste snapshot.
 
 Fonte de verdade: checkout local, código, fixtures, testes e documentação ativa. Conversas anteriores não foram usadas como evidência.
 
 ## 1. Estado executivo atual
 
 - **Versão declarada:** `0.1.6` em `package.json:4`.
-- **Suíte atual:** **577 testes passando** no Extension Test Host.
-- **Validação executada:** a auditoria original passou `npm run preflight` e `npm run package` com 520 testes. Os incrementos posteriores de PromptProjection, DecisionCheckpoint, ActivationSession, Executive Controller, matriz sparse, política adaptativa determinística, replay controlado, perfis econômicos provider-aware e fronteira live adaptativa passaram novamente typecheck, lint, build e a suíte completa, agora com 577 testes. A resolução remota da versão do VS Code foi bloqueada por `EACCES`, e o runner utilizou a cópia local já instalada do VS Code 1.135.0. Isso não afetou a suíte.
+- **Suíte atual:** **603 testes passando** no Extension Test Host.
+- **Validação executada neste snapshot:** `npm test` passou em 2026-09-24 com pretest completo (`compile-tests`, `compile`, `check-types`, `lint`, `esbuild`) e **603 passing**. A resolução remota da versão do VS Code foi bloqueada por `EACCES`; o runner reutilizou a instalação local do VS Code `1.139.0`. Isso não afetou a suíte.
 - **VSIX/smoke mais recente confirmado:** o smoke completo de instalação/uso privado continua sendo o de `nav.nav@0.1.2`, com edição aprovada, verificação, ProjectMemory e undo exato (`docs/product/release-readiness.md:24-24`). Há um smoke instalado mais novo e específico do NavBrain em `nav.nav@0.1.6`, que confirmou reconciliação/eventos e embeddings locais 3 → 1 → 0 (`docs/architecture/context-pipeline.md:287-295`). Não há evidência no repositório de um novo smoke completo de edição/undo do checkout `0.1.6` atual.
-- **Trabalho ativo:** `DecisionState`, forced-gap, `RetentionLease`, WorkingSet por consumidores, PromptProjection mensurável, DecisionCheckpoint lifecycle-driven, ActivationSession run-scoped e Executive Controller mínimo passaram seus gates experimentais. A **matriz congelada dense × sparse** também foi concluída em DeepSeek e Z.AI, com 12/12 raw e 12/12 checkpoint em cada provider. A política adaptativa schema v3 possui contrato evaluator-free, seleção `allow | narrow | deny`, gate de segunda recovery, replay controlado `narrow | deny | deny` e perfis econômicos versionados que preservam evidência obrigatória.
-- **Próximo gate oficial:** preparar e executar os batches adaptativos congelados em DeepSeek e Z.AI, mantendo verdade, suficiência, provenance e freshness universais e medindo custo por decisão correta. A integração mínima no Agent permanece bloqueada até o gate adaptativo completo.
+- **Trabalho ativo/concluído neste bloco:** o plano `Decision, Attention And Lifetime` está fechado até o **passo 19**. `DecisionState`, forced-gap, `RetentionLease`, WorkingSet por consumidores, PromptProjection mensurável, DecisionCheckpoint lifecycle-driven, ActivationSession run-scoped, Executive Controller mínimo, política adaptativa, pre-gating de recovery, projeção default-off no AgentRuntime, `BoundedDecisionTurn`, branch bounded via `AgentRuntime.run()`, continuation projection, admissão/fallback determinística e gate econômico provider-aware passaram seus gates definidos.
+- **Estado de produção:** a extensão já possui integração real default-off para `contextProjection` em continuations, com admissão determinística e veto econômico opcional. Produção ampla/default continua desligada; não há `NavNeuronService` persistente ou integração completa do lifecycle epistemológico ao Agent geral.
+- **Próximo gate oficial:** **nenhum novo passo está definido neste documento**. O bloco 1–19 foi concluído; o próximo plano deve ser definido somente depois da análise deste snapshot consolidado.
+
+### Atualização consolidada 2026-09-24 — passos 14 a 19
+
+Depois da primeira auditoria, o foco saiu do harness isolado e entrou na fronteira real do AgentRuntime sem ainda ativar a arquitetura em produção ampla:
+
+1. **Step 14 — default-off `contextProjection` no runtime/provider smoke.** O smoke de Development Host passou com DeepSeek e Z.AI/GLM usando o caminho normal de profile/Secret Storage. Ele provou que o request efetivo pode omitir evidência literal consumida e manter provenance/checkpoint visível sem alterar tools, approvals, budgets, verification ou mutations.
+2. **Step 15 — `BoundedDecisionTurn`.** Um turno suficiente/fresh/gap-free passou a ser tratado como microtarefa de commit, não como investigação aberta. A versão final com `latencyPreference: "fast"` reduziu o imposto de reasoning/output/latência do GLM e melhorou DeepSeek no smoke.
+3. **Step 16 — branch `runtimeBoundedProjection`.** O caminho admitido passou por `AgentRuntime.run()`; ferramentas investigativas foram removidas antes da chamada provider e nenhuma tool executou. Isso confirmou a fronteira dura dentro do loop real.
+4. **Step 17 — primeiro caller real: continuation projection.** Continuations podem projetar evidência real anterior por `path/sourceVersion`, omitir literais crus consumidos e manter read tools disponíveis. O smoke de continuation reduziu input/latência em DeepSeek e reduziu input/output/reasoning/latência em Z.AI nessa fixture.
+5. **Step 18 — admissão/fallback determinística.** `enableContinuationContextProjection` exige continuation recuperável, checkpoint suficiente/fresh/gap-free, provenance versionada e consumed step indexes válidos. Falhas caem para raw replay com razão auditável. O smoke `conversation-continuation-projection-2026-09-24T12-08-02-695Z` passou em DeepSeek e Z.AI/GLM.
+6. **Step 19 — gate econômico provider-aware.** A decisão agora separa `denied_epistemic`, `denied_economic` e `admitted_with_provider_preference`. A política econômica roda somente depois da admissão epistemológica e só pode admitir, negar com fallback raw ou anotar preferência; não enfraquece suficiência, provenance, freshness, tools, approvals ou verification. O smoke `conversation-continuation-projection-2026-09-24T15-45-59-794Z` passou raw/projected/economic-denied em ambos providers.
+
+Resultados recentes principais:
+
+| Teste/gate | Resultado |
+| --- | --- |
+| Suíte local | `npm test` → **603 passing** |
+| Step 19 focused tests | `Agent task continuation projection policy` → 8/8 |
+| Step 19 live smoke | 6 provider calls; DeepSeek input raw/projected/economic-denied `3118 / 1881 / 3118`; Z.AI/GLM `2545 / 1753 / 2545` |
+| Repeated DeepSeek profile matrix | 10 reports por perfil; default e `thinking.type=disabled` estáveis com input `2700 -> 1466` |
+| Repeated GLM profile matrix | 10 reports por perfil; input `2256 -> 1303` em `low/high/max`, mas nenhum perfil justificou default global por tradeoffs de output/reasoning/latência |
+
+Conclusão do bloco: o Nav já provou, em gates controlados, a cadeia **representação compacta → checkpoint/lifetime → commit-turn limitado → caller real em continuation → admissão determinística → veto econômico provider-aware**. O que ainda não está feito é transformar isso em default amplo ou em `NavNeuron` de produção.
 
 ## 2. Arquitetura atual do Nav
 
@@ -167,6 +193,22 @@ Não são mantidos no checkpoint: locator original, source literal, request/resp
 
 Este checkpoint é **test-only e mecânico após uma decisão aceita**. Não é ainda o `DecisionCheckpoint` lifecycle-driven definitivo, nem está no AgentRuntime.
 
+### Política adaptativa, pre-gating e integração runtime default-off
+
+Depois do checkpoint/lifetime denso e da matriz sparse, o plano avançou para controle de aquisição e custo cognitivo:
+
+- **Política adaptativa schema v3:** entrada pública/evaluator-free, seleção `allow | narrow | deny`, perfis econômicos versionados e regra de que evidência obrigatória nunca pode ser vetada por economia. O replay controlado das três células negativas do Z.AI ficou em `narrow | deny | deny`.
+- **Dense × sparse:** a matriz sparse confirmou que seletividade aumenta a vantagem quando há 15 candidatos e apenas 1–3 fontes materiais. DeepSeek reduziu follow-up/end-to-end em **59,7%/25,4%**; Z.AI reduziu **65,8%/29,8%**. Isso separou retenção de seletividade.
+- **Step 13 Z.AI pre-gated:** recovery tools foram ocultadas em checkpoint suficiente; passou 12/12 em 48 calls, com **-75,0%** follow-up input e **-34,1%** acquisition-inclusive input.
+- **Step 14 default-off runtime projection:** provou no Extension Host que raw literal consumido pode sair do request real e ser substituído por checkpoint/provenance, sem esconder ordinary read tools.
+- **Step 15 BoundedDecisionTurn:** reduziu a chamada suficiente a um turno de commit, sem tools investigativas. Com `latencyPreference: "fast"`, GLM passou de projection `732/556/456/13.766s` para bounded `644/71/0/3.654s` em input/output/reasoning/latência; DeepSeek também melhorou.
+- **Step 16 runtime bounded:** a branch entrou em `AgentRuntime.run()` e confirmou que ferramentas foram filtradas antes do provider. DeepSeek usou `314` input / `92` output; Z.AI/GLM `312` input / `78` output / `0` reasoning.
+- **Step 17 continuation projection:** primeiro caller real, ainda default-off. Continuations projetam evidência anterior versionada e removem literal consumido mantendo tools. Smoke lower-level reduziu DeepSeek `2700 -> 1466` input e Z.AI/GLM `2256/531/330/15.261s -> 1303/238/83/9.660s`.
+- **Step 18 admission/fallback:** `AgentConversationRunner` só admite projection com checkpoint suficiente/fresh/gap-free, provenance versionada e consumed step indexes válidos; caso contrário cai para raw replay. Run `conversation-continuation-projection-2026-09-24T12-08-02-695Z` passou em ambos providers.
+- **Step 19 provider-aware economics:** após admissão epistemológica, uma policy econômica pode negar projection com raw replay ou anotar preferência. Run `conversation-continuation-projection-2026-09-24T15-45-59-794Z` passou raw/projected/economic-denied; DeepSeek input `3118 / 1881 / 3118`, Z.AI/GLM `2545 / 1753 / 2545`.
+
+Arquiteturalmente, isso muda o estado do projeto: a política já controla evidência e fallback no runtime real de continuation, mas ainda não define default amplo nem implementa NavNeuron completo.
+
 ## 6. DecisionState / primeiro núcleo epistemológico
 
 | Elemento | Classificação atual | Evidência/limite |
@@ -181,10 +223,10 @@ Este checkpoint é **test-only e mecânico após uma decisão aceita**. Não é 
 | `SufficiencyAssessment` | **IMPLEMENTADO NO HARNESS** | Avaliação determinística em `src/test/navBrainDecisionStateHarness.ts:655-722`. |
 | `ClosureAssessment` | **IMPLEMENTADO NO HARNESS** | Separada de suficiência; execution/verification/outcome em `src/test/navBrainDecisionStateHarness.ts:725-755`. |
 | `RetentionLease` | **IMPLEMENTADO NO HARNESS** | Registry/reducer em `src/test/navBrainRetentionLeaseHarness.ts:6-78`, release em closure em `src/test/navBrainRetentionLeaseHarness.ts:122-166`. |
-| `DecisionCheckpoint` | **IMPLEMENTADO NO HARNESS** | O precursor schema 3 permanece congelado no benchmark; o novo checkpoint lifecycle-driven nasce somente em `closed`, é deep-frozen e separa histórico de freshness corrente em `src/test/navBrainDecisionCheckpointHarness.ts`. |
+| `DecisionCheckpoint` | **IMPLEMENTADO NO HARNESS; projeção runtime default-off parcial** | O checkpoint lifecycle-driven nasce somente em `closed`, é deep-frozen e separa histórico de freshness corrente em `src/test/navBrainDecisionCheckpointHarness.ts`. O AgentRuntime possui uma forma de `AgentRuntimeDecisionCheckpointProjection` fornecida por callers controlados, mas ainda não emite checkpoints lifecycle-driven de produção. |
 | `ActivationSession` | **IMPLEMENTADO NO HARNESS** | Coordena decisões, grafo mínimo derivado, leases, WorkingSet, projeções, checkpoints, budgets, invalidação e teardown efêmero em `src/test/navBrainActivationSessionHarness.ts`; não está no AgentRuntime. |
 | WorkingSet por consumidores | **IMPLEMENTADO NO HARNESS** | View derivada de leases em `src/test/navBrainWorkingSetHarness.ts:11-97`; não é o `AgentWorkingSet` operacional de produção. |
-| `PromptProjection` | **IMPLEMENTADO NO HARNESS** | Seleção por consumidor, fechamento de provenance, representações compacta/recovery/literal, freshness, hard budget, exclusões e contagem unique/replayed em `src/test/navBrainPromptProjectionHarness.ts`. Não está no AgentRuntime. |
+| `PromptProjection` | **IMPLEMENTADO NO HARNESS; slice runtime default-off implementado** | O harness mede seleção por consumidor, provenance, representações compacta/recovery/literal, freshness, hard budget, exclusões e contagem unique/replayed em `src/test/navBrainPromptProjectionHarness.ts`. No runtime real existe uma fatia default-off de `contextProjection` para evidência confirmada e continuation projection com admissão/fallback/economia; ela não é ainda o WorkingSet/PromptProjection completo orientado por decisões. |
 | Executive Controller | **IMPLEMENTADO NO HARNESS** | Política pura e auditável em `src/test/navBrainExecutiveControllerHarness.ts`; escolhe categoria, next step e razões a partir de suficiência, blockers, budgets, risco, permissões e evidência corrente, sem executar ou mutar estado. |
 | NavNeuron | **SOMENTE CONTRATO/DOCUMENTAÇÃO** | Não há `NavNeuronService` nem equivalente em `src`; partes experimentais são embriões, não integração. |
 
@@ -312,7 +354,7 @@ Hoje somente o harness de WorkingSet mede explicitamente as três primeiras cama
 
 Normativamente, NavNeuron é o futuro limite de ativação, relações mínimas, provenance, validade e lifetime dentro do subsistema conceitual NavBrain. Não é oracle, executor, ferramenta, permission manager nem truth engine (`docs/architecture/epistemic-memory.md:32-47`).
 
-Embriões experimentais confirmados:
+Embriões experimentais e slices runtime confirmados:
 
 - versioned Observations/References;
 - derived Claims/DecisionSupport;
@@ -320,21 +362,24 @@ Embriões experimentais confirmados:
 - DecisionState e gaps;
 - consumer-driven RetentionLease;
 - WorkingSet derivado;
-- checkpoint e recovery versionada específicos do lifetime harness.
+- checkpoint e recovery versionada específicos do lifetime harness;
+- `contextProjection` default-off em `AgentRuntime`;
+- `BoundedDecisionTurn` commit-only default-off;
+- continuation projection com admissão determinística e gate econômico provider-aware.
 
 Ainda não existem:
 
 - `NavNeuronService` ou componente equivalente de produção;
-- `ActivationSession` implementada;
+- `ActivationSession` de produção;
 - EpistemicGraph persistente;
 - associação multi-hop;
 - relações AST/LSP estruturais;
 - saliência dinâmica geral;
 - memória procedural;
-- Executive Controller formal;
-- integração do lifecycle epistemológico ao AgentRuntime.
+- Executive Controller formal em produção;
+- integração completa do lifecycle epistemológico ao AgentRuntime.
 
-Assim, NavNeuron hoje é arquitetura aceita + mecanismos test-only separados. `DecisionState` organiza a necessidade; Observation registra aquisição versionada; DecisionSupport/Claim interpreta; validity bloqueia support stale; leases governam lifetime; provenance permite auditoria/recovery. Essa cadeia já é coerente no harness, mas não forma ainda um serviço integrado.
+Assim, NavNeuron hoje é arquitetura aceita + mecanismos test-only separados + slices default-off no runtime para projeção/commit/continuation. `DecisionState` organiza a necessidade; Observation registra aquisição versionada; DecisionSupport/Claim interpreta; validity bloqueia support stale; leases governam lifetime; provenance permite auditoria/recovery. Essa cadeia já é coerente no harness, e partes dela já foram provadas na fronteira real de prompt do AgentRuntime, mas ainda não formam um serviço integrado.
 
 ## 11. Subtasks e orquestração
 
@@ -393,7 +438,7 @@ Embeddings do NavBrain atualmente são apenas Ollama. OpenAI-compatible/NVIDIA n
 
 | Camada | Implementação atual | O que comprova / não comprova |
 | --- | --- | --- |
-| Unitários/determinísticos | `src/test/**/*.test.ts`; 520 passando | Regras, reducers, policies, parsers, stores, tools, reconciliação, harnesses. Não comprova comportamento estocástico live. |
+| Unitários/determinísticos | `src/test/**/*.test.ts`; 603 passando no Extension Test Host | Regras, reducers, policies, parsers, stores, tools, reconciliação, harnesses e gates runtime default-off. Não comprova comportamento estocástico live além dos smokes separados. |
 | Extension Host integration | `npm test` via `.vscode-test.mjs`, somente `out/test/**/*.test.js` | Ativação, VS Code APIs, filesystem/storage e integração local. Não inclui `.live`, `.e2e` ou `.smoke`. |
 | Harnesses experimentais | acquisition, lifetime, DecisionState, forced-gap, leases, WorkingSet | Isola hipóteses e contratos; alguns são deterministicamente simulados, sem alterar produção. |
 | Paid/live evals | entry points `.live.ts` + manifests/batch runner | Comportamento real de DeepSeek/Z.AI sob fixture, caps, usage e evaluator privado. Não rodam na suíte comum e exigem autorização/chave. |
@@ -414,6 +459,10 @@ Principais evals ativos/registrados:
 - PromptProjection sobre esse WorkingSet: seis regressões focadas passaram; caracteres totais, únicos, repetidos e deliberadamente excluídos são mensuráveis. A fronteira de checkpoint foi medida ao vivo na matriz dense × sparse, mas a PromptProjection genérica ainda não foi adotada no runtime.
 - DecisionCheckpoint lifecycle-driven: nove regressões focadas passaram; emissão ocorre somente na transição autoritativa para `closed`, o payload é imutável e uma avaliação separada bloqueia projeção stale/missing sem reescrever o passado.
 - dense × sparse: DeepSeek e Z.AI passaram 12/12 por branch. DeepSeek adquiriu mediana de 20,0% dos 15 candidatos e reduziu input de follow-up/end-to-end em 59,7%/25,4%; Z.AI adquiriu 13,3% e reduziu 65,8%/29,8%. A redução inicial de 73,1% é de caracteres serializados, não de tokens observados.
+- adaptive evidence policy schema v3: passou live gates em DeepSeek e Z.AI; Z.AI pre-gated passou 12/12 em 48 calls com recovery tool escondida quando checkpoint suficiente.
+- AgentRuntime `contextProjection`: smoke default-off passou no Extension Host com DeepSeek e Z.AI/GLM, medindo request/input/output/reasoning/latência sem armazenar prompts/credenciais.
+- `BoundedDecisionTurn`: passou com hard tool boundary, prompt compacto e fast-effort policy; reduziu custo cognitivo do GLM e melhorou DeepSeek no smoke.
+- continuation projection: lower-level smoke, real `AgentConversationRunner` smoke, repeated profile matrix e Step 19 economic-denied smoke passaram. Repeated profile matrix produziu 10 successful reports por perfil; DeepSeek estável em default/disabled/enabled thinking, GLM com input menor em low/high/max, mas sem default global por tradeoffs de output/reasoning/latência.
 
 ## 15. Release readiness
 
@@ -452,22 +501,22 @@ Somente divergências concretas encontradas:
 
 | Componente | Produção | Experimental | Documentado | Próximo gate |
 | --- | --- | --- | --- | --- |
-| AgentRuntime | Sim | Evals live | Sim | Integrar somente arquitetura epistemológica provada |
-| WorkingMemory | Sim, por budget/recência | Telemetria seletiva | Sim | Paridade com request efetivo e lifetime decisório |
+| AgentRuntime | Sim | `contextProjection`/continuation projection default-off, live smokes | Sim | Definir próximo bloco após análise deste snapshot |
+| WorkingMemory | Sim, por budget/recência | Telemetria seletiva + projection seam | Sim | Paridade com request efetivo e lifetime decisório amplo |
 | ContextCondenser | Sim | Selective-context evals | Sim | Métricas/reliability, sem gate imediato |
 | NavBrain | Sim | Discovery evals | Sim | Manter freshness; política adaptativa depois dos gates |
 | Locators | Não no fluxo | Sim, módulo + harness/live | Sim | Política adaptativa antes de adoção |
-| Evidence Lifetime | Não | Sim, dense e sparse passaram nos dois providers | Sim | Política adaptativa |
-| DecisionCheckpoint | Não | Sim, lifecycle-driven, composto e medido | Sim | Política adaptativa |
+| Evidence Lifetime | Parcial, via continuation projection default-off | Sim, dense/sparse/adaptive/runtime gates passaram | Sim | Sem próximo gate definido |
+| DecisionCheckpoint | Parcial, projection payload em runtime default-off | Sim, lifecycle-driven, composto e medido | Sim | Emissão lifecycle-driven em produção ainda futura |
 | DecisionState | Não | Sim, reducer completo | Sim | Já liberou leases/WorkingSet |
 | MaterialGap | Não | Sim | Sim | Generalização só após projeção/sessão |
 | SufficiencyAssessment | Não | Sim | Sim | Entrada do controller; medir na matriz |
-| RetentionLease | Não | Sim | Sim | Integrar somente depois dos gates seguintes |
-| WorkingSet por consumidores | Não | Sim | Sim | Alimenta PromptProjection experimental |
-| PromptProjection | Não | Sim, boundary mensurável e session-scoped | Sim | Política adaptativa |
-| ActivationSession | Não | Sim, run-scoped | Sim | Política adaptativa e integração mínima posterior |
-| NavNeuron | Não | Embriões separados | Sim | Integração mínima só no fim da sequência |
-| Executive Controller | Não | Sim, mínimo e auditável | Sim | Consumir a política adaptativa futura |
+| RetentionLease | Não | Sim | Sim | Integração futura dependente de novo plano |
+| WorkingSet por consumidores | Não | Sim | Sim | Integração futura dependente de novo plano |
+| PromptProjection | Parcial, runtime default-off/continuation | Sim, boundary mensurável e session-scoped | Sim | Não ampliar default antes de novo gate |
+| ActivationSession | Não | Sim, run-scoped | Sim | Integração futura dependente de novo plano |
+| NavNeuron | Não | Embriões + slices runtime default-off | Sim | Não existe serviço de produção; novo plano pendente |
+| Executive Controller | Parcial, economic/admission policy para continuation | Sim, mínimo e auditável | Sim | Generalização futura dependente de novo plano |
 | ProjectMemory | Sim | Testes | Sim | Curadoria/evolução incremental |
 | Subtask orchestration | Sim, sequencial | E2Es/model diagnostics | Sim | Comparativos e evidence limits |
 | Verification | Sim | Live E2Es | Sim | Melhorar cobertura semântica/UX |
@@ -493,6 +542,10 @@ User/Webview
                          |            -> child AgentRuntime
                          |            -> SubtaskReceipt + SHA + verification
                          +-> Native/JSON driver -> Provider
+                         +-> default-off contextProjection for admitted continuations
+                         |     -> checkpoint/provenance projection
+                         |     -> consumed raw literal omission
+                         |     -> epistemic admission + optional economic fallback
                          +-> tool registry -> workspace/commands/tests/etc.
                          +-> recent-step Working Memory + compact old receipts
                          +-> verifier -> one correction -> reviewer
@@ -534,9 +587,9 @@ Literal/reasoning/tool transcript consumido
 
 ## 19. Próximo passo oficial
 
-- **Próximo passo:** recongelar os manifests após o gate determinístico de resposta terminal prematura e executar separadamente DeepSeek e Z.AI sob `navbrain-adaptive-evidence-v1` e a política schema v3.
-- **Gate:** repetir a comparação em DeepSeek/Z.AI sem regredir qualidade, provenance, freshness ou segurança. A telemetria deve incluir input, output/reasoning, chamadas, latência, recoveries, rereads e custo por decisão correta. O replay controlado anterior já produziu `narrow | deny | deny`, mas seus custos evitados são contrafactuais offline.
-- **Bloqueado até esse gate:** integração mínima do NavNeuron ao AgentRuntime.
+- **Próximo passo:** nenhum novo passo oficial está definido neste snapshot. O bloco `Decision, Attention And Lifetime` está concluído até o Step 19; o próximo plano deve ser definido depois da leitura deste documento consolidado.
+- **Gate recém-fechado:** Step 19, provider-aware economic admission/fallback para continuation projection. O gate passou com focused tests, smoke live raw/projected/economic-denied em DeepSeek e Z.AI/GLM, telemetry `denied_economic` e fallback raw sem enfraquecer suficiência, provenance, freshness, tools, approvals, verification ou mutation authority.
+- **Bloqueado até novo plano:** habilitação ampla/default de `contextProjection`, integração de lifecycle completo `DecisionState → ActivationSession → RetentionLease → PromptProjection` no Agent geral, criação de `NavNeuronService` de produção, associação multi-hop, grafo estrutural persistente e qualquer dependência nova de modelo/decisor externo.
 
 ## Registro da auditoria
 
@@ -552,14 +605,17 @@ Arquivos principais consultados:
 - harnesses e testes da PromptProjection mensurável, DecisionCheckpoint lifecycle-driven, ActivationSession run-scoped e Executive Controller mínimo;
 - fixtures pública/privada e scripts de preparação/batch do forced-gap.
 
-Comandos executados:
+Comandos executados pela auditoria original e pela atualização consolidada:
 
 - inspeções locais com `rg`, `rg --files`, `Get-Content`, `Get-ChildItem`, `git status`, `git log` e `git rev-parse`;
 - `npm run preflight`;
 - `npm run package`;
 - `git diff --check` após a escrita deste relatório (exit 0 para o diff rastreado);
 - `git diff --no-index --check -- /dev/null docs/arquitetura-details.md` para o arquivo novo: nenhuma falha de whitespace foi apontada; o status 1 é o status normal de “há diferenças” contra arquivo vazio.
+- `npm test` em 2026-09-24: pretest completo e **603 passing**; resolução remota do VS Code bloqueada por `EACCES`, runner reutilizou a instalação local `1.139.0`.
 
-Workspace: **não permaneceu byte a byte inalterado**, porque este pedido autorizou preencher `docs/arquitetura-details.md`. Nenhum arquivo de código, configuração, fixture ou outro documento foi editado por esta auditoria. Antes da escrita, o checkout já apresentava `docs/details.md` removido e `docs/arquitetura-details.md` não rastreado/vazio; essa movimentação preexistente foi preservada. Nenhuma chamada de modelo ou provider pago foi executada. O runner tentou resolver a versão do VS Code pela rede, recebeu `EACCES` e usou a instalação local 1.135.0; não houve download.
+Workspace: **não permaneceu byte a byte inalterado**, porque este pedido autorizou atualizar a documentação. A auditoria original preencheu `docs/arquitetura-details.md`; a atualização consolidada de 2026-09-24 também ajustou os MDs ativos que apontavam para gates ou contagens antigas. Nenhum arquivo de código, configuração ou fixture foi editado por esta atualização documental. Nenhuma chamada de modelo ou provider pago foi executada nesta consolidação. O runner tentou resolver a versão do VS Code pela rede, recebeu `EACCES` e usou a instalação local `1.139.0`; não houve download.
 
-Atualização posterior autorizada: depois da auditoria somente leitura, o desenvolvimento prosseguiu com os slices experimentais de PromptProjection, DecisionCheckpoint, ActivationSession e Executive Controller, além do protocolo e das execuções da matriz sparse. A política adaptativa schema v3 agora possui input evaluator-free profundamente imutável, opções públicas de cobertura/custo, seleção determinística `allow | narrow | deny`, gate rigoroso de segunda recovery e perfis econômicos versionados que não podem vetar evidência obrigatória. O replay controlado das três células negativas do Z.AI continua em `narrow | deny | deny`; seus custos evitados permanecem contrafactuais offline. A fronteira `navbrain-adaptive-evidence-v1` também está implementada no runner experimental: aquisição/raw replay permanecem controles, e somente a entrega literal do checkpoint passa pelo controller. A primeira calibração DeepSeek preservou uma falha de provenance causada por resposta terminal sem recovery apesar de gap público; a calibração corrigida passou. O main seguinte expôs que o alias adaptativo não herdava o primeiro read obrigatório da matriz sparse; ambos os protocolos agora compartilham essa regra e uma regressão. Essas etapas alteraram somente harnesses/testes experimentais, fixtures/runners experimentais e a documentação. A suíte local passa 577 testes e nenhum fluxo de produção foi alterado.
+Atualização posterior autorizada: depois da auditoria somente leitura, o desenvolvimento prosseguiu com os slices experimentais de PromptProjection, DecisionCheckpoint, ActivationSession e Executive Controller, além do protocolo e das execuções da matriz sparse. A política adaptativa schema v3 agora possui input evaluator-free profundamente imutável, opções públicas de cobertura/custo, seleção determinística `allow | narrow | deny`, gate rigoroso de segunda recovery e perfis econômicos versionados que não podem vetar evidência obrigatória. O replay controlado das três células negativas do Z.AI continua em `narrow | deny | deny`; seus custos evitados permanecem contrafactuais offline. A fronteira `navbrain-adaptive-evidence-v1` também está implementada no runner experimental: aquisição/raw replay permanecem controles, e somente a entrega literal do checkpoint passa pelo controller. A primeira calibração DeepSeek preservou uma falha de provenance causada por resposta terminal sem recovery apesar de gap público; a calibração corrigida passou. O main seguinte expôs que o alias adaptativo não herdava o primeiro read obrigatório da matriz sparse; ambos os protocolos agora compartilham essa regra e uma regressão.
+
+Atualização consolidada 2026-09-24: os Steps 14–19 levaram uma parte controlada da arquitetura para a fronteira real do AgentRuntime sem ativação ampla. `contextProjection` default-off, `BoundedDecisionTurn`, runtime bounded branch, continuation projection, admission/fallback determinístico, profile matrix e provider-aware economic fallback passaram seus gates. A suíte local passa **603 testes**. O fluxo de produção amplo ainda não usa NavNeuron completo nem projection default; apenas callers explícitos e controlados podem usar a projeção experimental.

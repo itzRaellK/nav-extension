@@ -1,7 +1,7 @@
 # Decisions
 
 Status: active
-Updated: 2026-09-23
+Updated: 2026-09-24
 
 ## Purpose
 
@@ -610,7 +610,7 @@ Decision: move admission into `runAgentTaskWithContinuations`. Projection is adm
 
 Alternatives: relying on the caller to decide admission was rejected because every caller would need to reimplement provenance and fallback rules. Failing the task on projection errors was rejected because projection is an optimization and should not make a recoverable continuation less reliable. Hiding ordinary tools was rejected again because continuation is not necessarily a commit-only turn.
 
-Consequences: main and correction continuations now share the same admission/fallback policy while preserving tools, approvals, budgets, verification and mutation authority. `onContinuationProjectionDecision` reports `disabled | admitted | denied | error`, reason, projected paths, reference count, consumed step count and builder errors without storing prompt text. Deterministic coverage includes disabled default, valid admission, empty projection, builder error, invalid consumed step, admitted runner request shape and unversioned-evidence raw fallback. The full suite passes 600 tests. The next gate is a live real-conversation continuation smoke that traverses this policy; the existing provider continuation smoke remains valid for request economics but does not by itself exercise policy admission.
+Consequences: main and correction continuations now share the same admission/fallback policy while preserving tools, approvals, budgets, verification and mutation authority. `onContinuationProjectionDecision` reports `disabled | admitted | denied | error`, reason, projected paths, reference count, consumed step count and builder errors without storing prompt text. Deterministic coverage includes disabled default, valid admission, empty projection, builder error, invalid consumed step, admitted runner request shape and unversioned-evidence raw fallback. The original next gate was a live real-conversation continuation smoke; ADR-39 subsequently closed that gate, and ADR-40 added the provider-aware economic layer. The current full suite passes 603 tests.
 
 ### ADR-2026-09-24-39: Pass Real AgentConversationRunner Continuation Projection Gate
 
@@ -632,7 +632,7 @@ Decision: add provider-aware economics as a layer after the deterministic admiss
 
 Alternatives: changing GLM globally to `reasoning_effort=high` was rejected because repeated runs did not improve median latency. Letting economics run before freshness/provenance checks was rejected because cost cannot override truth or source validity. Making economic denial fail the continuation was rejected because projection is an optimization and raw replay remains the safe fallback.
 
-Consequences: deterministic tests now cover economic denial after successful epistemic admission, stale-checkpoint rejection before economics and admitted provider-preference telemetry. The real conversation smoke gained a third branch, `economicDeniedConversationContinuation`. Run `conversation-continuation-projection-2026-09-24T15-45-59-794Z` passed in 6 live calls. DeepSeek raw/projected/economic-denied input was `3118 / 1881 / 3118`; Z.AI/GLM was `2545 / 1753 / 2545`. The economic-denied branches reported `denied / economic_policy_denied / denied_economic`, rendered raw replay, exposed no checkpoint projection and did not add provider calls. This closes the Step 19 enablement gate: continuation projection can be controlled by epistemic admission plus provider-aware economics while preserving ordinary tools, approvals, verification and mutation authority.
+Consequences: deterministic tests now cover economic denial after successful epistemic admission, stale-checkpoint rejection before economics and admitted provider-preference telemetry. The real conversation smoke gained a third branch, `economicDeniedConversationContinuation`. Run `conversation-continuation-projection-2026-09-24T15-45-59-794Z` passed in 6 live calls. DeepSeek raw/projected/economic-denied input was `3118 / 1881 / 3118`; Z.AI/GLM was `2545 / 1753 / 2545`. The economic-denied branches reported `denied / economic_policy_denied / denied_economic`, rendered raw replay, exposed no checkpoint projection and did not add provider calls. The full local suite now passes 603 tests after the Step 19 additions. This closes the Step 19 enablement gate: continuation projection can be controlled by epistemic admission plus provider-aware economics while preserving ordinary tools, approvals, verification and mutation authority.
 
 ## Open Work
 
