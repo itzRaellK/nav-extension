@@ -612,6 +612,16 @@ Alternatives: relying on the caller to decide admission was rejected because eve
 
 Consequences: main and correction continuations now share the same admission/fallback policy while preserving tools, approvals, budgets, verification and mutation authority. `onContinuationProjectionDecision` reports `disabled | admitted | denied | error`, reason, projected paths, reference count, consumed step count and builder errors without storing prompt text. Deterministic coverage includes disabled default, valid admission, empty projection, builder error, invalid consumed step, admitted runner request shape and unversioned-evidence raw fallback. The full suite passes 600 tests. The next gate is a live real-conversation continuation smoke that traverses this policy; the existing provider continuation smoke remains valid for request economics but does not by itself exercise policy admission.
 
+### ADR-2026-09-24-39: Pass Real AgentConversationRunner Continuation Projection Gate
+
+Date: 2026-09-24. Status: accepted live gate; production enablement still default-off.
+
+Context: after deterministic admission and the lower-level provider smoke, the remaining Step 18 question was whether `AgentConversationRunner` itself could traverse the continuation projection policy and emit auditable projection telemetry through the real Development Host/Secret Storage path. The gate needed to exercise the caller wiring, not just direct `AgentRuntime` request construction.
+
+Decision: add a controlled conversation continuation smoke behind `npm run test:agent:conversation-continuation-projection-smoke`. The fixture scripts only the pre-continuation read decisions needed to force a recoverable `max_steps` stop, then delegates the continuation turn to the real provider. The projected branch enables `enableContinuationContextProjection`; the raw branch leaves it disabled. The smoke fails if projected continuation does not report `admitted`, if raw continuation admits projection, if consumed raw literals remain visible, if checkpoint projection is absent, if the read tool surface disappears, or if projected input tokens are not lower than raw.
+
+Consequences: run `conversation-continuation-projection-2026-09-24T12-08-02-695Z` passed on DeepSeek and Z.AI/GLM. DeepSeek reduced request chars/input/latency from `11,760/3,118/1.745s` to `8,234/1,881/1.030s`, with output unchanged at `31` tokens and one live provider call per branch. Z.AI/GLM reduced request chars/input from `11,329/2,545` to `8,120/1,752`, with output/reasoning increasing from `512/397` to `598/441` and latency essentially flat at `12.927s -> 12.856s`. Both projected branches recorded `admitted`, projected 8 references, hid the consumed raw literal sentinel and preserved the read tool surface. The gate closes Step 18 policy admission; it does not yet authorize default production enablement. Remaining work should focus on the next planned enablement/integration step and keep provider-specific reasoning/output cost visible.
+
 ## Open Work
 
 - Promote only durable decisions here.

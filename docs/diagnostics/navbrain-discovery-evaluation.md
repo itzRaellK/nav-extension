@@ -675,3 +675,18 @@ The next exploratory calibration varied provider reasoning controls on the same 
 | DeepSeek `thinking.type=enabled` | `continuation-projection-2026-09-24T11-53-54-968Z` | `2725 / 150 / 63 / 1.825s` | `1491 / 196 / 37 / 1.626s` | input/reasoning/latency down, output up |
 
 Two observations matter for later policy work. First, DeepSeek accepted `thinking.type=enabled` and then reported reasoning tokens; default and explicit disabled behaved nearly identically in this fixture and did not report reasoning tokens. Second, GLM `low` is not automatically cheapest end-to-end for this continuation prompt: it zeroed reasoning but produced a slower projected branch in this single run. `high` was the best GLM sample here, while `max` increased projected output and latency. These results should seed a repeated profile matrix before any provider-aware default is changed.
+
+### Real AgentConversationRunner continuation projection gate
+
+The next Step 18 gate moved from the lower-level continuation request smoke to a real `AgentConversationRunner` continuation path. The runner command was `npm run test:agent:conversation-continuation-projection-smoke -- --targets=deepseek:deepseek-v4-flash,zai:glm-5.3-flash --max-provider-calls=8 --max-output-tokens=1024 --timeout-ms=180000`. Run id `conversation-continuation-projection-2026-09-24T12-08-02-695Z` passed, with report artifact `artifacts/agent-conversation-continuation-projection-smoke/conversation-continuation-projection-2026-09-24T12-08-02-695Z.json`.
+
+This smoke intentionally scripts the pre-continuation read decisions to force a recoverable `max_steps` stop, then delegates the continuation decision to the real configured provider through the normal Development Host profile and Secret Storage. That isolates the admission policy without spending live calls to manufacture the prior state. It still traverses `AgentConversationRunner`, `runAgentTaskWithContinuations`, `buildAgentTaskContinuationContextProjection`, `onContinuationProjectionDecision`, working-memory projection and provider request construction.
+
+| Provider | Branch | Live calls | Scripted reads | Request chars | Input | Output | Reasoning | Latency | Projection telemetry |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| DeepSeek | raw | 1 | 28 | `11,760` | `3,118` | `31` | n/a | `1.745s` | `disabled / flag_disabled` |
+| DeepSeek | projected | 1 | 28 | `8,234` | `1,881` | `31` | n/a | `1.030s` | `admitted / admitted`, 8 refs |
+| Z.AI/GLM | raw | 1 | 20 | `11,329` | `2,545` | `512` | `397` | `12.927s` | `disabled / flag_disabled` |
+| Z.AI/GLM | projected | 1 | 20 | `8,120` | `1,752` | `598` | `441` | `12.856s` | `admitted / admitted`, 8 refs |
+
+Projected-vs-raw deltas were `-3,526` request chars and `-1,237` input tokens for DeepSeek, with output unchanged and latency down `715ms`; and `-3,209` request chars and `-793` input tokens for Z.AI/GLM, with output `+86`, reasoning `+44` and latency down `71ms`. Both projected branches hid the raw consumed literal sentinel, exposed checkpoint projection, preserved the read tool surface and recorded no extra live provider calls.

@@ -3,6 +3,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import * as vscode from "vscode";
 
+import { AgentConversationRunner } from "../agent/agentConversationRunner";
 import { AgentRuntime } from "../agent/agentRuntime";
 import { AgentToolRegistry } from "../agent/agentToolRegistry";
 import {
@@ -14,9 +15,11 @@ import {
 import {
   buildAgentTaskContinuationContextProjection,
   formatAgentTaskContinuationState,
+  AgentTaskContinuationProjectionDecision,
 } from "../agent/agentTaskController";
 import { buildAgentDecisionMessages } from "../agent/jsonAgentTurnDriver";
 import { createAgentTurnDriver } from "../agent/nativeAgentTurnDriver";
+import { ConversationPerformanceTrace } from "../performance/conversationPerformance";
 import { ModelProfile } from "../modelRegistry";
 import { ModelLatencyPreference } from "../modelRequestPolicy";
 import { SecretStorage } from "../secretStorage";
@@ -40,7 +43,10 @@ const CONFIG_FILE = ".nav-projection-smoke.json";
 
 interface ProjectionSmokeConfig {
   schemaVersion?: number;
-  mode?: "runtime-projection" | "continuation-projection";
+  mode?:
+    | "runtime-projection"
+    | "continuation-projection"
+    | "conversation-continuation-projection";
   runId?: string;
   targets?: string;
   maxProviderCalls?: number;
@@ -149,6 +155,60 @@ interface ContinuationTargetReport {
   };
 }
 
+interface ConversationContinuationDecisionReport {
+  attempt: number;
+  maxAttempts: number;
+  previousStatus: AgentRunResult["status"];
+  status: AgentTaskContinuationProjectionDecision["status"];
+  reason: AgentTaskContinuationProjectionDecision["reason"];
+  projectedReferenceCount: number;
+  consumedStepCount: number;
+  projectedPaths: string[];
+  errorMessage?: string;
+}
+
+interface ConversationContinuationBranchReport {
+  branch:
+    | "rawConversationContinuation"
+    | "projectedConversationContinuation";
+  requestHash: string;
+  requestChars: number;
+  messageCount: number;
+  liveProviderCalls: number;
+  scriptedDecisionCalls: number;
+  elapsedMs: number;
+  responseChars: number;
+  contentHash: string;
+  usage: MeasuredUsage;
+  runtimeMetrics: {
+    modelDecisions?: number;
+    toolCalls?: number;
+    maxSteps?: number;
+  };
+  decisionTelemetry: ConversationContinuationDecisionReport[];
+  requestInspection: {
+    rawLiteralVisible: boolean;
+    checkpointProjectionVisible: boolean;
+    toolSurfaceVisible: boolean;
+    toolDefinitionCount: number;
+  };
+}
+
+interface ConversationContinuationTargetReport {
+  requestedProvider: string;
+  provider: string;
+  model: string;
+  profile: TargetReport["profile"];
+  rawConversationContinuation: ConversationContinuationBranchReport;
+  projectedConversationContinuation: ConversationContinuationBranchReport;
+  deltas: {
+    projectedVsRaw: BranchDelta & {
+      liveProviderCalls: number;
+      responseChars: number;
+    };
+  };
+}
+
 interface RequestInspection {
   requestHash: string;
   rawLiteralVisible: boolean;
@@ -191,7 +251,13 @@ async function runFromWorkspace(
 
   const checkedAt = new Date().toISOString();
   try {
-    const report = config.mode === "continuation-projection"
+    const report = config.mode === "conversation-continuation-projection"
+      ? await runConversationContinuationProjectionSmoke(
+        secretStorage,
+        config,
+        checkedAt,
+      )
+      : config.mode === "continuation-projection"
       ? await runContinuationProjectionSmoke(secretStorage, config, checkedAt)
       : await runProjectionSmoke(secretStorage, config, checkedAt);
     await writeReport(context.extensionPath, checkedAt, report, config);
@@ -330,6 +396,154 @@ async function runContinuationProjectionSmoke(
     status: "passed",
     checkedAt,
     providerCalls,
+    targets: reports,
+  };
+}
+
+async function runConversationContinuationProjectionSmoke(
+  secretStorage: SecretStorage,
+  config: ProjectionSmokeConfig,
+  checkedAt: string,
+): Promise<Record<string, unknown>> {
+  const targets = parseTargets(config.targets ?? "deepseek:deepseek-v4-flash");
+  const callsPerTarget = 4;
+  const maxProviderCalls = config.maxProviderCalls ??
+    targets.length * callsPerTarget;
+  if (maxProviderCalls < targets.length * 2) {
+    throw new Error(
+      "Call cap is lower than the required raw+projected live continuation calls.",
+    );
+  }
+
+  const reports: ConversationContinuationTargetReport[] = [];
+  let liveProviderCalls = 0;
+
+  for (const target of targets) {
+    const profile = await resolveProfile(
+      secretStorage,
+      target.provider,
+      target.model,
+      Boolean(config.allowUnavailableProfile),
+    );
+    const effectiveProfile = constrainProfile(profile, config);
+
+    const rawConversationContinuation =
+      await callConversationContinuationBranch(secretStorage, {
+        profile: effectiveProfile,
+        target,
+        branch: "rawConversationContinuation",
+        projectionEnabled: false,
+      });
+    liveProviderCalls += rawConversationContinuation.liveProviderCalls;
+    if (liveProviderCalls > maxProviderCalls) {
+      throw new Error("Live provider call cap exceeded.");
+    }
+
+    const projectedConversationContinuation =
+      await callConversationContinuationBranch(secretStorage, {
+        profile: effectiveProfile,
+        target,
+        branch: "projectedConversationContinuation",
+        projectionEnabled: true,
+      });
+    liveProviderCalls += projectedConversationContinuation.liveProviderCalls;
+    if (liveProviderCalls > maxProviderCalls) {
+      throw new Error("Live provider call cap exceeded.");
+    }
+
+    if (!rawConversationContinuation.requestInspection.rawLiteralVisible) {
+      throw new Error(
+        `Raw AgentConversationRunner continuation did not expose the raw literal for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      projectedConversationContinuation.requestInspection.rawLiteralVisible
+    ) {
+      throw new Error(
+        `Projected AgentConversationRunner continuation still exposed the raw literal for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      !projectedConversationContinuation.requestInspection
+        .checkpointProjectionVisible
+    ) {
+      throw new Error(
+        `Projected AgentConversationRunner continuation did not expose checkpoint projection for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      !projectedConversationContinuation.requestInspection.toolSurfaceVisible
+    ) {
+      throw new Error(
+        `Projected AgentConversationRunner continuation did not preserve the read tool surface for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      !projectedConversationContinuation.decisionTelemetry.some((decision) =>
+        decision.status === "admitted" && decision.reason === "admitted"
+      )
+    ) {
+      throw new Error(
+        `Projected AgentConversationRunner continuation did not report admitted projection for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      rawConversationContinuation.decisionTelemetry.some((decision) =>
+        decision.status === "admitted"
+      )
+    ) {
+      throw new Error(
+        `Raw AgentConversationRunner continuation unexpectedly admitted projection for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      projectedConversationContinuation.requestChars >=
+        rawConversationContinuation.requestChars
+    ) {
+      throw new Error(
+        `Projected AgentConversationRunner continuation request should be smaller for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      projectedConversationContinuation.usage.inputTokens >=
+        rawConversationContinuation.usage.inputTokens
+    ) {
+      throw new Error(
+        `Projected AgentConversationRunner continuation input tokens should be smaller for ${target.provider}/${target.model}.`,
+      );
+    }
+
+    reports.push({
+      requestedProvider: target.requestedProvider,
+      provider: target.provider,
+      model: target.model,
+      profile: {
+        contextWindow: effectiveProfile.contextWindow,
+        maxTokens: effectiveProfile.maxTokens,
+        timeoutMs: effectiveProfile.timeoutMs,
+        requestOptionsOverrideKeys: config.requestOptionsOverride
+          ? Object.keys(config.requestOptionsOverride).sort()
+          : undefined,
+        requestOptionsOverrideHash: config.requestOptionsOverride
+          ? sha256(JSON.stringify(config.requestOptionsOverride))
+          : undefined,
+      },
+      rawConversationContinuation,
+      projectedConversationContinuation,
+      deltas: {
+        projectedVsRaw: calculateConversationContinuationDelta(
+          projectedConversationContinuation,
+          rawConversationContinuation,
+        ),
+      },
+    });
+  }
+
+  return {
+    event: "agent-conversation-continuation-projection-smoke",
+    status: "passed",
+    checkedAt,
+    liveProviderCalls,
     targets: reports,
   };
 }
@@ -947,6 +1161,244 @@ async function callContinuationBranch(
   };
 }
 
+async function callConversationContinuationBranch(
+  secretStorage: SecretStorage,
+  options: {
+    profile: ModelProfile;
+    target: SmokeTarget;
+    branch: ConversationContinuationBranchReport["branch"];
+    projectionEnabled: boolean;
+  },
+): Promise<ConversationContinuationBranchReport> {
+  const inspections: RequestInspection[] = [];
+  const collector = new AIProviderTelemetryCollector();
+  const liveProvider = createInstrumentedAIProvider(
+    createRequestInspectingProvider(
+      await createSmokeProvider(secretStorage, options.profile),
+      inspections,
+    ),
+    collector,
+    options.branch,
+  );
+  const scriptedProvider = createScriptedReadThenLiveProvider(
+    liveProvider,
+    getConversationContinuationScriptedReadCount(options.profile),
+  );
+  const reads: string[] = [];
+  const projectionDecisions: ConversationContinuationDecisionReport[] = [];
+  const startedAt = Date.now();
+  const result = await new AgentConversationRunner().run({
+    runId:
+      `conversation-continuation-projection-smoke-${options.target.provider}-${Date.now()}`,
+    goal: [
+      "Controlled AgentConversationRunner continuation projection smoke.",
+      "Return exactly one final JSON decision.",
+      "The final content must include CONVERSATION_CONTINUATION_SMOKE_OK, src/fixture-19.ts and sha-19.",
+      "Do not call tools during the continuation; answer from the Automatic continuation state.",
+    ].join(" "),
+    provider: scriptedProvider.provider,
+    tools: new AgentToolRegistry([
+      createConversationContinuationReadTool(
+        reads,
+        scriptedProvider.scriptedReadCount,
+      ),
+    ]),
+    modelContext:
+      "This is a read-only continuation projection smoke. Preserve path and sourceVersion provenance.",
+    recentMessages: [{
+      role: "user",
+      content:
+        "Continue from the versioned read evidence and produce the grounded continuation smoke result.",
+    }],
+    autonomy: "autoEdit",
+    signal: new AbortController().signal,
+    performanceTrace: new ConversationPerformanceTrace(
+      `conversation-continuation-projection-smoke-${options.branch}`,
+    ),
+    promptBudget: {
+      contextWindow: options.profile.contextWindow ?? 8_192,
+      maxOutputTokens: options.profile.maxTokens ?? 1_024,
+    },
+    verifierPolicy: {
+      includeGitDiff: false,
+      includeDiagnostics: false,
+      includePreview: false,
+      includeTests: false,
+    },
+    enableContinuationContextProjection: options.projectionEnabled,
+    onContinuationProjectionDecision: async (decision) => {
+      projectionDecisions.push({
+        attempt: decision.attempt,
+        maxAttempts: decision.maxAttempts,
+        previousStatus: decision.result.status,
+        status: decision.status,
+        reason: decision.reason,
+        projectedReferenceCount: decision.projectedReferenceCount,
+        consumedStepCount: decision.consumedStepCount,
+        projectedPaths: decision.projectedPaths,
+        errorMessage: decision.errorMessage,
+      });
+    },
+    onActivity: async () => undefined,
+    startActivity: async () => undefined,
+    finishActivity: async () => undefined,
+    requestApproval: async () => "approved",
+  });
+  const elapsedMs = Date.now() - startedAt;
+
+  if (result.status !== "completed") {
+    throw new Error(`${options.branch} did not complete: ${result.status}`);
+  }
+  requireMatch(result.responseContent, /CONVERSATION_CONTINUATION_SMOKE_OK/i);
+  requireMatch(result.responseContent, /src\/fixture-19\.ts/i);
+  requireMatch(result.responseContent, /sha-19/i);
+  if (result.metrics?.toolCalls !== scriptedProvider.scriptedReadCount) {
+    throw new Error(
+      `${options.branch} should execute only the scripted read tools before continuation.`,
+    );
+  }
+  if ((result.metrics?.modelDecisions ?? 0) <= scriptedProvider.scriptedReadCount) {
+    throw new Error(`${options.branch} did not reach a live continuation decision.`);
+  }
+  const expectedReads = Array.from(
+    { length: scriptedProvider.scriptedReadCount },
+    (_, index) => `src/fixture-${index}.ts`,
+  );
+  if (JSON.stringify(reads) !== JSON.stringify(expectedReads)) {
+    throw new Error(`${options.branch} did not read the expected scripted fixtures.`);
+  }
+
+  const snapshot = collector.snapshot();
+  if (snapshot.totals.calls < 1 || snapshot.totals.completedCalls < 1) {
+    throw new Error(`${options.branch} should make at least one live provider call.`);
+  }
+  if (snapshot.totals.failedCalls) {
+    throw new Error(`${options.branch} live provider call failed.`);
+  }
+  const usage = snapshot.totals.usage;
+  assertCompleteUsage(usage, options.branch);
+  const requestInspection = combineRequestInspections(inspections);
+
+  return {
+    branch: options.branch,
+    requestHash: sha256(inspections.map((entry) => entry.requestHash).join(":")),
+    requestChars: snapshot.totals.requestChars,
+    messageCount: snapshot.calls.reduce(
+      (total, call) => total + call.messageCount,
+      0,
+    ),
+    liveProviderCalls: snapshot.totals.calls,
+    scriptedDecisionCalls: scriptedProvider.getScriptedDecisionCalls(),
+    elapsedMs,
+    responseChars: result.responseContent.length,
+    contentHash: sha256(result.responseContent),
+    usage,
+    runtimeMetrics: {
+      modelDecisions: result.metrics?.modelDecisions,
+      toolCalls: result.metrics?.toolCalls,
+      maxSteps: result.metrics?.maxSteps,
+    },
+    decisionTelemetry: projectionDecisions,
+    requestInspection,
+  };
+}
+
+function createScriptedReadThenLiveProvider(
+  liveProvider: AIProvider,
+  scriptedReadCount: number,
+): {
+  provider: AIProvider;
+  scriptedReadCount: number;
+  getScriptedDecisionCalls(): number;
+} {
+  let scriptedDecisionCalls = 0;
+  return {
+    scriptedReadCount,
+    getScriptedDecisionCalls: () => scriptedDecisionCalls,
+    provider: {
+      capabilities: {
+        ...(liveProvider.capabilities ?? {}),
+        nativeTools: false,
+      },
+      supportsNativeTools: false,
+      chat: async (request) => {
+        if (scriptedDecisionCalls < scriptedReadCount) {
+          const index = scriptedDecisionCalls;
+          scriptedDecisionCalls += 1;
+          return {
+            content: JSON.stringify({
+              type: "tool",
+              name: "workspace.readFile",
+              input: { path: `src/fixture-${index}.ts` },
+            }),
+          };
+        }
+
+        return liveProvider.chat(request);
+      },
+    },
+  };
+}
+
+function getConversationContinuationScriptedReadCount(
+  profile: ModelProfile,
+): number {
+  const contextWindow = profile.contextWindow ?? 8_192;
+  if (contextWindow <= 8_192) {
+    return 20;
+  }
+  if (contextWindow <= 32_768) {
+    return 24;
+  }
+  return 28;
+}
+
+function createConversationContinuationReadTool(
+  reads: string[],
+  scriptedReadCount: number,
+): AgentTool {
+  return {
+    name: "workspace.readFile",
+    description:
+      "Read synthetic versioned fixture content for the real conversation continuation projection smoke.",
+    risk: "read",
+    approvalPolicy: "auto",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    execute: async (input) => {
+      const pathValue = typeof (input as { path?: unknown }).path === "string"
+        ? (input as { path: string }).path
+        : `src/fixture-${reads.length}.ts`;
+      reads.push(pathValue);
+      const match = /fixture-(\d+)\.ts$/.exec(pathValue);
+      const index = match ? Number(match[1]) : reads.length - 1;
+      const sourceVersion = `sha-${index}`;
+      const checkpointStartIndex = Math.max(0, scriptedReadCount - 8);
+      const marker = index >= checkpointStartIndex
+        ? `RAW_CONVERSATION_CONTINUATION_LITERAL_SHOULD_BE_OMITTED ${index}`
+        : `conversation continuation precursor evidence ${index}`;
+      return {
+        content: [
+          marker,
+          `export const fixture${index} = "${sourceVersion}";`,
+          `// synthetic AgentConversationRunner continuation evidence ${index}`,
+        ].join("\n").repeat(80),
+        metadata: {
+          path: pathValue,
+          sha256: sourceVersion,
+          range: "1-20",
+        },
+      };
+    },
+  };
+}
+
 function createContinuationReadTool(): AgentTool {
   return {
     name: "workspace.readFile",
@@ -987,7 +1439,9 @@ function createRequestInspectingProvider(
       inspections.push({
         requestHash: sha256(serialized),
         rawLiteralVisible:
-          /RAW_CONTINUATION_LITERAL_SHOULD_BE_OMITTED/.test(serialized),
+          /RAW_(?:CONVERSATION_)?CONTINUATION_LITERAL_SHOULD_BE_OMITTED/.test(
+            serialized,
+          ),
         checkpointProjectionVisible:
           /Experimental runtime checkpoint projection/.test(serialized) ||
           /checkpointProjection/.test(serialized),
@@ -1091,6 +1545,27 @@ function calculateContinuationDelta(
   };
 }
 
+function calculateConversationContinuationDelta(
+  left: ConversationContinuationBranchReport,
+  right: ConversationContinuationBranchReport,
+): BranchDelta & {
+  liveProviderCalls: number;
+  responseChars: number;
+} {
+  return {
+    requestChars: left.requestChars - right.requestChars,
+    inputTokens: left.usage.inputTokens - right.usage.inputTokens,
+    outputTokens: left.usage.outputTokens - right.usage.outputTokens,
+    reasoningTokens: subtractOptional(
+      left.usage.reasoningTokens,
+      right.usage.reasoningTokens,
+    ),
+    elapsedMs: left.elapsedMs - right.elapsedMs,
+    liveProviderCalls: left.liveProviderCalls - right.liveProviderCalls,
+    responseChars: left.responseChars - right.responseChars,
+  };
+}
+
 async function resolveProfile(
   secretStorage: SecretStorage,
   provider: string,
@@ -1190,7 +1665,9 @@ function assertCompleteUsage(
 }
 
 function getSmokeEvent(config: ProjectionSmokeConfig): string {
-  return config.mode === "continuation-projection"
+  return config.mode === "conversation-continuation-projection"
+    ? "agent-conversation-continuation-projection-smoke"
+    : config.mode === "continuation-projection"
     ? "agent-continuation-projection-smoke"
     : "agent-runtime-projection-smoke";
 }

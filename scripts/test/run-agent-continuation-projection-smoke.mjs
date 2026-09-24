@@ -6,13 +6,19 @@ import { fileURLToPath } from "node:url";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, "..", "..");
+const configFileName = ".nav-projection-smoke.json";
+
+const conversationRunner = booleanOption("--conversation-runner", false);
+const smokeEvent = conversationRunner
+  ? "agent-conversation-continuation-projection-smoke"
+  : "agent-continuation-projection-smoke";
 const artifactRoot = path.join(
   repository,
   "artifacts",
-  "agent-continuation-projection-smoke",
+  conversationRunner
+    ? "agent-conversation-continuation-projection-smoke"
+    : "agent-continuation-projection-smoke",
 );
-const configFileName = ".nav-projection-smoke.json";
-
 const targets = stringOption(
   "--targets",
   "deepseek:deepseek-v4-flash",
@@ -28,7 +34,7 @@ const allowUnavailableProfile = booleanOption(
   true,
 );
 const requestOptionsOverride = buildRequestOptionsOverride();
-const runId = `continuation-projection-${timestamp()}`;
+const runId = `${conversationRunner ? "conversation-continuation-projection" : "continuation-projection"}-${timestamp()}`;
 const workspace = path.join(artifactRoot, runId, "workspace");
 const configPath = path.join(workspace, configFileName);
 const reportPath = path.join(artifactRoot, `${runId}.json`);
@@ -38,7 +44,9 @@ await writeFile(
   configPath,
   `${JSON.stringify({
     schemaVersion: 1,
-    mode: "continuation-projection",
+    mode: conversationRunner
+      ? "conversation-continuation-projection"
+      : "continuation-projection",
     runId,
     targets,
     maxProviderCalls,
@@ -54,8 +62,9 @@ await writeFile(
 );
 
 console.log(JSON.stringify({
-  event: "agent-continuation-projection-smoke.ready",
+  event: `${smokeEvent}.ready`,
   runId,
+  conversationRunner,
   targets,
   maxProviderCalls,
   timeoutMs,
@@ -74,33 +83,17 @@ verifyCodeLauncher(codeLauncher);
 launchCode(codeLauncher);
 const report = await waitForReport(reportPath, timeoutMs + 60_000);
 console.log(JSON.stringify({
-  event: "agent-continuation-projection-smoke.finished",
+  event: `${smokeEvent}.finished`,
   runId,
   status: report.status,
-  providerCalls: report.providerCalls ?? "unavailable",
+  providerCalls: report.providerCalls ?? report.liveProviderCalls ??
+    "unavailable",
   reportPath,
-  targets: report.targets?.map((target) => ({
-    provider: target.provider,
-    model: target.model,
-    requestedProvider: target.requestedProvider,
-    projectedVsRawDelta: target.deltas?.projectedVsRaw,
-    raw: {
-      usage: target.rawContinuation?.usage,
-      requestChars: target.rawContinuation?.requestChars,
-      responseChars: target.rawContinuation?.responseChars,
-      elapsedMs: target.rawContinuation?.elapsedMs,
-      providerCalls: target.rawContinuation?.providerCalls,
-      requestInspection: target.rawContinuation?.requestInspection,
-    },
-    projected: {
-      usage: target.projectedContinuation?.usage,
-      requestChars: target.projectedContinuation?.requestChars,
-      responseChars: target.projectedContinuation?.responseChars,
-      elapsedMs: target.projectedContinuation?.elapsedMs,
-      providerCalls: target.projectedContinuation?.providerCalls,
-      requestInspection: target.projectedContinuation?.requestInspection,
-    },
-  })),
+  targets: report.targets?.map((target) =>
+    conversationRunner
+      ? summarizeConversationContinuationTarget(target)
+      : summarizeContinuationTarget(target)
+  ),
 }, null, 2));
 if (report.status !== "passed") {
   process.exitCode = 1;
@@ -174,6 +167,69 @@ function buildRequestOptionsOverride() {
     ...(thinkingType ? { thinking: { type: thinkingType } } : {}),
   };
   return Object.keys(merged).length ? merged : undefined;
+}
+
+function summarizeContinuationTarget(target) {
+  return {
+    provider: target.provider,
+    model: target.model,
+    requestedProvider: target.requestedProvider,
+    projectedVsRawDelta: target.deltas?.projectedVsRaw,
+    raw: {
+      usage: target.rawContinuation?.usage,
+      requestChars: target.rawContinuation?.requestChars,
+      responseChars: target.rawContinuation?.responseChars,
+      elapsedMs: target.rawContinuation?.elapsedMs,
+      providerCalls: target.rawContinuation?.providerCalls,
+      requestInspection: target.rawContinuation?.requestInspection,
+    },
+    projected: {
+      usage: target.projectedContinuation?.usage,
+      requestChars: target.projectedContinuation?.requestChars,
+      responseChars: target.projectedContinuation?.responseChars,
+      elapsedMs: target.projectedContinuation?.elapsedMs,
+      providerCalls: target.projectedContinuation?.providerCalls,
+      requestInspection: target.projectedContinuation?.requestInspection,
+    },
+  };
+}
+
+function summarizeConversationContinuationTarget(target) {
+  return {
+    provider: target.provider,
+    model: target.model,
+    requestedProvider: target.requestedProvider,
+    projectedVsRawDelta: target.deltas?.projectedVsRaw,
+    raw: {
+      usage: target.rawConversationContinuation?.usage,
+      requestChars: target.rawConversationContinuation?.requestChars,
+      responseChars: target.rawConversationContinuation?.responseChars,
+      elapsedMs: target.rawConversationContinuation?.elapsedMs,
+      liveProviderCalls:
+        target.rawConversationContinuation?.liveProviderCalls,
+      scriptedDecisionCalls:
+        target.rawConversationContinuation?.scriptedDecisionCalls,
+      decisionTelemetry:
+        target.rawConversationContinuation?.decisionTelemetry,
+      requestInspection:
+        target.rawConversationContinuation?.requestInspection,
+    },
+    projected: {
+      usage: target.projectedConversationContinuation?.usage,
+      requestChars: target.projectedConversationContinuation?.requestChars,
+      responseChars:
+        target.projectedConversationContinuation?.responseChars,
+      elapsedMs: target.projectedConversationContinuation?.elapsedMs,
+      liveProviderCalls:
+        target.projectedConversationContinuation?.liveProviderCalls,
+      scriptedDecisionCalls:
+        target.projectedConversationContinuation?.scriptedDecisionCalls,
+      decisionTelemetry:
+        target.projectedConversationContinuation?.decisionTelemetry,
+      requestInspection:
+        target.projectedConversationContinuation?.requestInspection,
+    },
+  };
 }
 
 async function resolveCodeLauncher() {
@@ -330,7 +386,7 @@ async function waitForReport(file, timeoutMs) {
     }
     if (Date.now() >= nextHeartbeat) {
       console.log(JSON.stringify({
-        event: "agent-continuation-projection-smoke.waiting",
+        event: `${smokeEvent}.waiting`,
         runId,
       }));
       nextHeartbeat = Date.now() + 15_000;
