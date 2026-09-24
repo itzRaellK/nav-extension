@@ -30,6 +30,44 @@ export interface AgentTaskContinuationPromptOptions
   contextProjection?: AgentRuntimeContextProjection;
 }
 
+export type AgentTaskContinuationProjectionStatus =
+  | "disabled"
+  | "admitted"
+  | "denied"
+  | "error";
+
+export type AgentTaskContinuationProjectionReason =
+  | "admitted"
+  | "flag_disabled"
+  | "not_recoverable"
+  | "missing_builder"
+  | "builder_error"
+  | "empty_projection"
+  | "projection_disabled"
+  | "missing_checkpoint"
+  | "checkpoint_not_sufficient"
+  | "checkpoint_not_fresh"
+  | "material_gaps_open"
+  | "missing_provenance"
+  | "invalid_provenance"
+  | "missing_consumed_steps"
+  | "invalid_consumed_steps";
+
+export interface AgentTaskContinuationProjectionDecision
+  extends AgentTaskContinuationEvent {
+  status: AgentTaskContinuationProjectionStatus;
+  reason: AgentTaskContinuationProjectionReason;
+  contextProjection?: AgentRuntimeContextProjection;
+  projectedReferenceCount: number;
+  consumedStepCount: number;
+  projectedPaths: string[];
+  errorMessage?: string;
+}
+
+export type AgentTaskContinuationContextProjectionBuilder = (
+  options: AgentTaskContinuationEvent,
+) => AgentRuntimeContextProjection | undefined;
+
 export interface AgentTaskControllerOptions {
   runtime: AgentRuntime;
   runRequest: AgentRunRequest;
@@ -42,9 +80,12 @@ export interface AgentTaskControllerOptions {
   buildContinuationContext(
     options: AgentTaskContinuationPromptOptions,
   ): string | undefined;
-  buildContinuationContextProjection?(
-    options: AgentTaskContinuationEvent,
-  ): AgentRuntimeContextProjection | undefined;
+  enableContinuationContextProjection?: boolean;
+  buildContinuationContextProjection?:
+    AgentTaskContinuationContextProjectionBuilder;
+  onContinuationProjectionDecision?(
+    decision: AgentTaskContinuationProjectionDecision,
+  ): void | Promise<void>;
   onContinuationStart?(
     event: AgentTaskContinuationEvent,
   ): void | Promise<void>;
@@ -71,9 +112,19 @@ export async function runAgentTaskWithContinuations(
       result,
     };
     await options.onContinuationStart?.(event);
-    const contextProjection = options.buildContinuationContextProjection?.(
+    const projectionDecision = resolveAgentTaskContinuationContextProjection(
       event,
+      {
+        enabled: options.enableContinuationContextProjection ??
+          Boolean(options.buildContinuationContextProjection),
+        buildContinuationContextProjection:
+          options.buildContinuationContextProjection,
+      },
     );
+    await options.onContinuationProjectionDecision?.(projectionDecision);
+    const contextProjection = projectionDecision.status === "admitted"
+      ? projectionDecision.contextProjection
+      : undefined;
 
     const continuation = await options.runtime.run({
       ...options.runRequest,
@@ -104,6 +155,63 @@ export async function runAgentTaskWithContinuations(
   return result;
 }
 
+export function resolveAgentTaskContinuationContextProjection(
+  event: AgentTaskContinuationEvent,
+  options: {
+    enabled?: boolean;
+    buildContinuationContextProjection?:
+      AgentTaskContinuationContextProjectionBuilder;
+  },
+): AgentTaskContinuationProjectionDecision {
+  const baseDecision = (
+    status: AgentTaskContinuationProjectionStatus,
+    reason: AgentTaskContinuationProjectionReason,
+    details: Partial<AgentTaskContinuationProjectionDecision> = {},
+  ): AgentTaskContinuationProjectionDecision => ({
+    ...event,
+    status,
+    reason,
+    projectedReferenceCount: 0,
+    consumedStepCount: 0,
+    projectedPaths: [],
+    ...details,
+  });
+
+  if (!options.enabled) {
+    return baseDecision("disabled", "flag_disabled");
+  }
+
+  if (!shouldContinueAgentTask(event.result)) {
+    return baseDecision("denied", "not_recoverable");
+  }
+
+  if (!options.buildContinuationContextProjection) {
+    return baseDecision("denied", "missing_builder");
+  }
+
+  let contextProjection: AgentRuntimeContextProjection | undefined;
+  try {
+    contextProjection = options.buildContinuationContextProjection(event);
+  } catch (error) {
+    return baseDecision("error", "builder_error", {
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  const admission = inspectContinuationContextProjection(
+    event.result,
+    contextProjection,
+  );
+  if (admission.reason) {
+    return baseDecision("denied", admission.reason, admission.details);
+  }
+
+  return baseDecision("admitted", "admitted", {
+    contextProjection,
+    ...admission.details,
+  });
+}
+
 export function shouldContinueAgentTask(result: AgentRunResult): boolean {
   if (result.status === "max_steps") {
     return true;
@@ -120,6 +228,111 @@ export function isRecoverableRuntimeFailureMessage(message: string): boolean {
   return /repeated identical tool-call guidance was ignored/i.test(message) ||
     /^ERR_BUDGET_EXCEEDED: Runtime budget exceeded for (?:recovery attempts|repeated equivalent actions|read operations)\./i
       .test(message);
+}
+
+function inspectContinuationContextProjection(
+  result: AgentRunResult,
+  contextProjection: AgentRuntimeContextProjection | undefined,
+): {
+  reason?: AgentTaskContinuationProjectionReason;
+  details: Partial<AgentTaskContinuationProjectionDecision>;
+} {
+  if (!contextProjection) {
+    return {
+      reason: "empty_projection",
+      details: {},
+    };
+  }
+
+  if (!contextProjection.enabled) {
+    return {
+      reason: "projection_disabled",
+      details: {},
+    };
+  }
+
+  const checkpoint = contextProjection.checkpoint;
+  if (!checkpoint) {
+    return {
+      reason: "missing_checkpoint",
+      details: {},
+    };
+  }
+
+  const references = checkpoint.provenance;
+  const consumedStepIndexes = checkpoint.consumedStepIndexes;
+  const projectedPaths = references
+    .map((reference) => reference.path)
+    .filter((pathValue, index, values) => values.indexOf(pathValue) === index);
+  const details = {
+    projectedReferenceCount: references.length,
+    consumedStepCount: consumedStepIndexes.length,
+    projectedPaths,
+  };
+
+  if (checkpoint.status !== "sufficient") {
+    return {
+      reason: "checkpoint_not_sufficient",
+      details,
+    };
+  }
+
+  if (checkpoint.freshness !== "fresh") {
+    return {
+      reason: "checkpoint_not_fresh",
+      details,
+    };
+  }
+
+  if (checkpoint.materialGaps?.length) {
+    return {
+      reason: "material_gaps_open",
+      details,
+    };
+  }
+
+  if (!references.length) {
+    return {
+      reason: "missing_provenance",
+      details,
+    };
+  }
+
+  if (
+    references.some((reference) =>
+      !reference.path.trim() || !reference.sourceVersion.trim()
+    )
+  ) {
+    return {
+      reason: "invalid_provenance",
+      details,
+    };
+  }
+
+  if (!consumedStepIndexes.length) {
+    return {
+      reason: "missing_consumed_steps",
+      details,
+    };
+  }
+
+  const knownStepIndexes = new Set(result.steps.map((step) => step.index));
+  if (
+    consumedStepIndexes.some((stepIndex) =>
+      !Number.isInteger(stepIndex) ||
+      stepIndex < 0 ||
+      !knownStepIndexes.has(stepIndex)
+    )
+  ) {
+    return {
+      reason: "invalid_consumed_steps",
+      details,
+    };
+  }
+
+  return {
+    details,
+  };
 }
 
 export function formatAgentTaskContinuationState(

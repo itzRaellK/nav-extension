@@ -33,6 +33,7 @@ import {
 import { AgentSubtaskStateRepository } from "./agentSubtaskStore";
 import { AgentTaskGraphState } from "./agentSubtasks";
 import {
+  AgentTaskContinuationProjectionDecision,
   buildAgentTaskContinuationContextProjection,
   formatAgentTaskContinuationState,
   runAgentTaskWithContinuations,
@@ -108,6 +109,9 @@ export interface AgentConversationRunRequest {
   publishPlan?(plan: AgentPlan): void | Promise<void>;
   enableReadOnlyExploration?: boolean;
   enableContinuationContextProjection?: boolean;
+  onContinuationProjectionDecision?(
+    decision: AgentTaskContinuationProjectionDecision,
+  ): void | Promise<void>;
   subtaskStateStore?: AgentSubtaskStateRepository;
 }
 
@@ -241,11 +245,12 @@ export class AgentConversationRunner {
                 result,
                 contextProjection,
               ),
-            buildContinuationContextProjection:
-              effectiveRequest.enableContinuationContextProjection
-                ? ({ result }) =>
-                  buildAgentTaskContinuationContextProjection(result)
-                : undefined,
+            enableContinuationContextProjection:
+              effectiveRequest.enableContinuationContextProjection,
+            buildContinuationContextProjection: ({ result }) =>
+              buildAgentTaskContinuationContextProjection(result),
+            onContinuationProjectionDecision:
+              effectiveRequest.onContinuationProjectionDecision,
             onContinuationStart: async ({ attempt, maxAttempts }) => {
               await effectiveRequest.startActivity(
                 "inference",
@@ -528,11 +533,12 @@ export class AgentConversationRunner {
                 result,
                 contextProjection,
               ),
-            buildContinuationContextProjection:
-              request.enableContinuationContextProjection
-                ? ({ result }) =>
-                  buildAgentTaskContinuationContextProjection(result)
-                : undefined,
+            enableContinuationContextProjection:
+              request.enableContinuationContextProjection,
+            buildContinuationContextProjection: ({ result }) =>
+              buildAgentTaskContinuationContextProjection(result),
+            onContinuationProjectionDecision:
+              request.onContinuationProjectionDecision,
             onContinuationStart: async ({ attempt: continuationAttempt, maxAttempts }) => {
               await request.startActivity(
                 "validation",

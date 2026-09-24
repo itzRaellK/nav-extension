@@ -600,6 +600,18 @@ Alternatives: enabling projection for every continuation was rejected because li
 
 Consequences: a deterministic real-caller gate proves continuation projection can be built from actual runtime evidence, omit raw literals from the effective request and preserve the read tool surface. The full suite passes 594 tests. The measured live/dev-host comparison also passed on DeepSeek and Z.AI/GLM through the real VS Code profile/Secret Storage path. DeepSeek raw/projected continuation used one call per branch and moved request chars/input/elapsed from `8,849/2,700/2.015s` to `5,282/1,466/1.064s`, with output unchanged at `29` tokens. Z.AI/GLM moved request chars/input/output/reasoning/elapsed from `8,849/2,256/531/330/15.261s` to `5,280/1,303/238/83/9.660s`. The projected requests omitted the raw literal marker, exposed checkpoint projection, preserved the `workspace.readFile` tool definition and executed no tool. This validates the continuation projection caller gate, but it remains default-off; the next decision must define a narrow production enablement policy rather than globally enabling projection.
 
+### ADR-2026-09-24-38: Gate Continuation Projection With Deterministic Admission And Raw-Replay Fallback
+
+Date: 2026-09-24. Status: accepted deterministic gate; live real-conversation smoke pending.
+
+Context: the Step 17 continuation smoke showed that projected continuation can reduce request/input and, for Z.AI in that fixture, output/reasoning/latency. However, allowing any caller-provided projection to enter a continuation would make the experimental path too easy to enable broadly or with incomplete checkpoint state. A production-facing slice needs a deterministic policy boundary before wider use.
+
+Decision: move admission into `runAgentTaskWithContinuations`. Projection is admitted only when the caller explicitly enables it, the previous result is recoverable, the builder returns an enabled checkpoint projection, the checkpoint is sufficient/fresh/gap-free, provenance contains current path/sourceVersion references and every consumed step index exists in the previous result. Missing builders, empty projections, builder exceptions, disabled projections, missing checkpoints, insufficient/stale/gap-bearing checkpoints, missing/invalid provenance and invalid consumed steps all fall back to raw continuation replay.
+
+Alternatives: relying on the caller to decide admission was rejected because every caller would need to reimplement provenance and fallback rules. Failing the task on projection errors was rejected because projection is an optimization and should not make a recoverable continuation less reliable. Hiding ordinary tools was rejected again because continuation is not necessarily a commit-only turn.
+
+Consequences: main and correction continuations now share the same admission/fallback policy while preserving tools, approvals, budgets, verification and mutation authority. `onContinuationProjectionDecision` reports `disabled | admitted | denied | error`, reason, projected paths, reference count, consumed step count and builder errors without storing prompt text. Deterministic coverage includes disabled default, valid admission, empty projection, builder error, invalid consumed step, admitted runner request shape and unversioned-evidence raw fallback. The full suite passes 600 tests. The next gate is a live real-conversation continuation smoke that traverses this policy; the existing provider continuation smoke remains valid for request economics but does not by itself exercise policy admission.
+
 ## Open Work
 
 - Promote only durable decisions here.

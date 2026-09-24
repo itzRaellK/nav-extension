@@ -235,6 +235,11 @@ suite("Agent conversation runner", () => {
         };
       },
     };
+    const projectionDecisions: Array<{
+      status: string;
+      reason: string;
+      projectedPaths: string[];
+    }> = [];
 
     const result = await new AgentConversationRunner().run({
       runId: "runner-continuation-projection",
@@ -261,6 +266,13 @@ suite("Agent conversation runner", () => {
         includeTests: false,
       },
       enableContinuationContextProjection: true,
+      onContinuationProjectionDecision: async (decision) => {
+        projectionDecisions.push({
+          status: decision.status,
+          reason: decision.reason,
+          projectedPaths: decision.projectedPaths,
+        });
+      },
       onActivity: async () => undefined,
       startActivity: async () => undefined,
       finishActivity: async () => undefined,
@@ -283,10 +295,115 @@ suite("Agent conversation runner", () => {
     assert.match(serialized, /covered by continuation checkpoint/);
     assert.doesNotMatch(serialized, /RAW_CONTINUATION_LITERAL_SHOULD_BE_OMITTED/);
     assert.match(serialized, /workspace\.readFile/);
+    assert.deepStrictEqual(projectionDecisions, [{
+      status: "admitted",
+      reason: "admitted",
+      projectedPaths: [
+        "src/fixture-12.ts",
+        "src/fixture-13.ts",
+        "src/fixture-14.ts",
+        "src/fixture-15.ts",
+        "src/fixture-16.ts",
+        "src/fixture-17.ts",
+        "src/fixture-18.ts",
+        "src/fixture-19.ts",
+      ],
+    }]);
     assert.deepStrictEqual(
       reads,
       Array.from({ length: 20 }, (_, index) => `src/fixture-${index}.ts`),
     );
+  });
+
+  test("falls back to raw continuation replay when projection has no source versions", async () => {
+    const provider = new QueueProvider([
+      ...Array.from({ length: 20 }, (_, index) => ({
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.readFile",
+          input: { path: `src/unversioned-${index}.ts` },
+        }),
+      })),
+      createFinalDecision("Finished from raw continuation replay."),
+    ]);
+    const readTool: AgentTool = {
+      name: "workspace.readFile",
+      description: "Read an unversioned fixture file.",
+      inputSchema: {
+        type: "object",
+      },
+      risk: "read",
+      async execute(input) {
+        const path = typeof (input as { path?: unknown }).path === "string"
+          ? (input as { path: string }).path
+          : "src/unversioned.ts";
+
+        return {
+          content: `RAW_UNVERSIONED_CONTINUATION_LITERAL ${path} `.repeat(40),
+          metadata: {
+            path,
+          },
+        };
+      },
+    };
+    const projectionDecisions: Array<{
+      status: string;
+      reason: string;
+    }> = [];
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-continuation-projection-fallback",
+      goal: "Continue from unversioned read evidence.",
+      provider,
+      tools: new AgentToolRegistry([readTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Continue from unversioned read evidence.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-continuation-projection-fallback",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      enableContinuationContextProjection: true,
+      onContinuationProjectionDecision: async (decision) => {
+        projectionDecisions.push({
+          status: decision.status,
+          reason: decision.reason,
+        });
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    const continuationRequest = provider.requests[20];
+    assert.ok(continuationRequest, "Expected a continuation provider request.");
+    const serialized = JSON.stringify(continuationRequest.messages);
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(
+      result.responseContent,
+      "Finished from raw continuation replay.",
+    );
+    assert.deepStrictEqual(projectionDecisions, [{
+      status: "denied",
+      reason: "empty_projection",
+    }]);
+    assert.doesNotMatch(serialized, /checkpointProjection/);
+    assert.match(serialized, /RAW_UNVERSIONED_CONTINUATION_LITERAL/);
+    assert.match(serialized, /workspace\.readFile/);
   });
 
   test("carries the accepted change set and completion checkpoint into continuations", async () => {
