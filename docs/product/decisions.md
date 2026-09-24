@@ -792,6 +792,18 @@ The repeated continuation pair shows the current narrow projection signal. DeepS
 
 Consequences: C1.7 is complete. The repeated pilot confirms the frozen matrix is stable enough for a bottleneck analysis and keeps the same conclusion boundaries: this is still prompt-level diagnostic evidence, not full Agent mutation/verifier equivalence. The next C1 step is C1.8: produce the bottleneck report from the C1.6/C1.7 artifacts before adding new benchmark arms or production behavior.
 
+### ADR-2026-09-24-54: Use C1 Bottleneck Report Before New Interventions
+
+Date: 2026-09-24. Status: accepted C1.8 diagnostic report.
+
+Context: C1.6 and C1.7 produced live diagnostic artifacts for the frozen fixed-task matrix. The plan required a bottleneck report before adding new benchmark arms, runtime behavior or architecture. The key risk was misattribution: input/request shape, provider completion variance, projection scope and full Agent task equivalence can otherwise be confused.
+
+Decision: accept `docs/diagnostics/c1-fixed-task-bottleneck-report-2026-09-24.md` as the C1.8 bottleneck report. It analyzes only sanitized C1.6/C1.7 artifacts and makes no new provider calls. The report names GLM/Z.AI completion-side output/reasoning/latency variance as the next observed cost bottleneck and benchmark coverage as the main attribution limitation. It explicitly does not treat rereads, recovery, post-sufficiency calls, mutation verifier cost or subtask handoff as current C1.7 conclusions because the repeated diagnostic matrix is one-call prompt-level evidence.
+
+Evidence: C1.7 passed 120/120 diagnostic cells with 0 failures. Input tokens and request characters were exactly deterministic relative to C1.6 multiplied by ten, while output rose `+2.9%`, response chars `+3.4%`, known model tokens `+1.7%` and elapsed provider time `+12.5%`. The only raw/projection comparison, `read-only-continuation-auth`, improved median input/output/elapsed/known tokens on both providers: DeepSeek `363/105/1202.5 ms/468 -> 317/82.5/1059.5 ms/399.5`, and GLM/Z.AI `367/122/3700 ms/495 -> 329/108.5/2560 ms/437.5`. GLM/Z.AI still produced outliers, including `distractor-user-service-active` raw replay at `15205 ms`, `274` output tokens and `142` reasoning tokens, plus the projection cell at `6714 ms`, `300` output tokens and `231` reasoning tokens.
+
+Consequences: C1.8 is complete. C1.9 must define either a targeted completion-side outlier-control/completion-shape gate or an explicit benchmark expansion before runtime behavior changes. It must not add a production `NavNeuronService`, persistent multi-hop graph, broad projection enablement or a new controller layer without a measured task-level bottleneck.
+
 ## Open Work
 
 - Promote only durable decisions here.
