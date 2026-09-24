@@ -590,7 +590,7 @@ Evidence: [`bounded-decision-turn.md`](../architecture/bounded-decision-turn.md)
 
 ### ADR-2026-09-24-37: Enable Continuation Projection Only Behind An Explicit Caller Flag
 
-Date: 2026-09-24. Status: accepted deterministic slice; live provider comparison pending.
+Date: 2026-09-24. Status: accepted experimental slice; production enablement default-off.
 
 Context: after the controlled `runtimeBoundedProjection` smoke proved the projection boundary can survive `AgentRuntime.run()`, the next dependency was a real caller that builds projection from actual runtime evidence instead of synthetic fixture state. The safest candidate is a recoverable continuation, because the previous `AgentRunResult` already contains real `AgentStep[]` observations, working set metadata and source hashes.
 
@@ -598,7 +598,7 @@ Decision: add continuation projection as a default-off caller capability. `runAg
 
 Alternatives: enabling projection for every continuation was rejected because live economics have not been measured. Summarizing observation content deterministically was rejected after the first regression exposed raw literal leakage inside support summaries. Hiding read tools was rejected because continuation often still needs investigation or repair.
 
-Consequences: a deterministic real-caller gate now proves continuation projection can be built from actual runtime evidence, omit raw literals from the effective request and preserve the read tool surface. The full suite passes 594 tests. The next gate is a measured live/dev-host continuation comparison on DeepSeek and Z.AI before considering broader defaults.
+Consequences: a deterministic real-caller gate proves continuation projection can be built from actual runtime evidence, omit raw literals from the effective request and preserve the read tool surface. The full suite passes 594 tests. The measured live/dev-host comparison also passed on DeepSeek and Z.AI/GLM through the real VS Code profile/Secret Storage path. DeepSeek raw/projected continuation used one call per branch and moved request chars/input/elapsed from `8,849/2,700/2.015s` to `5,282/1,466/1.064s`, with output unchanged at `29` tokens. Z.AI/GLM moved request chars/input/output/reasoning/elapsed from `8,849/2,256/531/330/15.261s` to `5,280/1,303/238/83/9.660s`. The projected requests omitted the raw literal marker, exposed checkpoint projection, preserved the `workspace.readFile` tool definition and executed no tool. This validates the continuation projection caller gate, but it remains default-off; the next decision must define a narrow production enablement policy rather than globally enabling projection.
 
 ## Open Work
 
