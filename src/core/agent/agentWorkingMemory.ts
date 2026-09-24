@@ -37,6 +37,29 @@ export interface AgentWorkingMemoryTelemetry {
   projectedChars: number;
 }
 
+export interface AgentProviderRequestShapeTelemetry {
+  providerPromptChars: number;
+  messageCount: number;
+  toolDefinitionChars: number;
+  messageContentChars: number;
+  assistantContentChars: number;
+  toolObservationContentChars: number;
+  reasoningContentChars: number;
+  toolCallChars: number;
+  assistantToolCallMessages: number;
+  toolObservationMessages: number;
+  reasoningContentMessages: number;
+  duplicatedReasoningContentChars: number;
+  duplicatedAssistantContentChars: number;
+}
+
+export interface AgentEffectiveRequestTelemetry {
+  budgetMaxPromptChars: number;
+  promptBudgetDeltaChars: number;
+  workingMemory: AgentWorkingMemoryTelemetry;
+  requestShape: AgentProviderRequestShapeTelemetry;
+}
+
 export function createAgentPromptBudget(
   options: AgentPromptBudgetOptions = {},
 ): AgentPromptBudget {
@@ -190,6 +213,104 @@ export function estimateAgentPromptChars(
   );
 }
 
+export function measureAgentProviderRequestShape(
+  messages: Array<{
+    role?: string;
+    content: string;
+    reasoningContent?: string;
+    toolCalls?: unknown;
+  }>,
+  tools: unknown[] = [],
+): AgentProviderRequestShapeTelemetry {
+  const toolDefinitionChars = JSON.stringify(tools).length;
+  const reasoningOccurrences = new Map<string, number>();
+  const assistantContentOccurrences = new Map<string, number>();
+
+  let messageContentChars = 0;
+  let assistantContentChars = 0;
+  let toolObservationContentChars = 0;
+  let reasoningContentChars = 0;
+  let toolCallChars = 0;
+  let assistantToolCallMessages = 0;
+  let toolObservationMessages = 0;
+  let reasoningContentMessages = 0;
+
+  for (const message of messages) {
+    messageContentChars += message.content.length;
+
+    if (message.role === "assistant") {
+      assistantContentChars += message.content.length;
+      if (message.content.length > 0) {
+        assistantContentOccurrences.set(
+          message.content,
+          (assistantContentOccurrences.get(message.content) ?? 0) + 1,
+        );
+      }
+    }
+
+    if (message.role === "tool") {
+      toolObservationMessages += 1;
+      toolObservationContentChars += message.content.length;
+    }
+
+    if (message.reasoningContent !== undefined) {
+      reasoningContentMessages += 1;
+      reasoningContentChars += message.reasoningContent.length;
+      if (message.reasoningContent.length > 0) {
+        reasoningOccurrences.set(
+          message.reasoningContent,
+          (reasoningOccurrences.get(message.reasoningContent) ?? 0) + 1,
+        );
+      }
+    }
+
+    if (message.toolCalls) {
+      assistantToolCallMessages += message.role === "assistant" ? 1 : 0;
+      toolCallChars += JSON.stringify(message.toolCalls).length;
+    }
+  }
+
+  return {
+    providerPromptChars: estimateAgentPromptChars(messages, tools),
+    messageCount: messages.length,
+    toolDefinitionChars,
+    messageContentChars,
+    assistantContentChars,
+    toolObservationContentChars,
+    reasoningContentChars,
+    toolCallChars,
+    assistantToolCallMessages,
+    toolObservationMessages,
+    reasoningContentMessages,
+    duplicatedReasoningContentChars: countDuplicatedChars(reasoningOccurrences),
+    duplicatedAssistantContentChars: countDuplicatedChars(
+      assistantContentOccurrences,
+    ),
+  };
+}
+
+export function measureAgentEffectiveRequest(
+  budget: Pick<AgentPromptBudget, "maxPromptChars">,
+  workingMemory: AgentWorkingMemoryTelemetry,
+  messages: Array<{
+    role?: string;
+    content: string;
+    reasoningContent?: string;
+    toolCalls?: unknown;
+  }>,
+  tools: unknown[] = [],
+): AgentEffectiveRequestTelemetry {
+  const requestShape = measureAgentProviderRequestShape(messages, tools);
+
+  return {
+    budgetMaxPromptChars: budget.maxPromptChars,
+    promptBudgetDeltaChars:
+      requestShape.providerPromptChars - budget.maxPromptChars,
+    workingMemory,
+    requestShape,
+  };
+}
+
 function compactStepObservation(
   step: AgentStep,
   maxObservationChars: number,
@@ -221,6 +342,18 @@ function estimateStepChars(step: AgentStep): number {
     decision: step.decision,
     observation: step.observation,
   }).length + 160;
+}
+
+function countDuplicatedChars(occurrences: ReadonlyMap<string, number>): number {
+  let duplicatedChars = 0;
+
+  for (const [value, count] of occurrences) {
+    if (count > 1) {
+      duplicatedChars += value.length * (count - 1);
+    }
+  }
+
+  return duplicatedChars;
 }
 
 function formatStepReceipts(

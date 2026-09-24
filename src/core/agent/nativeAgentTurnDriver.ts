@@ -25,6 +25,7 @@ import {
   createAgentPromptBudget,
   estimateAgentPromptChars,
   isCommitOnlyDecisionTurn,
+  measureAgentEffectiveRequest,
   selectAgentWorkingMemory,
 } from "./agentWorkingMemory";
 import { buildToolShapeCardsForDescriptors } from "./agentToolShapeCards";
@@ -242,8 +243,15 @@ export function buildNativeAgentMessages(
     );
   }
 
+  const effectiveRequest = measureAgentEffectiveRequest(
+    budget,
+    memory.telemetry,
+    messages,
+    request.tools,
+  );
+  const requestShape = effectiveRequest.requestShape;
   console.info(
-    `[Nav agent prompt] native chars=${estimateAgentPromptChars(messages, request.tools)} budget=${budget.maxPromptChars} recentSteps=${memory.recentSteps.length} totalSteps=${request.steps.length}`,
+    `[Nav agent prompt] native chars=${requestShape.providerPromptChars} budget=${budget.maxPromptChars} budgetDelta=${effectiveRequest.promptBudgetDeltaChars} recentSteps=${memory.recentSteps.length} totalSteps=${request.steps.length} reasoningChars=${requestShape.reasoningContentChars} duplicatedReasoningChars=${requestShape.duplicatedReasoningContentChars} duplicatedAssistantChars=${requestShape.duplicatedAssistantContentChars}`,
   );
 
   return messages;

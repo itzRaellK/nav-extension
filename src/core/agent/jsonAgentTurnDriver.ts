@@ -21,6 +21,8 @@ import {
   createAgentPromptBudget,
   estimateAgentPromptChars,
   isCommitOnlyDecisionTurn,
+  measureAgentEffectiveRequest,
+  measureAgentProviderRequestShape,
   selectAgentWorkingMemory,
 } from "./agentWorkingMemory";
 import { buildToolShapeCardsForDescriptors } from "./agentToolShapeCards";
@@ -61,6 +63,10 @@ export class JsonAgentTurnDriver implements AgentTurnDriver {
             (firstError instanceof Error ? firstError.message : "Invalid decision."),
         },
       ];
+      const repairShape = measureAgentProviderRequestShape(repairMessages);
+      console.info(
+        `[Nav agent prompt] json repair chars=${repairShape.providerPromptChars} reasoningChars=${repairShape.reasoningContentChars} duplicatedReasoningChars=${repairShape.duplicatedReasoningContentChars} duplicatedAssistantChars=${repairShape.duplicatedAssistantContentChars}`,
+      );
       const repairedResponse = await this.provider.chat({
         messages: repairMessages,
         signal: request.signal,
@@ -188,8 +194,14 @@ export function buildAgentDecisionMessages(
     },
   ] satisfies AIMessage[];
 
+  const effectiveRequest = measureAgentEffectiveRequest(
+    budget,
+    memory.telemetry,
+    messages,
+  );
+  const requestShape = effectiveRequest.requestShape;
   console.info(
-    `[Nav agent prompt] json chars=${estimateAgentPromptChars(messages)} budget=${budget.maxPromptChars} recentSteps=${memory.recentSteps.length} totalSteps=${request.steps.length}`,
+    `[Nav agent prompt] json chars=${requestShape.providerPromptChars} budget=${budget.maxPromptChars} budgetDelta=${effectiveRequest.promptBudgetDeltaChars} recentSteps=${memory.recentSteps.length} totalSteps=${request.steps.length} reasoningChars=${requestShape.reasoningContentChars} duplicatedReasoningChars=${requestShape.duplicatedReasoningContentChars} duplicatedAssistantChars=${requestShape.duplicatedAssistantContentChars}`,
   );
 
   return messages;

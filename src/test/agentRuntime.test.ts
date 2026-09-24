@@ -24,7 +24,10 @@ import {
   createAgentTurnDriver,
   NativeAgentTurnDriver,
 } from "../core/agent/nativeAgentTurnDriver";
-import { estimateAgentPromptChars } from "../core/agent/agentWorkingMemory";
+import {
+  estimateAgentPromptChars,
+  measureAgentProviderRequestShape,
+} from "../core/agent/agentWorkingMemory";
 import {
   AIChatRequest,
   AIChatResponse,
@@ -1327,6 +1330,22 @@ suite("Agent runtime", () => {
     assert.strictEqual(
       provider.requests[1].messages[4].reasoningContent,
       "shared batch reasoning",
+    );
+    const requestShape = measureAgentProviderRequestShape(
+      provider.requests[1].messages,
+      provider.requests[1].tools,
+    );
+    assert.strictEqual(requestShape.messageCount, 6);
+    assert.strictEqual(requestShape.assistantToolCallMessages, 2);
+    assert.strictEqual(requestShape.toolObservationMessages, 2);
+    assert.strictEqual(requestShape.reasoningContentMessages, 2);
+    assert.strictEqual(
+      requestShape.reasoningContentChars,
+      "shared batch reasoning".length * 2,
+    );
+    assert.strictEqual(
+      requestShape.duplicatedReasoningContentChars,
+      "shared batch reasoning".length,
     );
   });
 

@@ -142,6 +142,8 @@ Step 19 adds provider-aware economic admission/fallback after the deterministic 
 
 The next block, Production Decision Loop B1, now has a default-off lifecycle base in `agentDecisionLifecycle.ts` and one explicit continuation wiring path. The module lets a real `AgentStep` become a versioned observation, requires explicit support admission before sufficiency, emits checkpoints only from `closed` decisions and can project those checkpoints into the existing `AgentRuntimeContextProjection` shape. `AgentConversationRunner` can opt into the lifecycle-driven continuation builder with `enableContinuationDecisionLifecycleProjection`; without that flag it records `flag_disabled` and keeps raw replay. The B1 projection also carries optional retention metadata: active leases before closure, leases released at closure and recoverable reference count after closure. This is still a narrow continuation checkpoint with minimal deterministic support, not broad production enablement, a Working Memory replacement or semantic model-proposed support for arbitrary Agent decisions.
 
+B1 request-effective measurement is now present but non-mutating. `measureAgentProviderRequestShape()` counts the final provider-bound request after Native/JSON assembly, including tool definitions, message chars, `reasoningContent`, assistant tool-call replay, tool observations and duplicated reasoning/assistant replay chars. `measureAgentEffectiveRequest()` compares that final shape against the selected prompt budget and Working Memory telemetry. The drivers log these counters after request construction, including JSON repair turns, without storing prompt text. This closes the measurement prerequisite for B1 A/B, but it does not yet correct budget selection or remove duplicated replay.
+
 Minimum deterministic gate before production enablement:
 
 - sufficient checkpoint omits prior raw literal evidence from the effective request;
@@ -151,6 +153,7 @@ Minimum deterministic gate before production enablement:
 - ordinary runtime tools remain available when projection is enabled;
 - runtime budgets, change-set enforcement, verification and approvals remain authoritative;
 - telemetry reports stored, active and projected evidence separately from provider-request size.
+- request-effective telemetry reports provider-bound prompt chars, budget delta and duplicated reasoning/assistant replay chars without storing prompt text.
 - bounded prompt-diff coverage compares raw replay against projection for Native and JSON requests without calling a provider.
 - bounded provider smoke reports raw versus projection usage, output/reasoning when available, latency and provenance without storing prompts or credentials.
 

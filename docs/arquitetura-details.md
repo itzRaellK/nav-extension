@@ -4,19 +4,19 @@ Data da auditoria original: 2026-09-22
 
 Atualização consolidada: 2026-09-24
 
-Revisão-base consolidada: `7768a08`; este documento também registra as alterações documentais posteriores deste snapshot.
+Revisão-base consolidada: inclui o bloco `Decision, Attention And Lifetime` fechado até o Step 19 e o bloco B1 `Production Decision Loop` até B1.8.
 
 Fonte de verdade: checkout local, código, fixtures, testes e documentação ativa. Conversas anteriores não foram usadas como evidência.
 
 ## 1. Estado executivo atual
 
 - **Versão declarada:** `0.1.6` em `package.json:4`.
-- **Suíte atual:** **610 testes passando** no Extension Test Host.
-- **Validação executada neste snapshot:** `npm test` passou em 2026-09-24 com pretest completo (`compile-tests`, `compile`, `check-types`, `lint`, `esbuild`) e **610 passing**. A resolução remota da versão do VS Code foi bloqueada por `EACCES`; o runner reutilizou a instalação local do VS Code `1.139.0`. Isso não afetou a suíte.
+- **Suíte atual:** **612 testes passando** no Extension Test Host.
+- **Validação executada neste snapshot:** `npm test` passou em 2026-09-24 com pretest completo (`compile-tests`, `compile`, `check-types`, `lint`, `esbuild`) e **612 passing**. A resolução remota da versão do VS Code foi bloqueada por `EACCES`; o runner reutilizou a instalação local do VS Code `1.139.0`. Isso não afetou a suíte.
 - **VSIX/smoke mais recente confirmado:** o smoke completo de instalação/uso privado continua sendo o de `nav.nav@0.1.2`, com edição aprovada, verificação, ProjectMemory e undo exato (`docs/product/release-readiness.md:24-24`). Há um smoke instalado mais novo e específico do NavBrain em `nav.nav@0.1.6`, que confirmou reconciliação/eventos e embeddings locais 3 → 1 → 0 (`docs/architecture/context-pipeline.md:287-295`). Não há evidência no repositório de um novo smoke completo de edição/undo do checkout `0.1.6` atual.
-- **Trabalho ativo/concluído neste bloco:** o plano `Decision, Attention And Lifetime` está fechado até o **passo 19**. `DecisionState`, forced-gap, `RetentionLease`, WorkingSet por consumidores, PromptProjection mensurável, DecisionCheckpoint lifecycle-driven, ActivationSession run-scoped, Executive Controller mínimo, política adaptativa, pre-gating de recovery, projeção default-off no AgentRuntime, `BoundedDecisionTurn`, branch bounded via `AgentRuntime.run()`, continuation projection, admissão/fallback determinística e gate econômico provider-aware passaram seus gates definidos.
+- **Trabalho ativo/concluído neste bloco:** o plano `Decision, Attention And Lifetime` está fechado até o **passo 19**. O novo bloco **Production Decision Loop / Gate B1** está concluído até B1.8: lifecycle base, invariantes, cobertura base, primeiro caminho real, flag explícita, checkpoint lifecycle-driven para continuation projection, retention metadata e medição request-effective.
 - **Estado de produção:** a extensão já possui integração real default-off para `contextProjection` em continuations, com admissão determinística e veto econômico opcional. Produção ampla/default continua desligada; não há `NavNeuronService` persistente ou integração completa do lifecycle epistemológico ao Agent geral.
-- **Próximo gate oficial:** **nenhum novo passo está definido neste documento**. O bloco 1–19 foi concluído; o próximo plano deve ser definido somente depois da análise deste snapshot consolidado.
+- **Próximo gate oficial:** **B1.9 — A/B real** no mesmo workspace, provider, permissões e verifier. O objetivo é comparar runtime atual versus real decision lifecycle + checkpoint/projection sem economizar por fazer menos trabalho.
 
 ### Atualização consolidada 2026-09-24 — passos 14 a 19
 
@@ -33,7 +33,7 @@ Resultados recentes principais:
 
 | Teste/gate | Resultado |
 | --- | --- |
-| Suíte local | `npm test` → **610 passing** |
+| Suíte local | `npm test` → **612 passing** |
 | Step 19 focused tests | `Agent task continuation projection policy` → 8/8 |
 | Step 19 live smoke | 6 provider calls; DeepSeek input raw/projected/economic-denied `3118 / 1881 / 3118`; Z.AI/GLM `2545 / 1753 / 2545` |
 | Repeated DeepSeek profile matrix | 10 reports por perfil; default e `thinking.type=disabled` estáveis com input `2700 -> 1466` |
@@ -114,12 +114,14 @@ O driver nativo preserva `assistantContent` e `reasoningContent` por tool call e
 
 A Working Memory de produção seleciona um sufixo cronológico por caracteres, recorta observações grandes e transforma passos omitidos em receipts compactos (`src/core/agent/agentWorkingMemory.ts:71-116`, `src/core/agent/agentWorkingMemory.ts:136-220`). O estimador contabiliza `content`, `reasoningContent` e `toolCalls` quando já existem como mensagens (`src/core/agent/agentWorkingMemory.ts:119-134`). Porém a seleção dos passos ocorre antes de `appendNativeStep()` restaurar a metadata não enumerável. Portanto permanece uma discrepância real entre o custo usado para escolher os passos e o request reconstruído, registrada em `docs/architecture/context-pipeline.md:343-343`.
 
+B1.8 tornou essa fronteira mensurável. `measureAgentProviderRequestShape()` mede o request final que será enviado ao provider depois da montagem Native/JSON: chars totais estimados, mensagens, tool definitions, conteúdo, assistant replay, tool observations, `reasoningContent`, tool calls e duplicação de reasoning/assistant replay. `measureAgentEffectiveRequest()` compara essa forma final com o budget e a telemetria da Working Memory. Os drivers registram esses números em log, inclusive no repair JSON, sem armazenar prompt, resposta bruta ou reasoning bruto. Isso **não** corrige ainda a seleção; apenas permite que o A/B B1 não faça claim econômico sem enxergar o request efetivo.
+
 Tool observations recentes continuam sendo reapresentadas literalmente, limitadas por observação/histórico; as antigas viram receipts. Não existe ainda expiry por decisão no runtime de produção. O request nativo define `parallelToolCalls: false` (`src/core/agent/nativeAgentTurnDriver.ts:61-75`), mas uma resposta com múltiplas calls ainda é desmembrada em decisões sequenciais e cada decisão pode carregar a mesma resposta/reasoning; esse é o risco de duplicação ainda documentado em `docs/architecture/context-pipeline.md:343-343`. No harness de lifetime, `parallelToolCalls: true` é usado deliberadamente (`src/test/navBrainEvidenceLifetimeHarness.ts:420-473`).
 
 Limitações atuais mais importantes:
 
 - seleção de memória ainda é primariamente recência/tamanho, não consumidor/decisão;
-- prompt budget estimado e request nativo efetivo ainda não são plenamente equivalentes;
+- prompt budget estimado e request nativo efetivo ainda não são plenamente equivalentes; B1.8 mede a diferença, mas ainda não reexecuta poda após reconstrução nativa;
 - não há deadline único ponta a ponta para Agent;
 - review é advisory;
 - qualidade/minimalidade de mutações e suficiência semântica não são garantidas só pelos invariantes estruturais;
@@ -307,7 +309,7 @@ Esse caminho até `closed` existe em código e ocorreu ao vivo. O passo final �
 
 ### Discrepâncias e retenção
 
-Assistant content e reasoning são contabilizados pelo estimador **quando já estão em mensagens**, mas não pelo estimador de `AgentStep` que escolhe o histórico; a restauração nativa ocorre depois. Logo a discrepância estimativa/request ainda existe. Tool observations continuam no prompt enquanto estiverem no sufixo; depois sobrevivem só como receipts e podem ser relidas. Não há consumer-driven expiry em produção.
+Assistant content e reasoning são contabilizados pelo estimador **quando já estão em mensagens**, mas não pelo estimador de `AgentStep` que escolhe o histórico; a restauração nativa ocorre depois. Logo a discrepância estimativa/request ainda existe. B1.8 adiciona medição request-effective depois da reconstrução final, com `budgetDelta`, chars de reasoning, assistant replay e duplicação de reasoning/assistant replay. Tool observations continuam no prompt enquanto estiverem no sufixo; depois sobrevivem só como receipts e podem ser relidas. Não há consumer-driven expiry em produção.
 
 Mecanismos atuais de redução:
 
@@ -316,7 +318,8 @@ Mecanismos atuais de redução:
 3. Working Memory de Agent por sufixo + clipping;
 4. receipts de passos omitidos;
 5. SubtaskReceipts em vez de transcripts de children;
-6. tool schema paging por change set.
+6. tool schema paging por change set;
+7. medição request-effective de prompt final para impedir claims econômicos cegos.
 
 Mecanismos somente experimentais:
 
@@ -438,7 +441,7 @@ Embeddings do NavBrain atualmente são apenas Ollama. OpenAI-compatible/NVIDIA n
 
 | Camada | Implementação atual | O que comprova / não comprova |
 | --- | --- | --- |
-| Unitários/determinísticos | `src/test/**/*.test.ts`; 603 passando no Extension Test Host | Regras, reducers, policies, parsers, stores, tools, reconciliação, harnesses e gates runtime default-off. Não comprova comportamento estocástico live além dos smokes separados. |
+| Unitários/determinísticos | `src/test/**/*.test.ts`; 612 passando no Extension Test Host | Regras, reducers, policies, parsers, stores, tools, reconciliação, harnesses e gates runtime default-off. Não comprova comportamento estocástico live além dos smokes separados. |
 | Extension Host integration | `npm test` via `.vscode-test.mjs`, somente `out/test/**/*.test.js` | Ativação, VS Code APIs, filesystem/storage e integração local. Não inclui `.live`, `.e2e` ou `.smoke`. |
 | Harnesses experimentais | acquisition, lifetime, DecisionState, forced-gap, leases, WorkingSet | Isola hipóteses e contratos; alguns são deterministicamente simulados, sem alterar produção. |
 | Paid/live evals | entry points `.live.ts` + manifests/batch runner | Comportamento real de DeepSeek/Z.AI sob fixture, caps, usage e evaluator privado. Não rodam na suíte comum e exigem autorização/chave. |
@@ -587,10 +590,11 @@ Literal/reasoning/tool transcript consumido
 
 ## 19. Próximo passo oficial
 
-- **Próximo passo:** continuar o bloco **Production Decision Loop**, com o Gate B1 — **Real Decision Lifecycle Projection**. O próximo item imediato é B1.8: request-effective measurement prerequisites antes de qualquer claim econômico. O objetivo do gate permanece provar o menor NavNeuron vivo possível em um caminho real do Agent: tool observation real → `DecisionState` real → support real → suficiência real → `closed` → checkpoint lifecycle-driven real → projection real na continuation.
+- **Próximo passo:** continuar o bloco **Production Decision Loop**, com o Gate B1 — **Real Decision Lifecycle Projection**. O próximo item imediato é B1.9: A/B real no mesmo workspace, provider, permissões e verifier. O objetivo do gate permanece provar o menor NavNeuron vivo possível em um caminho real do Agent: tool observation real → `DecisionState` real → support real → suficiência real → `closed` → checkpoint lifecycle-driven real → projection real na continuation.
 - **Gate recém-fechado:** Step 19, provider-aware economic admission/fallback para continuation projection. O gate passou com focused tests, smoke live raw/projected/economic-denied em DeepSeek e Z.AI/GLM, telemetry `denied_economic` e fallback raw sem enfraquecer suficiência, provenance, freshness, tools, approvals, verification ou mutation authority.
 - **Base criada neste início de B1:** `src/core/agent/agentDecisionLifecycle.ts` define lifecycle puro/default-off para decisão, observação, support, suficiência, commit, closure, checkpoint, projection e leases mínimos. `src/test/agentDecisionLifecycle.test.ts` cobre os invariantes centrais: `Observation != Support`, checkpoint apenas em `closed`, projection compatível com `AgentRuntimeContextProjection` e leases liberadas após closure.
 - **Primeiro wiring real de B1:** `AgentConversationRunner` agora aceita `enableContinuationDecisionLifecycleProjection`. Quando a flag está ativa, `buildAgentTaskContinuationDecisionLifecycleProjection(result)` transforma read-tool steps versionados em lifecycle `Observation`s, admite um support mínimo de continuação, registra leases ativos antes de closure, fecha a decisão, registra liberação dos leases, emite `DecisionCheckpoint` e alimenta a projection já provada. Quando a flag está ausente, o runner reporta `flag_disabled` e preserva replay bruto. Isso ainda não é suporte semântico proposto pelo modelo para decisões gerais do Agent.
+- **Medição B1.8 concluída:** `measureAgentProviderRequestShape()` e `measureAgentEffectiveRequest()` medem o request final enviado ao provider e expõem `providerPromptChars`, `budgetDelta`, reasoning chars, assistant replay chars, tool observation/tool-call chars e duplicação de reasoning/assistant replay sem gravar conteúdo bruto. Native/JSON drivers registram isso após montagem final; o JSON repair também é medido. A suíte determinística cobre o helper puro e um replay nativo multi-tool com reasoning duplicado.
 - **Bloqueado até B1:** habilitação ampla/default de `contextProjection`, integração completa `DecisionState → ActivationSession → RetentionLease → PromptProjection` no Agent geral, criação de `NavNeuronService` de produção, associação multi-hop, grafo estrutural persistente e qualquer dependência nova de modelo/decisor externo.
 
 ## Registro da auditoria
@@ -614,10 +618,10 @@ Comandos executados pela auditoria original e pela atualização consolidada:
 - `npm run package`;
 - `git diff --check` após a escrita deste relatório (exit 0 para o diff rastreado);
 - `git diff --no-index --check -- /dev/null docs/arquitetura-details.md` para o arquivo novo: nenhuma falha de whitespace foi apontada; o status 1 é o status normal de “há diferenças” contra arquivo vazio.
-- `npm test` em 2026-09-24: pretest completo e **610 passing**; resolução remota do VS Code bloqueada por `EACCES`, runner reutilizou a instalação local `1.139.0`.
+- `npm test` em 2026-09-24: pretest completo e **612 passing**; resolução remota do VS Code bloqueada por `EACCES`, runner reutilizou a instalação local `1.139.0`.
 
 Workspace: **não permaneceu byte a byte inalterado**, porque este pedido autorizou atualizar a documentação. A auditoria original preencheu `docs/arquitetura-details.md`; a atualização consolidada de 2026-09-24 também ajustou os MDs ativos que apontavam para gates ou contagens antigas. Nenhum arquivo de código, configuração ou fixture foi editado por esta atualização documental. Nenhuma chamada de modelo ou provider pago foi executada nesta consolidação. O runner tentou resolver a versão do VS Code pela rede, recebeu `EACCES` e usou a instalação local `1.139.0`; não houve download.
 
 Atualização posterior autorizada: depois da auditoria somente leitura, o desenvolvimento prosseguiu com os slices experimentais de PromptProjection, DecisionCheckpoint, ActivationSession e Executive Controller, além do protocolo e das execuções da matriz sparse. A política adaptativa schema v3 agora possui input evaluator-free profundamente imutável, opções públicas de cobertura/custo, seleção determinística `allow | narrow | deny`, gate rigoroso de segunda recovery e perfis econômicos versionados que não podem vetar evidência obrigatória. O replay controlado das três células negativas do Z.AI continua em `narrow | deny | deny`; seus custos evitados permanecem contrafactuais offline. A fronteira `navbrain-adaptive-evidence-v1` também está implementada no runner experimental: aquisição/raw replay permanecem controles, e somente a entrega literal do checkpoint passa pelo controller. A primeira calibração DeepSeek preservou uma falha de provenance causada por resposta terminal sem recovery apesar de gap público; a calibração corrigida passou. O main seguinte expôs que o alias adaptativo não herdava o primeiro read obrigatório da matriz sparse; ambos os protocolos agora compartilham essa regra e uma regressão.
 
-Atualização consolidada 2026-09-24: os Steps 14–19 levaram uma parte controlada da arquitetura para a fronteira real do AgentRuntime sem ativação ampla. `contextProjection` default-off, `BoundedDecisionTurn`, runtime bounded branch, continuation projection, admission/fallback determinístico, profile matrix e provider-aware economic fallback passaram seus gates. O início do Gate B1 adicionou a base production-facing de lifecycle decisório, e o primeiro wiring real liga esse lifecycle à continuation projection somente via `enableContinuationDecisionLifecycleProjection`. O fluxo de produção amplo ainda não usa NavNeuron completo nem projection default; apenas callers explícitos e controlados podem usar a projeção experimental.
+Atualização consolidada 2026-09-24: os Steps 14–19 levaram uma parte controlada da arquitetura para a fronteira real do AgentRuntime sem ativação ampla. `contextProjection` default-off, `BoundedDecisionTurn`, runtime bounded branch, continuation projection, admission/fallback determinístico, profile matrix e provider-aware economic fallback passaram seus gates. O início do Gate B1 adicionou a base production-facing de lifecycle decisório, o primeiro wiring real liga esse lifecycle à continuation projection somente via `enableContinuationDecisionLifecycleProjection`, B1.7 registra retention metadata e B1.8 mede o request efetivo. O fluxo de produção amplo ainda não usa NavNeuron completo nem projection default; apenas callers explícitos e controlados podem usar a projeção experimental.

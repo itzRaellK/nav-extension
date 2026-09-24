@@ -1,6 +1,9 @@
 import * as assert from "assert";
 import {
   createAgentPromptBudget,
+  estimateAgentPromptChars,
+  measureAgentEffectiveRequest,
+  measureAgentProviderRequestShape,
   selectAgentWorkingMemory,
 } from "../core/agent/agentWorkingMemory";
 import { selectAgentTurnTools } from "../core/agent/agentRuntime";
@@ -176,6 +179,85 @@ suite("Agent working memory", () => {
     assert.strictEqual(memory.projection, undefined);
     assert.deepStrictEqual(memory.recentSteps.map((step) => step.index), [0]);
     assert.match(JSON.stringify(memory.recentSteps), /requiresSecondFactor/);
+  });
+
+  test("measures provider-bound request shape and replay duplication without content", () => {
+    const messages = [
+      { role: "system", content: "system" },
+      {
+        role: "assistant",
+        content: "same assistant answer",
+        reasoningContent: "same hidden reasoning",
+      },
+      {
+        role: "assistant",
+        content: "same assistant answer",
+        reasoningContent: "same hidden reasoning",
+        toolCalls: [{
+          id: "call-read",
+          name: "workspace.readFile",
+          input: { path: "src/auth.ts" },
+        }],
+      },
+      {
+        role: "tool",
+        content: "literal observation",
+      },
+    ];
+    const tools = [{
+      name: "workspace.readFile",
+      description: "Read a file.",
+      inputSchema: { type: "object" },
+    }];
+    const shape = measureAgentProviderRequestShape(messages, tools);
+
+    assert.strictEqual(
+      shape.providerPromptChars,
+      estimateAgentPromptChars(messages, tools),
+    );
+    assert.strictEqual(shape.messageCount, 4);
+    assert.strictEqual(shape.assistantToolCallMessages, 1);
+    assert.strictEqual(shape.toolObservationMessages, 1);
+    assert.strictEqual(shape.reasoningContentMessages, 2);
+    assert.strictEqual(
+      shape.reasoningContentChars,
+      "same hidden reasoning".length * 2,
+    );
+    assert.strictEqual(
+      shape.duplicatedReasoningContentChars,
+      "same hidden reasoning".length,
+    );
+    assert.strictEqual(
+      shape.duplicatedAssistantContentChars,
+      "same assistant answer".length,
+    );
+    assert.strictEqual(shape.toolDefinitionChars, JSON.stringify(tools).length);
+  });
+
+  test("compares effective provider request size against the prompt budget", () => {
+    const budget = createAgentPromptBudget({ contextWindow: 8_192 });
+    const memoryTelemetry = {
+      storedSteps: 3,
+      replayedSteps: 1,
+      receiptSteps: 1,
+      checkpointConsumedSteps: 1,
+      projectedChars: 120,
+    };
+    const messages = [
+      { role: "system", content: "system" },
+      { role: "user", content: "user" },
+    ];
+    const effective = measureAgentEffectiveRequest(
+      budget,
+      memoryTelemetry,
+      messages,
+    );
+
+    assert.deepStrictEqual(effective.workingMemory, memoryTelemetry);
+    assert.strictEqual(
+      effective.promptBudgetDeltaChars,
+      effective.requestShape.providerPromptChars - budget.maxPromptChars,
+    );
   });
 
   test("exposes only discovery tools before a change set", () => {
