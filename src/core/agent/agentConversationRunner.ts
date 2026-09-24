@@ -33,6 +33,7 @@ import {
 import { AgentSubtaskStateRepository } from "./agentSubtaskStore";
 import { AgentTaskGraphState } from "./agentSubtasks";
 import {
+  AgentTaskContinuationProjectionEconomicPolicy,
   AgentTaskContinuationProjectionDecision,
   buildAgentTaskContinuationContextProjection,
   formatAgentTaskContinuationState,
@@ -109,6 +110,8 @@ export interface AgentConversationRunRequest {
   publishPlan?(plan: AgentPlan): void | Promise<void>;
   enableReadOnlyExploration?: boolean;
   enableContinuationContextProjection?: boolean;
+  continuationProjectionEconomicPolicy?:
+    AgentTaskContinuationProjectionEconomicPolicy;
   onContinuationProjectionDecision?(
     decision: AgentTaskContinuationProjectionDecision,
   ): void | Promise<void>;
@@ -249,6 +252,8 @@ export class AgentConversationRunner {
               effectiveRequest.enableContinuationContextProjection,
             buildContinuationContextProjection: ({ result }) =>
               buildAgentTaskContinuationContextProjection(result),
+            continuationProjectionEconomicPolicy:
+              effectiveRequest.continuationProjectionEconomicPolicy,
             onContinuationProjectionDecision:
               effectiveRequest.onContinuationProjectionDecision,
             onContinuationStart: async ({ attempt, maxAttempts }) => {
@@ -537,6 +542,8 @@ export class AgentConversationRunner {
               request.enableContinuationContextProjection,
             buildContinuationContextProjection: ({ result }) =>
               buildAgentTaskContinuationContextProjection(result),
+            continuationProjectionEconomicPolicy:
+              request.continuationProjectionEconomicPolicy,
             onContinuationProjectionDecision:
               request.onContinuationProjectionDecision,
             onContinuationStart: async ({ attempt: continuationAttempt, maxAttempts }) => {

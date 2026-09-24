@@ -175,6 +175,7 @@ function summarizeContinuationTarget(target) {
     model: target.model,
     requestedProvider: target.requestedProvider,
     projectedVsRawDelta: target.deltas?.projectedVsRaw,
+    economicDeniedVsRawDelta: target.deltas?.economicDeniedVsRaw,
     raw: {
       usage: target.rawContinuation?.usage,
       requestChars: target.rawContinuation?.requestChars,
@@ -228,6 +229,23 @@ function summarizeConversationContinuationTarget(target) {
         target.projectedConversationContinuation?.decisionTelemetry,
       requestInspection:
         target.projectedConversationContinuation?.requestInspection,
+    },
+    economicDenied: {
+      usage: target.economicDeniedConversationContinuation?.usage,
+      requestChars:
+        target.economicDeniedConversationContinuation?.requestChars,
+      responseChars:
+        target.economicDeniedConversationContinuation?.responseChars,
+      elapsedMs: target.economicDeniedConversationContinuation?.elapsedMs,
+      liveProviderCalls:
+        target.economicDeniedConversationContinuation?.liveProviderCalls,
+      scriptedDecisionCalls:
+        target.economicDeniedConversationContinuation
+          ?.scriptedDecisionCalls,
+      decisionTelemetry:
+        target.economicDeniedConversationContinuation?.decisionTelemetry,
+      requestInspection:
+        target.economicDeniedConversationContinuation?.requestInspection,
     },
   };
 }

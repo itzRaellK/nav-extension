@@ -622,6 +622,18 @@ Decision: add a controlled conversation continuation smoke behind `npm run test:
 
 Consequences: run `conversation-continuation-projection-2026-09-24T12-08-02-695Z` passed on DeepSeek and Z.AI/GLM. DeepSeek reduced request chars/input/latency from `11,760/3,118/1.745s` to `8,234/1,881/1.030s`, with output unchanged at `31` tokens and one live provider call per branch. Z.AI/GLM reduced request chars/input from `11,329/2,545` to `8,120/1,752`, with output/reasoning increasing from `512/397` to `598/441` and latency essentially flat at `12.927s -> 12.856s`. Both projected branches recorded `admitted`, projected 8 references, hid the consumed raw literal sentinel and preserved the read tool surface. The gate closes Step 18 policy admission; it does not yet authorize default production enablement. Remaining work should focus on the next planned enablement/integration step and keep provider-specific reasoning/output cost visible.
 
+### ADR-2026-09-24-40: Add Provider-Aware Economic Gate After Continuation Projection Admission
+
+Date: 2026-09-24. Status: accepted deterministic and live gate; production remains controlled.
+
+Context: Step 18 proved that continuation projection can be admitted safely from real runtime evidence, but repeated profile matrices showed different economics by provider. DeepSeek repeatedly converted smaller continuation input into stable latency savings. GLM/Z.AI repeatedly reduced input but showed profile-dependent output, reasoning and latency costs. This means projection admission needs an economic layer, but that layer must not weaken the universal evidence rules.
+
+Decision: add provider-aware economics as a layer after the deterministic admission gate. `runAgentTaskWithContinuations` still validates recoverability, sufficiency, freshness, material gaps, provenance and consumed step indexes first. Only after those pass can an optional `continuationProjectionEconomicPolicy` admit projection, deny it with raw-replay fallback or report a provider effort preference. The telemetry adds `decisionKind` so downstream code can distinguish `denied_epistemic`, `denied_economic` and `admitted_with_provider_preference`; optional `economics` metadata records provider/model/policy/reason/preference without prompt or raw-response storage.
+
+Alternatives: changing GLM globally to `reasoning_effort=high` was rejected because repeated runs did not improve median latency. Letting economics run before freshness/provenance checks was rejected because cost cannot override truth or source validity. Making economic denial fail the continuation was rejected because projection is an optimization and raw replay remains the safe fallback.
+
+Consequences: deterministic tests now cover economic denial after successful epistemic admission, stale-checkpoint rejection before economics and admitted provider-preference telemetry. The real conversation smoke gained a third branch, `economicDeniedConversationContinuation`. Run `conversation-continuation-projection-2026-09-24T15-45-59-794Z` passed in 6 live calls. DeepSeek raw/projected/economic-denied input was `3118 / 1881 / 3118`; Z.AI/GLM was `2545 / 1753 / 2545`. The economic-denied branches reported `denied / economic_policy_denied / denied_economic`, rendered raw replay, exposed no checkpoint projection and did not add provider calls. This closes the Step 19 enablement gate: continuation projection can be controlled by epistemic admission plus provider-aware economics while preserving ordinary tools, approvals, verification and mutation authority.
+
 ## Open Work
 
 - Promote only durable decisions here.

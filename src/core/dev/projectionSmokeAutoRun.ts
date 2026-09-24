@@ -13,6 +13,7 @@ import {
   AgentTurnRequest,
 } from "../agent/agentTypes";
 import {
+  AgentTaskContinuationProjectionEconomicPolicy,
   buildAgentTaskContinuationContextProjection,
   formatAgentTaskContinuationState,
   AgentTaskContinuationProjectionDecision,
@@ -161,16 +162,19 @@ interface ConversationContinuationDecisionReport {
   previousStatus: AgentRunResult["status"];
   status: AgentTaskContinuationProjectionDecision["status"];
   reason: AgentTaskContinuationProjectionDecision["reason"];
+  decisionKind: AgentTaskContinuationProjectionDecision["decisionKind"];
   projectedReferenceCount: number;
   consumedStepCount: number;
   projectedPaths: string[];
+  economics?: AgentTaskContinuationProjectionDecision["economics"];
   errorMessage?: string;
 }
 
 interface ConversationContinuationBranchReport {
   branch:
     | "rawConversationContinuation"
-    | "projectedConversationContinuation";
+    | "projectedConversationContinuation"
+    | "economicDeniedConversationContinuation";
   requestHash: string;
   requestChars: number;
   messageCount: number;
@@ -201,8 +205,13 @@ interface ConversationContinuationTargetReport {
   profile: TargetReport["profile"];
   rawConversationContinuation: ConversationContinuationBranchReport;
   projectedConversationContinuation: ConversationContinuationBranchReport;
+  economicDeniedConversationContinuation: ConversationContinuationBranchReport;
   deltas: {
     projectedVsRaw: BranchDelta & {
+      liveProviderCalls: number;
+      responseChars: number;
+    };
+    economicDeniedVsRaw: BranchDelta & {
       liveProviderCalls: number;
       responseChars: number;
     };
@@ -409,9 +418,9 @@ async function runConversationContinuationProjectionSmoke(
   const callsPerTarget = 4;
   const maxProviderCalls = config.maxProviderCalls ??
     targets.length * callsPerTarget;
-  if (maxProviderCalls < targets.length * 2) {
+  if (maxProviderCalls < targets.length * 3) {
     throw new Error(
-      "Call cap is lower than the required raw+projected live continuation calls.",
+      "Call cap is lower than the required raw+projected+economic-denied live continuation calls.",
     );
   }
 
@@ -447,6 +456,27 @@ async function runConversationContinuationProjectionSmoke(
         projectionEnabled: true,
       });
     liveProviderCalls += projectedConversationContinuation.liveProviderCalls;
+    if (liveProviderCalls > maxProviderCalls) {
+      throw new Error("Live provider call cap exceeded.");
+    }
+
+    const economicDeniedConversationContinuation =
+      await callConversationContinuationBranch(secretStorage, {
+        profile: effectiveProfile,
+        target,
+        branch: "economicDeniedConversationContinuation",
+        projectionEnabled: true,
+        economicPolicy: {
+          provider: target.requestedProvider,
+          model: target.model,
+          policyId: "continuation-projection-economics-v1-smoke",
+          admit: false,
+          reason:
+            "Smoke branch forces economic fallback while preserving epistemic admission.",
+        },
+      });
+    liveProviderCalls +=
+      economicDeniedConversationContinuation.liveProviderCalls;
     if (liveProviderCalls > maxProviderCalls) {
       throw new Error("Live provider call cap exceeded.");
     }
@@ -497,6 +527,37 @@ async function runConversationContinuationProjectionSmoke(
       );
     }
     if (
+      !economicDeniedConversationContinuation.decisionTelemetry.some(
+        (decision) =>
+          decision.status === "denied" &&
+          decision.reason === "economic_policy_denied" &&
+          decision.decisionKind === "denied_economic",
+      )
+    ) {
+      throw new Error(
+        `Economic-denied AgentConversationRunner continuation did not report economic fallback for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      economicDeniedConversationContinuation.decisionTelemetry.some(
+        (decision) => decision.status === "admitted",
+      )
+    ) {
+      throw new Error(
+        `Economic-denied AgentConversationRunner continuation unexpectedly admitted projection for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      !economicDeniedConversationContinuation.requestInspection
+        .rawLiteralVisible ||
+      economicDeniedConversationContinuation.requestInspection
+        .checkpointProjectionVisible
+    ) {
+      throw new Error(
+        `Economic-denied AgentConversationRunner continuation should fall back to raw replay for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
       projectedConversationContinuation.requestChars >=
         rawConversationContinuation.requestChars
     ) {
@@ -530,9 +591,14 @@ async function runConversationContinuationProjectionSmoke(
       },
       rawConversationContinuation,
       projectedConversationContinuation,
+      economicDeniedConversationContinuation,
       deltas: {
         projectedVsRaw: calculateConversationContinuationDelta(
           projectedConversationContinuation,
+          rawConversationContinuation,
+        ),
+        economicDeniedVsRaw: calculateConversationContinuationDelta(
+          economicDeniedConversationContinuation,
           rawConversationContinuation,
         ),
       },
@@ -1168,6 +1234,7 @@ async function callConversationContinuationBranch(
     target: SmokeTarget;
     branch: ConversationContinuationBranchReport["branch"];
     projectionEnabled: boolean;
+    economicPolicy?: AgentTaskContinuationProjectionEconomicPolicy;
   },
 ): Promise<ConversationContinuationBranchReport> {
   const inspections: RequestInspection[] = [];
@@ -1226,6 +1293,7 @@ async function callConversationContinuationBranch(
       includeTests: false,
     },
     enableContinuationContextProjection: options.projectionEnabled,
+    continuationProjectionEconomicPolicy: options.economicPolicy,
     onContinuationProjectionDecision: async (decision) => {
       projectionDecisions.push({
         attempt: decision.attempt,
@@ -1233,9 +1301,11 @@ async function callConversationContinuationBranch(
         previousStatus: decision.result.status,
         status: decision.status,
         reason: decision.reason,
+        decisionKind: decision.decisionKind,
         projectedReferenceCount: decision.projectedReferenceCount,
         consumedStepCount: decision.consumedStepCount,
         projectedPaths: decision.projectedPaths,
+        economics: decision.economics,
         errorMessage: decision.errorMessage,
       });
     },

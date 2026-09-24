@@ -24,6 +24,7 @@ suite("Agent task continuation projection policy", () => {
 
     assert.strictEqual(decision.status, "disabled");
     assert.strictEqual(decision.reason, "flag_disabled");
+    assert.strictEqual(decision.decisionKind, "disabled");
     assert.strictEqual(builderCalled, false);
   });
 
@@ -38,6 +39,7 @@ suite("Agent task continuation projection policy", () => {
 
     assert.strictEqual(decision.status, "admitted");
     assert.strictEqual(decision.reason, "admitted");
+    assert.strictEqual(decision.decisionKind, "admitted");
     assert.strictEqual(decision.projectedReferenceCount, 1);
     assert.strictEqual(decision.consumedStepCount, 1);
     assert.deepStrictEqual(decision.projectedPaths, ["src/fixture.ts"]);
@@ -55,6 +57,7 @@ suite("Agent task continuation projection policy", () => {
 
     assert.strictEqual(decision.status, "denied");
     assert.strictEqual(decision.reason, "empty_projection");
+    assert.strictEqual(decision.decisionKind, "denied_epistemic");
     assert.strictEqual(decision.contextProjection, undefined);
   });
 
@@ -71,6 +74,7 @@ suite("Agent task continuation projection policy", () => {
 
     assert.strictEqual(decision.status, "error");
     assert.strictEqual(decision.reason, "builder_error");
+    assert.strictEqual(decision.decisionKind, "error");
     assert.match(decision.errorMessage ?? "", /projection failed/);
     assert.strictEqual(decision.contextProjection, undefined);
   });
@@ -92,7 +96,105 @@ suite("Agent task continuation projection policy", () => {
 
     assert.strictEqual(decision.status, "denied");
     assert.strictEqual(decision.reason, "invalid_consumed_steps");
+    assert.strictEqual(decision.decisionKind, "denied_epistemic");
     assert.strictEqual(decision.contextProjection, undefined);
+  });
+
+  test("denies otherwise valid projection when the provider economic policy rejects it", () => {
+    const decision = resolveAgentTaskContinuationContextProjection(
+      createRecoverableResult(),
+      {
+        enabled: true,
+        buildContinuationContextProjection: () => createValidProjection(),
+        economicPolicy: {
+          provider: "zai",
+          model: "glm-5.3-flash",
+          policyId: "continuation-projection-economics-v1",
+          admit: false,
+          reason:
+            "Repeated GLM profile matrix reduced input but did not clear output/reasoning/latency stability.",
+        },
+      },
+    );
+
+    assert.strictEqual(decision.status, "denied");
+    assert.strictEqual(decision.reason, "economic_policy_denied");
+    assert.strictEqual(decision.decisionKind, "denied_economic");
+    assert.strictEqual(decision.contextProjection, undefined);
+    assert.deepStrictEqual(decision.economics, {
+      provider: "zai",
+      model: "glm-5.3-flash",
+      policyId: "continuation-projection-economics-v1",
+      action: "deny",
+      reason:
+        "Repeated GLM profile matrix reduced input but did not clear output/reasoning/latency stability.",
+    });
+    assert.deepStrictEqual(decision.projectedPaths, ["src/fixture.ts"]);
+  });
+
+  test("does not evaluate economics before epistemic admission passes", () => {
+    const decision = resolveAgentTaskContinuationContextProjection(
+      createRecoverableResult(),
+      {
+        enabled: true,
+        buildContinuationContextProjection: () => ({
+          ...createValidProjection(),
+          checkpoint: {
+            ...createValidProjection().checkpoint!,
+            freshness: "needs_revalidation",
+          },
+        }),
+        economicPolicy: {
+          provider: "deepseek",
+          model: "deepseek-v4-flash",
+          policyId: "continuation-projection-economics-v1",
+          admit: true,
+          reason: "DeepSeek repeated profile matrix was stable.",
+        },
+      },
+    );
+
+    assert.strictEqual(decision.status, "denied");
+    assert.strictEqual(decision.reason, "checkpoint_not_fresh");
+    assert.strictEqual(decision.decisionKind, "denied_epistemic");
+    assert.strictEqual(decision.contextProjection, undefined);
+    assert.strictEqual(decision.economics, undefined);
+  });
+
+  test("admits with provider effort preference as telemetry without changing epistemic authority", () => {
+    const decision = resolveAgentTaskContinuationContextProjection(
+      createRecoverableResult(),
+      {
+        enabled: true,
+        buildContinuationContextProjection: () => createValidProjection(),
+        economicPolicy: {
+          provider: "deepseek",
+          model: "deepseek-v4-flash",
+          policyId: "continuation-projection-economics-v1",
+          admit: true,
+          reason:
+            "Repeated DeepSeek profile matrix showed stable input and latency savings.",
+          providerEffortPreference: "fast",
+        },
+      },
+    );
+
+    assert.strictEqual(decision.status, "admitted");
+    assert.strictEqual(decision.reason, "admitted");
+    assert.strictEqual(
+      decision.decisionKind,
+      "admitted_with_provider_preference",
+    );
+    assert.ok(decision.contextProjection);
+    assert.deepStrictEqual(decision.economics, {
+      provider: "deepseek",
+      model: "deepseek-v4-flash",
+      policyId: "continuation-projection-economics-v1",
+      action: "admit_with_provider_preference",
+      reason:
+        "Repeated DeepSeek profile matrix showed stable input and latency savings.",
+      providerEffortPreference: "fast",
+    });
   });
 });
 

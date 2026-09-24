@@ -722,3 +722,34 @@ This smoke intentionally scripts the pre-continuation read decisions to force a 
 | Z.AI/GLM | projected | 1 | 20 | `8,120` | `1,752` | `598` | `441` | `12.856s` | `admitted / admitted`, 8 refs |
 
 Projected-vs-raw deltas were `-3,526` request chars and `-1,237` input tokens for DeepSeek, with output unchanged and latency down `715ms`; and `-3,209` request chars and `-793` input tokens for Z.AI/GLM, with output `+86`, reasoning `+44` and latency down `71ms`. Both projected branches hid the raw consumed literal sentinel, exposed checkpoint projection, preserved the read tool surface and recorded no extra live provider calls.
+
+### Provider-aware continuation enablement gate
+
+Step 19 then added an economic gate after the existing continuation projection admission policy. The ordering is explicit: epistemic admission still runs first and remains provider-independent. Only after a projection is sufficient, fresh, gap-free, backed by path/sourceVersion provenance and linked to valid consumed steps can the optional economic policy admit it, deny it or report a provider effort preference. The decision telemetry now includes `decisionKind`, separating `denied_epistemic` from `denied_economic` and `admitted_with_provider_preference`, plus sanitized `economics` metadata when present. No prompt text, raw model response or credential data is stored.
+
+Focused deterministic coverage proves three boundary cases:
+
+- otherwise valid projection denied by provider economics returns `denied / economic_policy_denied / denied_economic` and falls back to raw replay;
+- stale or otherwise invalid checkpoint state stops at `denied_epistemic` and does not evaluate economics;
+- an admitted provider effort preference is reported as telemetry without changing sufficiency, provenance or tool authority.
+
+The real `AgentConversationRunner` smoke was extended from two branches to three:
+
+```text
+rawConversationContinuation
+projectedConversationContinuation
+economicDeniedConversationContinuation
+```
+
+Run `conversation-continuation-projection-2026-09-24T15-45-59-794Z` passed in 6 live provider calls through the normal Development Host profile/Secret Storage path. The economic-denied branch constructs a valid projection, rejects it only through the economic policy, and must render raw replay rather than checkpoint projection.
+
+| Provider | Branch | Request chars | Input | Output | Reasoning | Latency | Telemetry |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| DeepSeek | raw | `11,760` | `3,118` | `31` | n/a | `1.851s` | `disabled / flag_disabled` |
+| DeepSeek | projected | `8,234` | `1,881` | `31` | n/a | `1.228s` | `admitted / admitted` |
+| DeepSeek | economic-denied | `11,760` | `3,118` | `88` | n/a | `1.053s` | `denied / economic_policy_denied / denied_economic` |
+| Z.AI/GLM | raw | `11,329` | `2,545` | `714` | `533` | `19.016s` | `disabled / flag_disabled` |
+| Z.AI/GLM | projected | `8,120` | `1,753` | `949` | `823` | `23.693s` | `admitted / admitted` |
+| Z.AI/GLM | economic-denied | `11,329` | `2,545` | `768` | `603` | `20.776s` | `denied / economic_policy_denied / denied_economic` |
+
+The key property is structural, not that the forced economic-denied branch is cheaper: request chars and input tokens match raw replay exactly for both providers, checkpoint projection is not visible, raw evidence remains visible, and live provider calls do not increase. This proves economic fallback can prevent projection admission without weakening the universal epistemic gate or changing ordinary tool, approval, verification and mutation authority.

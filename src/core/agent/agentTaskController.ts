@@ -13,6 +13,7 @@ import {
   AgentWorkingSetCommand,
   AgentWorkingSetFile,
 } from "./agentTypes";
+import { ModelLatencyPreference } from "../modelRequestPolicy";
 
 export interface AgentTaskContinuationEvent {
   attempt: number;
@@ -36,6 +37,14 @@ export type AgentTaskContinuationProjectionStatus =
   | "denied"
   | "error";
 
+export type AgentTaskContinuationProjectionDecisionKind =
+  | "disabled"
+  | "admitted"
+  | "admitted_with_provider_preference"
+  | "denied_epistemic"
+  | "denied_economic"
+  | "error";
+
 export type AgentTaskContinuationProjectionReason =
   | "admitted"
   | "flag_disabled"
@@ -51,22 +60,47 @@ export type AgentTaskContinuationProjectionReason =
   | "missing_provenance"
   | "invalid_provenance"
   | "missing_consumed_steps"
-  | "invalid_consumed_steps";
+  | "invalid_consumed_steps"
+  | "economic_policy_denied";
+
+export interface AgentTaskContinuationProjectionEconomicPolicy {
+  provider?: string;
+  model?: string;
+  policyId?: string;
+  admit: boolean;
+  reason: string;
+  providerEffortPreference?: ModelLatencyPreference;
+}
+
+export interface AgentTaskContinuationProjectionEconomicDecision {
+  provider?: string;
+  model?: string;
+  policyId?: string;
+  action: "admit" | "deny" | "admit_with_provider_preference";
+  reason: string;
+  providerEffortPreference?: ModelLatencyPreference;
+}
 
 export interface AgentTaskContinuationProjectionDecision
   extends AgentTaskContinuationEvent {
   status: AgentTaskContinuationProjectionStatus;
   reason: AgentTaskContinuationProjectionReason;
+  decisionKind: AgentTaskContinuationProjectionDecisionKind;
   contextProjection?: AgentRuntimeContextProjection;
   projectedReferenceCount: number;
   consumedStepCount: number;
   projectedPaths: string[];
+  economics?: AgentTaskContinuationProjectionEconomicDecision;
   errorMessage?: string;
 }
 
 export type AgentTaskContinuationContextProjectionBuilder = (
   options: AgentTaskContinuationEvent,
 ) => AgentRuntimeContextProjection | undefined;
+
+export type AgentTaskContinuationProjectionEconomicPolicyResolver = (
+  options: AgentTaskContinuationEvent,
+) => AgentTaskContinuationProjectionEconomicPolicy | undefined;
 
 export interface AgentTaskControllerOptions {
   runtime: AgentRuntime;
@@ -83,6 +117,9 @@ export interface AgentTaskControllerOptions {
   enableContinuationContextProjection?: boolean;
   buildContinuationContextProjection?:
     AgentTaskContinuationContextProjectionBuilder;
+  continuationProjectionEconomicPolicy?:
+    | AgentTaskContinuationProjectionEconomicPolicy
+    | AgentTaskContinuationProjectionEconomicPolicyResolver;
   onContinuationProjectionDecision?(
     decision: AgentTaskContinuationProjectionDecision,
   ): void | Promise<void>;
@@ -119,6 +156,10 @@ export async function runAgentTaskWithContinuations(
           Boolean(options.buildContinuationContextProjection),
         buildContinuationContextProjection:
           options.buildContinuationContextProjection,
+        economicPolicy: resolveContinuationProjectionEconomicPolicy(
+          options.continuationProjectionEconomicPolicy,
+          event,
+        ),
       },
     );
     await options.onContinuationProjectionDecision?.(projectionDecision);
@@ -161,6 +202,7 @@ export function resolveAgentTaskContinuationContextProjection(
     enabled?: boolean;
     buildContinuationContextProjection?:
       AgentTaskContinuationContextProjectionBuilder;
+    economicPolicy?: AgentTaskContinuationProjectionEconomicPolicy;
   },
 ): AgentTaskContinuationProjectionDecision {
   const baseDecision = (
@@ -171,6 +213,7 @@ export function resolveAgentTaskContinuationContextProjection(
     ...event,
     status,
     reason,
+    decisionKind: getContinuationProjectionDecisionKind(status, reason),
     projectedReferenceCount: 0,
     consumedStepCount: 0,
     projectedPaths: [],
@@ -206,10 +249,94 @@ export function resolveAgentTaskContinuationContextProjection(
     return baseDecision("denied", admission.reason, admission.details);
   }
 
+  const economics = inspectContinuationProjectionEconomics(
+    options.economicPolicy,
+  );
+  if (economics?.action === "deny") {
+    return baseDecision("denied", "economic_policy_denied", {
+      ...admission.details,
+      decisionKind: "denied_economic",
+      economics,
+    });
+  }
+
   return baseDecision("admitted", "admitted", {
     contextProjection,
+    ...(economics ? {
+      decisionKind: economics.action === "admit_with_provider_preference"
+        ? "admitted_with_provider_preference"
+        : "admitted",
+      economics,
+    } : {}),
     ...admission.details,
   });
+}
+
+function resolveContinuationProjectionEconomicPolicy(
+  policy:
+    | AgentTaskContinuationProjectionEconomicPolicy
+    | AgentTaskContinuationProjectionEconomicPolicyResolver
+    | undefined,
+  event: AgentTaskContinuationEvent,
+): AgentTaskContinuationProjectionEconomicPolicy | undefined {
+  if (!policy) {
+    return undefined;
+  }
+
+  return typeof policy === "function" ? policy(event) : policy;
+}
+
+function getContinuationProjectionDecisionKind(
+  status: AgentTaskContinuationProjectionStatus,
+  reason: AgentTaskContinuationProjectionReason,
+): AgentTaskContinuationProjectionDecisionKind {
+  if (status === "disabled") {
+    return "disabled";
+  }
+
+  if (status === "error") {
+    return "error";
+  }
+
+  if (status === "admitted") {
+    return "admitted";
+  }
+
+  return reason === "economic_policy_denied"
+    ? "denied_economic"
+    : "denied_epistemic";
+}
+
+function inspectContinuationProjectionEconomics(
+  policy: AgentTaskContinuationProjectionEconomicPolicy | undefined,
+): AgentTaskContinuationProjectionEconomicDecision | undefined {
+  if (!policy) {
+    return undefined;
+  }
+
+  const base = {
+    ...(policy.provider ? { provider: policy.provider } : {}),
+    ...(policy.model ? { model: policy.model } : {}),
+    ...(policy.policyId ? { policyId: policy.policyId } : {}),
+    reason: policy.reason,
+    ...(policy.providerEffortPreference
+      ? { providerEffortPreference: policy.providerEffortPreference }
+      : {}),
+  };
+
+  if (!policy.admit) {
+    return {
+      ...base,
+      action: "deny",
+    };
+  }
+
+  return {
+    ...base,
+    action: policy.providerEffortPreference
+      ? "admit_with_provider_preference"
+      : "admit",
+  };
 }
 
 export function shouldContinueAgentTask(result: AgentRunResult): boolean {
