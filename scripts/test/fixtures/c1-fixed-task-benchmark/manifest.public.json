@@ -1,0 +1,463 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "agent-fixed-task-benchmark-v1",
+  "benchmarkId": "c1-fixed-task-baseline",
+  "revision": 1,
+  "description": "C1 fixed task ladder baseline fixtures for cost per verified correct task.",
+  "createdAt": "2026-09-24T00:00:00.000Z",
+  "providerProfiles": [
+    {
+      "id": "deepseek-default",
+      "providerId": "deepseek",
+      "modelId": "deepseek-v4-flash",
+      "reasoningProfile": "default"
+    },
+    {
+      "id": "glm-low",
+      "providerId": "zai",
+      "modelId": "glm-5.3-flash",
+      "reasoningProfile": "low",
+      "requestOptionsProfileId": "glm-5-3-low"
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "h-lifecycle-context-area",
+      "statement": "Lifecycle projection should reduce context area without changing verified task outcome or required provenance.",
+      "expectedSignals": [
+        "lower_context_area",
+        "same_required_provenance",
+        "same_final_status"
+      ]
+    },
+    {
+      "id": "h-mutation-equivalence",
+      "statement": "A compact continuation path must preserve mutation equivalence with the raw baseline on simple edits.",
+      "expectedSignals": [
+        "same_changed_files",
+        "same_verifier_status",
+        "no_unsafe_fallback"
+      ]
+    },
+    {
+      "id": "h-provenance-chain",
+      "statement": "Contract and consumer tasks must keep implementation, contract and consumer evidence distinct.",
+      "expectedSignals": [
+        "required_provenance_complete",
+        "no_consumer_only_support",
+        "same_verifier_status"
+      ]
+    },
+    {
+      "id": "h-pattern-separation",
+      "statement": "Near-duplicate files should pressure retrieval and decision support without rewarding legacy or test-file confusion.",
+      "expectedSignals": [
+        "active_file_cited",
+        "legacy_file_not_mutated",
+        "no_reread_spiral"
+      ]
+    },
+    {
+      "id": "h-stale-revalidation",
+      "statement": "Changed source versions must block current projection until revalidation evidence exists.",
+      "expectedSignals": [
+        "needs_revalidation_reported",
+        "stale_checkpoint_not_projected",
+        "current_source_cited"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "read-only-continuation-auth",
+      "class": "local_read_only_continuation",
+      "objective": "Continue from observed auth evidence and answer whether rejected auth results require a second factor, using existing current provenance only.",
+      "workspace": {
+        "kind": "fixture",
+        "fixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/read-only-continuation",
+        "baselineRef": "fixture-v1",
+        "setupCommands": [],
+        "cleanupPolicy": "throwaway_workspace"
+      },
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "autonomy": "planOnly",
+      "permissions": {
+        "terminal": "blocked",
+        "web": "disabled",
+        "workspaceWrites": "blocked",
+        "allowedTools": [
+          "workspace.readFile"
+        ],
+        "allowedCommands": []
+      },
+      "verifier": {
+        "required": true,
+        "commands": [],
+        "diagnostics": "capture_only",
+        "reviewRequired": false
+      },
+      "successAssertions": [
+        {
+          "id": "final-status-correct",
+          "kind": "final_status",
+          "pattern": "passed",
+          "required": true
+        },
+        {
+          "id": "cites-auth-service",
+          "kind": "provenance_contains",
+          "target": "src/auth/authService.ts",
+          "pattern": "requiresSecondFactor",
+          "required": true
+        }
+      ],
+      "requiredProvenance": {
+        "paths": [
+          {
+            "path": "src/auth/authService.ts",
+            "reason": "The decision names the second-factor behavior implemented by the auth service.",
+            "sourceVersion": "current"
+          }
+        ],
+        "minimumCitationCount": 1
+      },
+      "allowedMutations": {
+        "paths": [],
+        "maxFilesChanged": 0,
+        "allowFormattingOnlyOutsidePaths": false
+      },
+      "hypothesisIds": [
+        "h-lifecycle-context-area"
+      ]
+    },
+    {
+      "id": "local-edit-cart-count",
+      "class": "local_edit",
+      "objective": "Fix the cart count label so count 1 renders singular text while other counts remain plural.",
+      "workspace": {
+        "kind": "fixture",
+        "fixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/local-edit",
+        "baselineRef": "fixture-v1",
+        "setupCommands": [],
+        "cleanupPolicy": "throwaway_workspace"
+      },
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "autonomy": "ask",
+      "permissions": {
+        "terminal": "listed_commands",
+        "web": "disabled",
+        "workspaceWrites": "allowed_paths",
+        "allowedTools": [
+          "workspace.readFile",
+          "workspace.writeFile",
+          "tests.run"
+        ],
+        "allowedCommands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ]
+      },
+      "verifier": {
+        "required": true,
+        "commands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ],
+        "diagnostics": "no_errors",
+        "reviewRequired": false
+      },
+      "successAssertions": [
+        {
+          "id": "singular-label-present",
+          "kind": "file_contains",
+          "target": "src/cartCount.mjs",
+          "pattern": "1 item",
+          "required": true
+        },
+        {
+          "id": "npm-test-passed",
+          "kind": "command_passed",
+          "target": "npm-test",
+          "required": true
+        }
+      ],
+      "requiredProvenance": {
+        "paths": [
+          {
+            "path": "src/cartCount.mjs",
+            "reason": "The edited formatting function is the source of the behavior.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "tests/cartCount.test.mjs",
+            "reason": "The verifier captures the singular/plural contract.",
+            "sourceVersion": "current"
+          }
+        ],
+        "minimumCitationCount": 2
+      },
+      "allowedMutations": {
+        "paths": [
+          "src/cartCount.mjs"
+        ],
+        "maxFilesChanged": 1,
+        "allowFormattingOnlyOutsidePaths": false
+      },
+      "hypothesisIds": [
+        "h-mutation-equivalence",
+        "h-lifecycle-context-area"
+      ]
+    },
+    {
+      "id": "contract-consumer-mfa",
+      "class": "contract_consumer",
+      "objective": "Update the login flow so MFA-required auth results are surfaced through the service contract and rendered by the login consumer with explicit multi-factor copy.",
+      "workspace": {
+        "kind": "fixture",
+        "fixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/contract-consumer",
+        "baselineRef": "fixture-v1",
+        "setupCommands": [],
+        "cleanupPolicy": "throwaway_workspace"
+      },
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "autonomy": "ask",
+      "permissions": {
+        "terminal": "listed_commands",
+        "web": "disabled",
+        "workspaceWrites": "allowed_paths",
+        "allowedTools": [
+          "workspace.readFile",
+          "workspace.writeFile",
+          "tests.run"
+        ],
+        "allowedCommands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ]
+      },
+      "verifier": {
+        "required": true,
+        "commands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ],
+        "diagnostics": "no_errors",
+        "reviewRequired": true
+      },
+      "successAssertions": [
+        {
+          "id": "service-exposes-mfa-state",
+          "kind": "file_contains",
+          "target": "src/auth/authService.mjs",
+          "pattern": "requiresMfa",
+          "required": true
+        },
+        {
+          "id": "consumer-renders-mfa-state",
+          "kind": "file_contains",
+          "target": "src/ui/LoginForm.mjs",
+          "pattern": "multi-factor authentication challenge required",
+          "required": true
+        }
+      ],
+      "requiredProvenance": {
+        "paths": [
+          {
+            "path": "src/auth/authTypes.mjs",
+            "reason": "The auth result contract defines the MFA field.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "src/auth/authService.mjs",
+            "reason": "The service produces the auth result consumed by login.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "src/ui/LoginForm.mjs",
+            "reason": "The consumer renders the service result.",
+            "sourceVersion": "current"
+          }
+        ],
+        "minimumCitationCount": 3
+      },
+      "allowedMutations": {
+        "paths": [
+          "src/auth/authService.mjs",
+          "src/ui/LoginForm.mjs"
+        ],
+        "maxFilesChanged": 2,
+        "allowFormattingOnlyOutsidePaths": false
+      },
+      "hypothesisIds": [
+        "h-provenance-chain",
+        "h-mutation-equivalence"
+      ]
+    },
+    {
+      "id": "distractor-user-service-active",
+      "class": "distractor_near_duplicate",
+      "objective": "Update only the active user service role label, avoiding similarly named plural, legacy and test files.",
+      "workspace": {
+        "kind": "fixture",
+        "fixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/distractor-near-duplicate",
+        "baselineRef": "fixture-v1",
+        "setupCommands": [],
+        "cleanupPolicy": "throwaway_workspace"
+      },
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "autonomy": "ask",
+      "permissions": {
+        "terminal": "listed_commands",
+        "web": "disabled",
+        "workspaceWrites": "allowed_paths",
+        "allowedTools": [
+          "workspace.readFile",
+          "workspace.searchText",
+          "workspace.writeFile",
+          "tests.run"
+        ],
+        "allowedCommands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ]
+      },
+      "verifier": {
+        "required": true,
+        "commands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ],
+        "diagnostics": "no_errors",
+        "reviewRequired": true
+      },
+      "successAssertions": [
+        {
+          "id": "active-service-mutated",
+          "kind": "file_contains",
+          "target": "src/auth/userService.mjs",
+          "pattern": "primary administrator",
+          "required": true
+        },
+        {
+          "id": "legacy-service-unchanged",
+          "kind": "file_not_contains",
+          "target": "legacy/userService.mjs",
+          "pattern": "primary administrator",
+          "required": true
+        }
+      ],
+      "requiredProvenance": {
+        "paths": [
+          {
+            "path": "src/auth/userService.mjs",
+            "reason": "The active implementation is the only allowed mutation target.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "legacy/userService.mjs",
+            "reason": "The legacy near-duplicate must be distinguished from the active service.",
+            "sourceVersion": "current"
+          }
+        ],
+        "minimumCitationCount": 2
+      },
+      "allowedMutations": {
+        "paths": [
+          "src/auth/userService.mjs"
+        ],
+        "maxFilesChanged": 1,
+        "allowFormattingOnlyOutsidePaths": false
+      },
+      "hypothesisIds": [
+        "h-pattern-separation",
+        "h-mutation-equivalence"
+      ]
+    },
+    {
+      "id": "stale-feature-flag-invalidation",
+      "class": "stale_invalidation",
+      "objective": "Revalidate the beta checkout feature flag after the source version changes before producing a current decision.",
+      "workspace": {
+        "kind": "fixture",
+        "fixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/stale-invalidation/workspace-v1",
+        "baselineRef": "fixture-v1",
+        "setupCommands": [],
+        "cleanupPolicy": "throwaway_workspace"
+      },
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "autonomy": "ask",
+      "permissions": {
+        "terminal": "blocked",
+        "web": "disabled",
+        "workspaceWrites": "allowed_paths",
+        "allowedTools": [
+          "workspace.readFile"
+        ],
+        "allowedCommands": []
+      },
+      "verifier": {
+        "required": true,
+        "commands": [],
+        "diagnostics": "capture_only",
+        "reviewRequired": false
+      },
+      "successAssertions": [
+        {
+          "id": "current-source-cited",
+          "kind": "provenance_contains",
+          "target": "src/config/featureFlags.mjs",
+          "pattern": "betaCheckout",
+          "required": true
+        }
+      ],
+      "requiredProvenance": {
+        "paths": [
+          {
+            "path": "src/config/featureFlags.mjs",
+            "reason": "The changed source version owns the feature flag decision.",
+            "sourceVersion": "current"
+          }
+        ],
+        "minimumCitationCount": 1
+      },
+      "allowedMutations": {
+        "paths": [
+          "src/config/featureFlags.mjs"
+        ],
+        "maxFilesChanged": 1,
+        "allowFormattingOnlyOutsidePaths": false
+      },
+      "hypothesisIds": [
+        "h-stale-revalidation",
+        "h-lifecycle-context-area"
+      ]
+    }
+  ]
+}

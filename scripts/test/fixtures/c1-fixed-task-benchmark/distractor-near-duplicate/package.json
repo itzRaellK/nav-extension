@@ -1,0 +1,8 @@
+{
+  "name": "nav-c1-distractor-near-duplicate",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node src/auth/userService.test.mjs"
+  }
+}

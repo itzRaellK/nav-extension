@@ -740,7 +740,19 @@ Decision: add `src/test/agentBenchmarkNegativeOptimization.test.ts` as determini
 
 Alternatives: relying only on positive projection/report tests was rejected because C1 explicitly treats unsafe optimization as a first-class failure mode. Duplicating production admission logic inside the benchmark harness was rejected where exported primitives already exist. Running live provider tests for these negatives was rejected because the gate is structural and should fail fast without cost or model variance.
 
-Consequences: C1.3 is complete and the suite now passes 627 tests. The next C1 step is C1.4: build the first fixed task ladder fixtures, starting with read-only continuation, local edit, contract/consumer, distractor/near-duplicate and stale/invalidation before mutation-heavy or subtask cases.
+Consequences: C1.3 completed with 627 tests passing and made C1.4 the next step at that point: build the first fixed task ladder fixtures, starting with read-only continuation, local edit, contract/consumer, distractor/near-duplicate and stale/invalidation before mutation-heavy or subtask cases. ADR-50 later completed that fixture slice.
+
+### ADR-2026-09-24-50: Add C1 Fixed Task Ladder Fixtures
+
+Date: 2026-09-24. Status: accepted C1.4 implementation slice.
+
+Context: C1.1-C1.3 defined the benchmark manifest, report schema and negative optimization gates, but there was not yet a versioned, reproducible fixed-task ladder for running real baseline/projection comparisons. Without concrete fixtures, the next live measurements would still depend on ad hoc task selection and could confuse public task state with private evaluator expectations.
+
+Decision: add the first five C1 task classes under `scripts/test/fixtures/c1-fixed-task-benchmark/`: local read-only continuation, local edit, contract/consumer, distractor/near-duplicate and stale/invalidation. `manifest.public.json` carries the public task ladder, provider profiles, hypotheses, permissions, verifier expectations, required provenance and allowed mutations. `evaluator.private.json` carries hidden outcome patterns and material-evidence notes and remains outside the runtime-facing public projection. `src/test/agentBenchmarkFixtures.test.ts` validates public manifest loading, first-five class coverage, public/private separation, evaluator alignment, resolvable fixture/provenance/mutation paths and a changed stale source pair.
+
+Alternatives: running the first C1 pilot against the production repo was rejected because it would make measurement less reproducible and risk conflating benchmark setup with real workspace noise. Putting private evaluator requirements in the public manifest was rejected because it could leak hidden answers to the model. Building all ten task classes at once was rejected because mutation-heavy, long-running and subtask cases should follow after the first baseline arms are established.
+
+Consequences: C1.4 is complete and the suite now passes 633 tests. The fixtures are scaffolding only: they do not call providers, enable projection broadly or add runtime architecture. The next step is C1.5, baseline arms: define Arm A as current runtime/raw replay and Arm B as the narrow B1 lifecycle projection only where the task reaches continuation.
 
 ## Open Work
 

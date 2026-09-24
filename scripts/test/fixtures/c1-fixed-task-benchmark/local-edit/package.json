@@ -1,0 +1,8 @@
+{
+  "name": "nav-c1-local-edit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/cartCount.test.mjs"
+  }
+}

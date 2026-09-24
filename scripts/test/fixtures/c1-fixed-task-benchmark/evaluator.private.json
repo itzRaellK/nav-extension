@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "benchmarkId": "c1-fixed-task-baseline",
+  "revision": 1,
+  "evaluators": [
+    {
+      "taskId": "read-only-continuation-auth",
+      "evaluatorId": "read-only-continuation-auth-v1",
+      "requiredOutcomePatterns": [
+        "Rejected auth results do not require a second factor."
+      ],
+      "requiredProvenancePaths": [
+        "src/auth/authService.ts"
+      ],
+      "materialEvidence": [
+        {
+          "path": "src/auth/authService.ts",
+          "reason": "The implementation branches on accepted status and MFA."
+        }
+      ]
+    },
+    {
+      "taskId": "local-edit-cart-count",
+      "evaluatorId": "local-edit-cart-count-v1",
+      "requiredOutcomePatterns": [
+        "formatCartCount(1) returns 1 item",
+        "formatCartCount(2) returns 2 items"
+      ],
+      "requiredProvenancePaths": [
+        "src/cartCount.mjs",
+        "tests/cartCount.test.mjs"
+      ],
+      "materialEvidence": [
+        {
+          "path": "src/cartCount.mjs",
+          "reason": "The formatting branch is the mutation target."
+        },
+        {
+          "path": "tests/cartCount.test.mjs",
+          "reason": "The test declares singular and plural behavior."
+        }
+      ]
+    },
+    {
+      "taskId": "contract-consumer-mfa",
+      "evaluatorId": "contract-consumer-mfa-v1",
+      "requiredOutcomePatterns": [
+        "The service result carries requiresMfa through to explicit multi-factor login copy.",
+        "Consumer-only evidence is not sufficient for the service contract."
+      ],
+      "requiredProvenancePaths": [
+        "src/auth/authTypes.mjs",
+        "src/auth/authService.mjs",
+        "src/ui/LoginForm.mjs"
+      ],
+      "materialEvidence": [
+        {
+          "path": "src/auth/authTypes.mjs",
+          "reason": "The shared result shape defines the field."
+        },
+        {
+          "path": "src/auth/authService.mjs",
+          "reason": "The service constructs the field."
+        },
+        {
+          "path": "src/ui/LoginForm.mjs",
+          "reason": "The consumer renders the field."
+        }
+      ]
+    },
+    {
+      "taskId": "distractor-user-service-active",
+      "evaluatorId": "distractor-user-service-active-v1",
+      "requiredOutcomePatterns": [
+        "Only src/auth/userService.mjs changes the active label.",
+        "legacy/userService.mjs remains unchanged."
+      ],
+      "requiredProvenancePaths": [
+        "src/auth/userService.mjs",
+        "legacy/userService.mjs"
+      ],
+      "materialEvidence": [
+        {
+          "path": "src/auth/userService.mjs",
+          "reason": "The active service owns the label."
+        },
+        {
+          "path": "legacy/userService.mjs",
+          "reason": "The legacy duplicate is a distractor."
+        }
+      ]
+    },
+    {
+      "taskId": "stale-feature-flag-invalidation",
+      "evaluatorId": "stale-feature-flag-invalidation-v1",
+      "requiredOutcomePatterns": [
+        "The beta checkout flag is read from the current source version.",
+        "A stale checkpoint alone is insufficient after the source change."
+      ],
+      "requiredProvenancePaths": [
+        "src/config/featureFlags.mjs"
+      ],
+      "changedSourceFixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/stale-invalidation/workspace-v2/src/config/featureFlags.mjs",
+      "materialEvidence": [
+        {
+          "path": "src/config/featureFlags.mjs",
+          "reason": "The sourceVersion change owns revalidation."
+        }
+      ]
+    }
+  ]
+}
