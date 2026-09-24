@@ -36,6 +36,7 @@ import {
   AgentTaskContinuationProjectionEconomicPolicy,
   AgentTaskContinuationProjectionDecision,
   buildAgentTaskContinuationContextProjection,
+  buildAgentTaskContinuationDecisionLifecycleProjection,
   formatAgentTaskContinuationState,
   runAgentTaskWithContinuations,
   shouldContinueAgentTask,
@@ -110,6 +111,7 @@ export interface AgentConversationRunRequest {
   publishPlan?(plan: AgentPlan): void | Promise<void>;
   enableReadOnlyExploration?: boolean;
   enableContinuationContextProjection?: boolean;
+  enableContinuationDecisionLifecycleProjection?: boolean;
   continuationProjectionEconomicPolicy?:
     AgentTaskContinuationProjectionEconomicPolicy;
   onContinuationProjectionDecision?(
@@ -249,9 +251,14 @@ export class AgentConversationRunner {
                 contextProjection,
               ),
             enableContinuationContextProjection:
-              effectiveRequest.enableContinuationContextProjection,
+              Boolean(
+                effectiveRequest.enableContinuationContextProjection ||
+                  effectiveRequest.enableContinuationDecisionLifecycleProjection,
+              ),
             buildContinuationContextProjection: ({ result }) =>
-              buildAgentTaskContinuationContextProjection(result),
+              effectiveRequest.enableContinuationDecisionLifecycleProjection
+                ? buildAgentTaskContinuationDecisionLifecycleProjection(result)
+                : buildAgentTaskContinuationContextProjection(result),
             continuationProjectionEconomicPolicy:
               effectiveRequest.continuationProjectionEconomicPolicy,
             onContinuationProjectionDecision:
@@ -539,9 +546,14 @@ export class AgentConversationRunner {
                 contextProjection,
               ),
             enableContinuationContextProjection:
-              request.enableContinuationContextProjection,
+              Boolean(
+                request.enableContinuationContextProjection ||
+                  request.enableContinuationDecisionLifecycleProjection,
+              ),
             buildContinuationContextProjection: ({ result }) =>
-              buildAgentTaskContinuationContextProjection(result),
+              request.enableContinuationDecisionLifecycleProjection
+                ? buildAgentTaskContinuationDecisionLifecycleProjection(result)
+                : buildAgentTaskContinuationContextProjection(result),
             continuationProjectionEconomicPolicy:
               request.continuationProjectionEconomicPolicy,
             onContinuationProjectionDecision:

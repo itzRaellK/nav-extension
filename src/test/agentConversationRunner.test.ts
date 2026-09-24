@@ -315,6 +315,201 @@ suite("Agent conversation runner", () => {
     );
   });
 
+  test("uses lifecycle-driven continuation projection behind its own explicit flag", async () => {
+    const provider = new QueueProvider([
+      ...Array.from({ length: 20 }, (_, index) => ({
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.readFile",
+          input: { path: `src/lifecycle-${index}.ts` },
+        }),
+      })),
+      createFinalDecision("Finished from lifecycle projection."),
+    ]);
+    const readTool: AgentTool = {
+      name: "workspace.readFile",
+      description: "Read a lifecycle fixture file.",
+      inputSchema: {
+        type: "object",
+      },
+      risk: "read",
+      async execute(input) {
+        const path = typeof (input as { path?: unknown }).path === "string"
+          ? (input as { path: string }).path
+          : "src/lifecycle.ts";
+        return {
+          content: `RAW_LIFECYCLE_LITERAL_SHOULD_BE_OMITTED ${path} `.repeat(70),
+          metadata: {
+            path,
+            sha256: `sha-${path}`,
+          },
+        };
+      },
+    };
+    const projectionDecisions: Array<{
+      status: string;
+      reason: string;
+      projectedPaths: string[];
+    }> = [];
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-continuation-lifecycle",
+      goal: "Continue from lifecycle read evidence.",
+      provider,
+      tools: new AgentToolRegistry([readTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Continue from lifecycle read evidence.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-continuation-lifecycle",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      enableContinuationDecisionLifecycleProjection: true,
+      onContinuationProjectionDecision: async (decision) => {
+        projectionDecisions.push({
+          status: decision.status,
+          reason: decision.reason,
+          projectedPaths: decision.projectedPaths,
+        });
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    const continuationRequest = provider.requests[20];
+    assert.ok(continuationRequest, "Expected a continuation provider request.");
+    const serialized = JSON.stringify(continuationRequest.messages);
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(
+      result.responseContent,
+      "Finished from lifecycle projection.",
+    );
+    assert.match(serialized, /checkpointProjection/);
+    assert.match(serialized, /runner-continuation-lifecycle-continuation-decision-checkpoint/);
+    assert.match(serialized, /src\/lifecycle-19\.ts/);
+    assert.match(serialized, /sha-src\/lifecycle-19\.ts/);
+    assert.match(serialized, /covered by continuation checkpoint/);
+    assert.doesNotMatch(serialized, /RAW_LIFECYCLE_LITERAL_SHOULD_BE_OMITTED/);
+    assert.deepStrictEqual(projectionDecisions, [{
+      status: "admitted",
+      reason: "admitted",
+      projectedPaths: [
+        "src/lifecycle-12.ts",
+        "src/lifecycle-13.ts",
+        "src/lifecycle-14.ts",
+        "src/lifecycle-15.ts",
+        "src/lifecycle-16.ts",
+        "src/lifecycle-17.ts",
+        "src/lifecycle-18.ts",
+        "src/lifecycle-19.ts",
+      ],
+    }]);
+  });
+
+  test("keeps lifecycle-driven continuation projection default-off", async () => {
+    const provider = new QueueProvider([
+      ...Array.from({ length: 20 }, (_, index) => ({
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.readFile",
+          input: { path: `src/lifecycle-default-${index}.ts` },
+        }),
+      })),
+      createFinalDecision("Finished from raw lifecycle replay."),
+    ]);
+    const readTool: AgentTool = {
+      name: "workspace.readFile",
+      description: "Read a lifecycle default-off fixture file.",
+      inputSchema: {
+        type: "object",
+      },
+      risk: "read",
+      async execute(input) {
+        const path = typeof (input as { path?: unknown }).path === "string"
+          ? (input as { path: string }).path
+          : "src/lifecycle-default.ts";
+        return {
+          content: `RAW_LIFECYCLE_DEFAULT_OFF_LITERAL ${path} `.repeat(50),
+          metadata: {
+            path,
+            sha256: `sha-${path}`,
+          },
+        };
+      },
+    };
+    const projectionDecisions: Array<{
+      status: string;
+      reason: string;
+    }> = [];
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-continuation-lifecycle-default-off",
+      goal: "Continue from lifecycle read evidence without enabling projection.",
+      provider,
+      tools: new AgentToolRegistry([readTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Continue from lifecycle read evidence without projection.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-continuation-lifecycle-default-off",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      onContinuationProjectionDecision: async (decision) => {
+        projectionDecisions.push({
+          status: decision.status,
+          reason: decision.reason,
+        });
+      },
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    const continuationRequest = provider.requests[20];
+    assert.ok(continuationRequest, "Expected a continuation provider request.");
+    const serialized = JSON.stringify(continuationRequest.messages);
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(
+      result.responseContent,
+      "Finished from raw lifecycle replay.",
+    );
+    assert.deepStrictEqual(projectionDecisions, [{
+      status: "disabled",
+      reason: "flag_disabled",
+    }]);
+    assert.doesNotMatch(serialized, /checkpointProjection/);
+    assert.match(serialized, /RAW_LIFECYCLE_DEFAULT_OFF_LITERAL/);
+  });
+
   test("falls back to raw continuation replay when projection has no source versions", async () => {
     const provider = new QueueProvider([
       ...Array.from({ length: 20 }, (_, index) => ({

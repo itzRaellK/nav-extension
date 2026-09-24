@@ -1,5 +1,15 @@
 import { mergeAgentRunResults } from "./agentCorrection";
 import {
+  addAgentRuntimeDecisionObservation,
+  admitAgentRuntimeDecisionSupport,
+  closeAgentRuntimeDecision,
+  commitAgentRuntimeDecision,
+  createAgentRuntimeDecisionCheckpoint,
+  createAgentRuntimeDecisionObservationFromStep,
+  createAgentRuntimeDecisionState,
+  projectAgentRuntimeDecisionCheckpoint,
+} from "./agentDecisionLifecycle";
+import {
   AgentRuntime,
   getPendingWorkspaceChangeSetOperations,
 } from "./agentRuntime";
@@ -563,6 +573,73 @@ export function buildAgentTaskContinuationContextProjection(
       consumedStepIndexes: selectedReferences.map((entry) => entry.stepIndex),
     },
   };
+}
+
+export function buildAgentTaskContinuationDecisionLifecycleProjection(
+  result: AgentRunResult,
+  options: {
+    maxReferences?: number;
+    maxSummaryChars?: number;
+    maxProjectionChars?: number;
+  } = {},
+): AgentRuntimeContextProjection | undefined {
+  const maxReferences = Math.max(1, options.maxReferences ?? 8);
+  const maxSummaryChars = Math.max(80, options.maxSummaryChars ?? 220);
+  const observations = result.steps
+    .map((step) =>
+      createAgentRuntimeDecisionObservationFromStep(step, {
+        id: `continuation-observation-${step.index}`,
+        acquiredForDecisionId: `${result.runId}-continuation-decision`,
+        maxSummaryChars,
+      })
+    )
+    .filter((observation): observation is NonNullable<typeof observation> =>
+      Boolean(observation)
+    )
+    .slice(-maxReferences);
+
+  if (!observations.length) {
+    return undefined;
+  }
+
+  const decisionId = `${result.runId}-continuation-decision`;
+  let decision = createAgentRuntimeDecisionState({
+    id: decisionId,
+    objective: "Compact current runtime evidence for the next continuation.",
+    requirements: [{
+      id: "continuation-evidence",
+      description:
+        "Current versioned runtime observations must support continuation projection.",
+    }],
+  });
+
+  for (const observation of observations) {
+    decision = addAgentRuntimeDecisionObservation(decision, observation);
+  }
+
+  decision = admitAgentRuntimeDecisionSupport(decision, {
+    id: "continuation-support",
+    claim:
+      "Previous runtime evidence has current sourceVersion provenance and can be treated as compact continuation support.",
+    observationIds: observations.map((observation) => observation.id),
+    requirementIds: ["continuation-evidence"],
+  });
+  decision = commitAgentRuntimeDecision(decision, {
+    outcome:
+      "Previous runtime evidence has current sourceVersion provenance and can be treated as compact continuation support.",
+    supportIds: ["continuation-support"],
+  });
+  decision = closeAgentRuntimeDecision(decision);
+
+  return projectAgentRuntimeDecisionCheckpoint(
+    createAgentRuntimeDecisionCheckpoint(decision),
+    {
+      consumedStepIndexes: observations.map((observation) =>
+        observation.stepIndex
+      ),
+      maxProjectionChars: options.maxProjectionChars,
+    },
+  );
 }
 
 function formatContinuationChangeSet(result: AgentRunResult): string {
