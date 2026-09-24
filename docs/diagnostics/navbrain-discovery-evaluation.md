@@ -663,7 +663,7 @@ The lower-level dev-host continuation projection smoke was re-run after the poli
 
 ### Reasoning/thinking profile calibration for continuation projection
 
-The next exploratory calibration varied provider reasoning controls on the same synthetic continuation projection smoke. This is a single-sample profile check, not a policy decision. The goal was to see whether compact continuation projection interacts differently with GLM reasoning effort and DeepSeek thinking mode.
+The next exploratory calibration varied provider reasoning controls on the same synthetic continuation projection smoke. The first pass was a single-sample profile check, not a policy decision. The goal was to see whether compact continuation projection interacts differently with GLM reasoning effort and DeepSeek thinking mode.
 
 | Provider profile | Run id | Raw input/output/reasoning/latency | Projected input/output/reasoning/latency | Projected delta |
 | --- | --- | ---: | ---: | --- |
@@ -674,7 +674,39 @@ The next exploratory calibration varied provider reasoning controls on the same 
 | DeepSeek `thinking.type=disabled` | `continuation-projection-2026-09-24T11-53-36-325Z` | `2700 / 29 / n/a / 1.410s` | `1466 / 29 / n/a / 1.015s` | input/latency down |
 | DeepSeek `thinking.type=enabled` | `continuation-projection-2026-09-24T11-53-54-968Z` | `2725 / 150 / 63 / 1.825s` | `1491 / 196 / 37 / 1.626s` | input/reasoning/latency down, output up |
 
-Two observations matter for later policy work. First, DeepSeek accepted `thinking.type=enabled` and then reported reasoning tokens; default and explicit disabled behaved nearly identically in this fixture and did not report reasoning tokens. Second, GLM `low` is not automatically cheapest end-to-end for this continuation prompt: it zeroed reasoning but produced a slower projected branch in this single run. `high` was the best GLM sample here, while `max` increased projected output and latency. These results should seed a repeated profile matrix before any provider-aware default is changed.
+Two observations matter for later policy work. First, DeepSeek accepted `thinking.type=enabled` and then reported reasoning tokens; default and explicit disabled behaved nearly identically in this fixture and did not report reasoning tokens. Second, GLM `low` is not automatically cheapest end-to-end for this continuation prompt: it zeroed reasoning but produced a slower projected branch in this single run. `high` was the best GLM sample here, while `max` increased projected output and latency. These results seeded the repeated profile matrix below before any provider-aware default change.
+
+### Repeated continuation profile matrix
+
+The follow-up matrix added `npm run test:agent:continuation-profile-matrix`, a sanitized live runner that repeats the same continuation projection smoke across a provider/profile matrix and stores aggregate usage/latency artifacts under `artifacts/agent-continuation-profile-matrix/`. The runner compiles first through the npm script, supports profile subsets, inter-run delay and request-option overrides, and records only child run ids, metrics, hashes/paths and pass/fail status.
+
+DeepSeek was run until each profile had 10 successful provider reports. The first full batch had Development Host report timeouts, so targeted top-up batches filled the missing successful samples. Those timeouts are harness/host instability rather than model failures; all counted provider reports passed the smoke assertions.
+
+| Provider profile | Successful reports | Raw input median | Projected input median | Input reduction | Output delta median | Reasoning delta median | Latency delta median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek default | 10 | `2700` | `1466` | `45.7%` | `0` | n/a | `-323 ms` |
+| DeepSeek `thinking.type=disabled` | 10 | `2700` | `1466` | `45.7%` | `0` | n/a | `-465.5 ms` |
+| DeepSeek `thinking.type=enabled` | 10 | `2725` | `1491` | `45.3%` | `-1.5` | `-4` | `-669.5 ms` |
+
+DeepSeek therefore showed stable continuation input savings across repeated runs. Default and explicit disabled were effectively identical for this fixture. `thinking.type=enabled` exposed reasoning tokens and remained net positive on median, but with higher output/reasoning variance than the non-thinking/default paths.
+
+Z.AI/GLM was run once across 10 repetitions per reasoning profile with a 5s inter-run delay; all 30 reports passed.
+
+| Provider profile | Successful reports | Raw input median | Projected input median | Input reduction | Output delta median | Reasoning delta median | Latency delta median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GLM `reasoning_effort=low` | 10 | `2256` | `1303` | `42.2%` | `+39.5` | `0` | `+758 ms` |
+| GLM `reasoning_effort=high` | 10 | `2256` | `1303` | `42.2%` | `-60` | `-34.5` | `+2071 ms` |
+| GLM `reasoning_effort=max` | 10 | `2256` | `1303` | `42.2%` | `-69.5` | `-50.5` | `+2883.5 ms` |
+
+The repeated matrix supersedes the single-sample impression that GLM `high` was the best general profile. `high` did reduce projected output and reported reasoning better than `low`, but it did not improve median latency. `max` reduced output/reasoning at the median but had the worst latency behavior and severe outliers. `low` is the cheapest-looking GLM continuation profile only on reasoning tokens, not on output or elapsed time. No GLM reasoning profile in this repeated continuation fixture clears a broad provider-default change by itself.
+
+The architectural interpretation is therefore:
+
+- continuation projection reliably reduces provider input for DeepSeek and GLM;
+- DeepSeek turns that input reduction into stable latency savings in this fixture;
+- GLM can spend the saved input budget on output/reasoning/latency depending on the effort profile;
+- provider effort controls are valid experimental levers, but must be phase-specific and economics-gated;
+- the next gate should not blindly switch GLM continuations to `high`; it should define a provider-aware production enablement policy that can admit, deny or constrain projection based on measured economics while preserving the universal sufficiency/provenance/freshness rules.
 
 ### Real AgentConversationRunner continuation projection gate
 
