@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "agent-fixed-task-baseline-arms-v1",
+  "benchmarkId": "c1-fixed-task-baseline",
+  "benchmarkRevision": 1,
+  "description": "C1 baseline arms for raw replay versus the narrow B1 lifecycle projection where continuation is in scope.",
+  "createdAt": "2026-09-24T00:00:00.000Z",
+  "constraints": {
+    "noPaidCalls": true,
+    "additionalArmPolicy": "Additional arms require a manifest revision and a written hypothesis tied to an observed bottleneck."
+  },
+  "arms": [
+    {
+      "id": "arm-a-raw-replay",
+      "role": "control",
+      "branch": {
+        "id": "baseline-raw",
+        "kind": "baseline_raw",
+        "variableUnderTest": "current runtime raw replay"
+      },
+      "runtimeFlags": [],
+      "requiresContinuation": false,
+      "requiresB1LifecycleProjection": false,
+      "taskIds": [
+        "read-only-continuation-auth",
+        "local-edit-cart-count",
+        "contract-consumer-mfa",
+        "distractor-user-service-active",
+        "stale-feature-flag-invalidation"
+      ],
+      "hypothesisIds": [
+        "h-lifecycle-context-area",
+        "h-mutation-equivalence",
+        "h-provenance-chain",
+        "h-pattern-separation",
+        "h-stale-revalidation"
+      ]
+    },
+    {
+      "id": "arm-b-b1-lifecycle-projection",
+      "role": "candidate",
+      "branch": {
+        "id": "b1-lifecycle-projection",
+        "kind": "b1_lifecycle_projection",
+        "variableUnderTest": "B1 lifecycle continuation projection"
+      },
+      "runtimeFlags": [
+        "enableContinuationContextProjection",
+        "enableContinuationDecisionLifecycleProjection"
+      ],
+      "requiresContinuation": true,
+      "requiresB1LifecycleProjection": true,
+      "taskIds": [
+        "read-only-continuation-auth"
+      ],
+      "hypothesisIds": [
+        "h-lifecycle-context-area"
+      ]
+    }
+  ],
+  "taskPlans": [
+    {
+      "taskId": "read-only-continuation-auth",
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "armIds": [
+        "arm-a-raw-replay",
+        "arm-b-b1-lifecycle-projection"
+      ],
+      "comparisonArmIds": [
+        "arm-b-b1-lifecycle-projection"
+      ],
+      "projectionEligibility": {
+        "b1LifecycleProjection": "eligible",
+        "requiresContinuation": true,
+        "reason": "This task is explicitly a local read-only continuation and can compare raw continuation replay against B1 lifecycle projection."
+      },
+      "repetitions": {
+        "diagnosticRunsPerProvider": 1,
+        "stableRepeatedRunsPerProvider": 10
+      }
+    },
+    {
+      "taskId": "local-edit-cart-count",
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "armIds": [
+        "arm-a-raw-replay"
+      ],
+      "comparisonArmIds": [],
+      "projectionEligibility": {
+        "b1LifecycleProjection": "not_applicable",
+        "requiresContinuation": false,
+        "reason": "The initial local edit fixture does not require a continuation path, so B1 projection is not compared here yet."
+      },
+      "repetitions": {
+        "diagnosticRunsPerProvider": 1,
+        "stableRepeatedRunsPerProvider": 10
+      }
+    },
+    {
+      "taskId": "contract-consumer-mfa",
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "armIds": [
+        "arm-a-raw-replay"
+      ],
+      "comparisonArmIds": [],
+      "projectionEligibility": {
+        "b1LifecycleProjection": "not_applicable",
+        "requiresContinuation": false,
+        "reason": "The first contract/consumer fixture measures raw baseline correctness and provenance before forcing a continuation branch."
+      },
+      "repetitions": {
+        "diagnosticRunsPerProvider": 1,
+        "stableRepeatedRunsPerProvider": 10
+      }
+    },
+    {
+      "taskId": "distractor-user-service-active",
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "armIds": [
+        "arm-a-raw-replay"
+      ],
+      "comparisonArmIds": [],
+      "projectionEligibility": {
+        "b1LifecycleProjection": "not_applicable",
+        "requiresContinuation": false,
+        "reason": "The first distractor fixture measures pattern separation under raw baseline before adding projection as a variable."
+      },
+      "repetitions": {
+        "diagnosticRunsPerProvider": 1,
+        "stableRepeatedRunsPerProvider": 10
+      }
+    },
+    {
+      "taskId": "stale-feature-flag-invalidation",
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "armIds": [
+        "arm-a-raw-replay"
+      ],
+      "comparisonArmIds": [],
+      "projectionEligibility": {
+        "b1LifecycleProjection": "not_applicable",
+        "requiresContinuation": false,
+        "reason": "The stale fixture first validates current-source revalidation behavior; B1 projection must not be compared until a continuation stale event is explicitly shaped."
+      },
+      "repetitions": {
+        "diagnosticRunsPerProvider": 1,
+        "stableRepeatedRunsPerProvider": 10
+      }
+    }
+  ]
+}

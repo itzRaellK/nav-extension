@@ -752,7 +752,19 @@ Decision: add the first five C1 task classes under `scripts/test/fixtures/c1-fix
 
 Alternatives: running the first C1 pilot against the production repo was rejected because it would make measurement less reproducible and risk conflating benchmark setup with real workspace noise. Putting private evaluator requirements in the public manifest was rejected because it could leak hidden answers to the model. Building all ten task classes at once was rejected because mutation-heavy, long-running and subtask cases should follow after the first baseline arms are established.
 
-Consequences: C1.4 is complete and the suite now passes 633 tests. The fixtures are scaffolding only: they do not call providers, enable projection broadly or add runtime architecture. The next step is C1.5, baseline arms: define Arm A as current runtime/raw replay and Arm B as the narrow B1 lifecycle projection only where the task reaches continuation.
+Consequences: C1.4 is complete and the suite passed 633 tests after that slice. The fixtures are scaffolding only: they do not call providers, enable projection broadly or add runtime architecture. C1.5 later defined the baseline arms: Arm A as current runtime/raw replay and Arm B as the narrow B1 lifecycle projection only where the task reaches continuation.
+
+### ADR-2026-09-24-51: Define C1 Baseline Arms
+
+Date: 2026-09-24. Status: accepted C1.5 implementation slice.
+
+Context: after C1.4, the benchmark had five reproducible task fixtures but still lacked a frozen comparison plan. Running the pilot directly from the task manifest would leave too much discretion about when to compare raw replay against B1 lifecycle projection, and it could accidentally measure projection on task shapes where continuation is not yet in scope.
+
+Decision: define `agent-fixed-task-baseline-arms-v1` in `src/test/agentBenchmarkBaselineArmsHarness.ts`. Arm A is the raw-replay control and must cover every task. Arm B is the B1 lifecycle projection candidate and may appear only on continuation-eligible task plans. Additional arms are rejected unless they carry a written manifest hypothesis. `scripts/test/fixtures/c1-fixed-task-benchmark/baseline-arms.public.json` freezes the first pilot matrix: 10 raw baseline cells across five tasks and two providers, plus two B1 projection cells only for `read-only-continuation-auth`. `expandAgentBenchmarkBaselineRunCells()` turns this into deterministic task-provider-arm cells for the diagnostic pilot.
+
+Alternatives: enabling B1 projection on every fixture was rejected because C1.5 is not a broad production enablement gate and several fixtures do not yet force a continuation path. Keeping arm selection implicit in the pilot runner was rejected because it would weaken attribution. Adding projection-control or custom arms now was rejected because additional variables must wait for a written hypothesis tied to an observed bottleneck.
+
+Consequences: C1.5 is complete and the suite now passes 640 tests. The next step is C1.6: run a diagnostic pilot on DeepSeek and Z.AI/GLM with strict call caps. The first pilot remains debugging data only; repeated runs are still required before claiming provider-specific behavior.
 
 ## Open Work
 
