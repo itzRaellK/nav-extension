@@ -778,6 +778,20 @@ Evidence: the first live attempt `c1-fixed-task-diagnostic-pilot-2026-09-24T19-5
 
 Consequences: C1.6 is complete as diagnostic/debugging evidence. It proves the frozen C1 matrix can run through the real profile/Secret Storage path with call caps and sanitized artifacts, and it confirms that GLM can waste a call in reasoning unless the bounded fast policy is applied. It does not prove statistical stability, does not prove broad provider behavior, and does not yet run full Agent mutation/verification equivalence on every task. The next C1 step is C1.7: repeat only the stable pilot cells enough times to measure provider variance before making provider-specific claims or selecting the next intervention.
 
+### ADR-2026-09-24-53: Repeat C1 Fixed-Task Pilot For Provider Variance
+
+Date: 2026-09-24. Status: accepted C1.7 diagnostic slice.
+
+Context: C1.6 proved the frozen 12-cell fixed-task matrix could run once through the real Extension Host profile/Secret Storage path, but a single pass was still diagnostic only. The next C1 requirement was repeated measurement of the same frozen public cells before interpreting provider-specific behavior, projection savings or reasoning/latency outliers.
+
+Decision: add repeat support to the C1 diagnostic runner and expose it through `npm run test:agent:c1-repeat-pilot`. The runner keeps the same frozen cells from `manifest.public.json` and `baseline-arms.public.json`, repeats them in one Extension Host session, enforces a total provider-call cap, writes sanitized per-cell reports and records aggregate `stableCellSummaries`. The repeated report stores usage, latency and hashes only; it does not store raw prompts, raw responses, reasoning text or credentials.
+
+Evidence: commit `a752941` added the repeated pilot runner. The deterministic suite passed 640 tests after the change. The live run `c1-fixed-task-diagnostic-pilot-2026-09-24T20-11-31-567Z` executed 10 repetitions of the 12 frozen cells, completing 120/120 diagnostic cells with 120 provider calls and 0 failed diagnostics. Totals were `45110` input tokens, `13292` output tokens, `198480` request chars, `59260` response chars, `312154 ms` elapsed provider time and `59244` known model tokens. DeepSeek did not expose reasoning tokens in this run. GLM/Z.AI exposed reasoning on some cells, including projection outliers.
+
+The repeated continuation pair shows the current narrow projection signal. DeepSeek `read-only-continuation-auth` raw medians were `363` input tokens, `105` output tokens, `1202.5 ms` elapsed and `468` known model tokens; projection medians were `317` input tokens, `82.5` output tokens, `1059.5 ms` elapsed and `399.5` known model tokens. GLM/Z.AI raw medians were `367` input tokens, `122` output tokens, `0` reasoning tokens, `3700 ms` elapsed and `495` known model tokens; projection medians were `329` input tokens, `108.5` output tokens, `0` reasoning tokens, `2560 ms` elapsed and `437.5` known model tokens. GLM/Z.AI projection still had outliers, with `231` max reasoning tokens, `300` max output tokens and `6714 ms` max elapsed on the projection cell.
+
+Consequences: C1.7 is complete. The repeated pilot confirms the frozen matrix is stable enough for a bottleneck analysis and keeps the same conclusion boundaries: this is still prompt-level diagnostic evidence, not full Agent mutation/verifier equivalence. The next C1 step is C1.8: produce the bottleneck report from the C1.6/C1.7 artifacts before adding new benchmark arms or production behavior.
+
 ## Open Work
 
 - Promote only durable decisions here.
