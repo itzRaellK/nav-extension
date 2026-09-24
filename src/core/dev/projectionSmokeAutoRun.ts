@@ -166,6 +166,7 @@ interface ConversationContinuationDecisionReport {
   projectedReferenceCount: number;
   consumedStepCount: number;
   projectedPaths: string[];
+  retention?: AgentRuntimeContextProjection["retention"];
   economics?: AgentTaskContinuationProjectionDecision["economics"];
   errorMessage?: string;
 }
@@ -174,6 +175,7 @@ interface ConversationContinuationBranchReport {
   branch:
     | "rawConversationContinuation"
     | "projectedConversationContinuation"
+    | "lifecycleConversationContinuation"
     | "economicDeniedConversationContinuation";
   requestHash: string;
   requestChars: number;
@@ -205,9 +207,18 @@ interface ConversationContinuationTargetReport {
   profile: TargetReport["profile"];
   rawConversationContinuation: ConversationContinuationBranchReport;
   projectedConversationContinuation: ConversationContinuationBranchReport;
+  lifecycleConversationContinuation: ConversationContinuationBranchReport;
   economicDeniedConversationContinuation: ConversationContinuationBranchReport;
   deltas: {
     projectedVsRaw: BranchDelta & {
+      liveProviderCalls: number;
+      responseChars: number;
+    };
+    lifecycleVsRaw: BranchDelta & {
+      liveProviderCalls: number;
+      responseChars: number;
+    };
+    lifecycleVsProjected: BranchDelta & {
       liveProviderCalls: number;
       responseChars: number;
     };
@@ -418,9 +429,9 @@ async function runConversationContinuationProjectionSmoke(
   const callsPerTarget = 4;
   const maxProviderCalls = config.maxProviderCalls ??
     targets.length * callsPerTarget;
-  if (maxProviderCalls < targets.length * 3) {
+  if (maxProviderCalls < targets.length * 4) {
     throw new Error(
-      "Call cap is lower than the required raw+projected+economic-denied live continuation calls.",
+      "Call cap is lower than the required raw+projected+lifecycle+economic-denied live continuation calls.",
     );
   }
 
@@ -456,6 +467,19 @@ async function runConversationContinuationProjectionSmoke(
         projectionEnabled: true,
       });
     liveProviderCalls += projectedConversationContinuation.liveProviderCalls;
+    if (liveProviderCalls > maxProviderCalls) {
+      throw new Error("Live provider call cap exceeded.");
+    }
+
+    const lifecycleConversationContinuation =
+      await callConversationContinuationBranch(secretStorage, {
+        profile: effectiveProfile,
+        target,
+        branch: "lifecycleConversationContinuation",
+        projectionEnabled: true,
+        lifecycleProjectionEnabled: true,
+      });
+    liveProviderCalls += lifecycleConversationContinuation.liveProviderCalls;
     if (liveProviderCalls > maxProviderCalls) {
       throw new Error("Live provider call cap exceeded.");
     }
@@ -527,6 +551,50 @@ async function runConversationContinuationProjectionSmoke(
       );
     }
     if (
+      lifecycleConversationContinuation.requestInspection.rawLiteralVisible
+    ) {
+      throw new Error(
+        `Lifecycle AgentConversationRunner continuation still exposed the raw literal for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      !lifecycleConversationContinuation.requestInspection
+        .checkpointProjectionVisible
+    ) {
+      throw new Error(
+        `Lifecycle AgentConversationRunner continuation did not expose checkpoint projection for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      !lifecycleConversationContinuation.requestInspection.toolSurfaceVisible
+    ) {
+      throw new Error(
+        `Lifecycle AgentConversationRunner continuation did not preserve the read tool surface for ${target.provider}/${target.model}.`,
+      );
+    }
+    const lifecycleAdmission =
+      lifecycleConversationContinuation.decisionTelemetry.find((decision) =>
+        decision.status === "admitted" && decision.reason === "admitted"
+      );
+    if (!lifecycleAdmission) {
+      throw new Error(
+        `Lifecycle AgentConversationRunner continuation did not report admitted projection for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      !lifecycleAdmission.retention ||
+      lifecycleAdmission.retention.activeLeaseCountBeforeClose <= 0 ||
+      lifecycleAdmission.retention.activeLeaseCountAfterClose !== 0 ||
+      lifecycleAdmission.retention.releasedLeaseCountOnClose !==
+        lifecycleAdmission.retention.activeLeaseCountBeforeClose ||
+      lifecycleAdmission.retention.recoverableReferenceCount !==
+        lifecycleAdmission.projectedReferenceCount
+    ) {
+      throw new Error(
+        `Lifecycle AgentConversationRunner continuation did not report valid retention metadata for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
       !economicDeniedConversationContinuation.decisionTelemetry.some(
         (decision) =>
           decision.status === "denied" &&
@@ -573,6 +641,22 @@ async function runConversationContinuationProjectionSmoke(
         `Projected AgentConversationRunner continuation input tokens should be smaller for ${target.provider}/${target.model}.`,
       );
     }
+    if (
+      lifecycleConversationContinuation.requestChars >=
+        rawConversationContinuation.requestChars
+    ) {
+      throw new Error(
+        `Lifecycle AgentConversationRunner continuation request should be smaller for ${target.provider}/${target.model}.`,
+      );
+    }
+    if (
+      lifecycleConversationContinuation.usage.inputTokens >=
+        rawConversationContinuation.usage.inputTokens
+    ) {
+      throw new Error(
+        `Lifecycle AgentConversationRunner continuation input tokens should be smaller for ${target.provider}/${target.model}.`,
+      );
+    }
 
     reports.push({
       requestedProvider: target.requestedProvider,
@@ -591,11 +675,20 @@ async function runConversationContinuationProjectionSmoke(
       },
       rawConversationContinuation,
       projectedConversationContinuation,
+      lifecycleConversationContinuation,
       economicDeniedConversationContinuation,
       deltas: {
         projectedVsRaw: calculateConversationContinuationDelta(
           projectedConversationContinuation,
           rawConversationContinuation,
+        ),
+        lifecycleVsRaw: calculateConversationContinuationDelta(
+          lifecycleConversationContinuation,
+          rawConversationContinuation,
+        ),
+        lifecycleVsProjected: calculateConversationContinuationDelta(
+          lifecycleConversationContinuation,
+          projectedConversationContinuation,
         ),
         economicDeniedVsRaw: calculateConversationContinuationDelta(
           economicDeniedConversationContinuation,
@@ -1234,6 +1327,7 @@ async function callConversationContinuationBranch(
     target: SmokeTarget;
     branch: ConversationContinuationBranchReport["branch"];
     projectionEnabled: boolean;
+    lifecycleProjectionEnabled?: boolean;
     economicPolicy?: AgentTaskContinuationProjectionEconomicPolicy;
   },
 ): Promise<ConversationContinuationBranchReport> {
@@ -1293,6 +1387,8 @@ async function callConversationContinuationBranch(
       includeTests: false,
     },
     enableContinuationContextProjection: options.projectionEnabled,
+    enableContinuationDecisionLifecycleProjection:
+      options.lifecycleProjectionEnabled,
     continuationProjectionEconomicPolicy: options.economicPolicy,
     onContinuationProjectionDecision: async (decision) => {
       projectionDecisions.push({
@@ -1305,6 +1401,7 @@ async function callConversationContinuationBranch(
         projectedReferenceCount: decision.projectedReferenceCount,
         consumedStepCount: decision.consumedStepCount,
         projectedPaths: decision.projectedPaths,
+        retention: decision.contextProjection?.retention,
         economics: decision.economics,
         errorMessage: decision.errorMessage,
       });

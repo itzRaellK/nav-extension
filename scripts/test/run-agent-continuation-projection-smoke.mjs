@@ -201,6 +201,8 @@ function summarizeConversationContinuationTarget(target) {
     model: target.model,
     requestedProvider: target.requestedProvider,
     projectedVsRawDelta: target.deltas?.projectedVsRaw,
+    lifecycleVsRawDelta: target.deltas?.lifecycleVsRaw,
+    lifecycleVsProjectedDelta: target.deltas?.lifecycleVsProjected,
     raw: {
       usage: target.rawConversationContinuation?.usage,
       requestChars: target.rawConversationContinuation?.requestChars,
@@ -229,6 +231,22 @@ function summarizeConversationContinuationTarget(target) {
         target.projectedConversationContinuation?.decisionTelemetry,
       requestInspection:
         target.projectedConversationContinuation?.requestInspection,
+    },
+    lifecycle: {
+      usage: target.lifecycleConversationContinuation?.usage,
+      requestChars:
+        target.lifecycleConversationContinuation?.requestChars,
+      responseChars:
+        target.lifecycleConversationContinuation?.responseChars,
+      elapsedMs: target.lifecycleConversationContinuation?.elapsedMs,
+      liveProviderCalls:
+        target.lifecycleConversationContinuation?.liveProviderCalls,
+      scriptedDecisionCalls:
+        target.lifecycleConversationContinuation?.scriptedDecisionCalls,
+      decisionTelemetry:
+        target.lifecycleConversationContinuation?.decisionTelemetry,
+      requestInspection:
+        target.lifecycleConversationContinuation?.requestInspection,
     },
     economicDenied: {
       usage: target.economicDeniedConversationContinuation?.usage,
