@@ -706,6 +706,18 @@ Alternatives: continuing the roadmap as feature implementation was rejected beca
 
 Consequences: the immediate next work is not another architecture layer. It is C1.1-C1.3: define the benchmark manifest, define the report schema and add deterministic/no-provider coverage for reporting plus negative optimization cases. The fixed task ladder should include local read-only continuation, local edit, contract-plus-consumer, distant bug, multi-file change, test-fail correction, distractor/near-duplicate, stale/invalidation, long multi-decision and subtask handoff classes. C1 passes only when at least five task classes are versioned and reproducible, each run reports correctness/provenance/cost/lifecycle/tool trajectory without leaking prompts or secrets, DeepSeek and Z.AI/GLM have repeated comparable baseline/projection cells on the same task class, and the final report names the next measured bottleneck or declares the data insufficient.
 
+### ADR-2026-09-24-47: Define C1 Fixed-Task Benchmark Manifest Contract
+
+Date: 2026-09-24. Status: accepted C1.1 implementation slice.
+
+Context: C1 needs a reproducible task ladder before any new runtime intervention. Without a typed manifest, live/e2e benchmark cases could accidentally mix public task state, private evaluator knowledge, provider secrets, raw prompt text or raw provider responses, making cost-per-correct-task evidence hard to trust.
+
+Decision: define `agent-fixed-task-benchmark-v1` in `src/test/agentBenchmarkManifestHarness.ts` as a harness-only contract. A task records class, objective, workspace setup, provider profile ids, autonomy, permissions, verifier expectations, success assertions, required provenance, allowed mutations, linked hypotheses and optional private evaluator fields. Validation normalizes safe relative paths, requires known provider/hypothesis references, rejects read-only mutation allowance and blocks forbidden prompt/raw-response/secret-bearing field names. `projectAgentBenchmarkPublicManifest()` strips private evaluator data before public/runtime-facing use.
+
+Alternatives: storing free-form fixture JSON without validation was rejected because it would make future A/B comparisons and artifact hygiene non-auditable. Putting this in production runtime code was rejected because C1.1 is benchmark scaffolding, not Agent behavior. Collapsing private evaluator expectations into public success assertions was rejected because it could leak the hidden answer into the run.
+
+Consequences: C1.1 is complete with deterministic coverage in `src/test/agentBenchmarkManifestHarness.test.ts`. The suite now passes 617 tests. The next C1 step is the run report schema for cost per verified correct task; the manifest itself does not execute providers, mutate workspaces or enable projection.
+
 ## Open Work
 
 - Promote only durable decisions here.
