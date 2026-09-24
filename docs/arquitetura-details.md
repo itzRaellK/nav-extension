@@ -4,7 +4,7 @@ Data da auditoria original: 2026-09-22
 
 Atualização consolidada: 2026-09-24
 
-Revisão-base consolidada: inclui o bloco `Decision, Attention And Lifetime` fechado até o Step 19 e o bloco B1 `Production Decision Loop` fechado para o caminho estreito de continuation.
+Revisão-base consolidada: inclui o bloco `Decision, Attention And Lifetime` fechado até o Step 19, o bloco B1 `Production Decision Loop` fechado para o caminho estreito de continuation e o novo bloco C1 `Experimental Evaluation Program` definido.
 
 Fonte de verdade: checkout local, código, fixtures, testes e documentação ativa. Conversas anteriores não foram usadas como evidência.
 
@@ -16,7 +16,7 @@ Fonte de verdade: checkout local, código, fixtures, testes e documentação ati
 - **VSIX/smoke mais recente confirmado:** o smoke completo de instalação/uso privado continua sendo o de `nav.nav@0.1.2`, com edição aprovada, verificação, ProjectMemory e undo exato (`docs/product/release-readiness.md:24-24`). Há um smoke instalado mais novo e específico do NavBrain em `nav.nav@0.1.6`, que confirmou reconciliação/eventos e embeddings locais 3 → 1 → 0 (`docs/architecture/context-pipeline.md:287-295`). Não há evidência no repositório de um novo smoke completo de edição/undo do checkout `0.1.6` atual.
 - **Trabalho ativo/concluído neste bloco:** o plano `Decision, Attention And Lifetime` está fechado até o **passo 19**. O bloco **Production Decision Loop / Gate B1** está fechado para o caminho estreito de continuation: lifecycle base, invariantes, cobertura base, primeiro caminho real, flag explícita, checkpoint lifecycle-driven para continuation projection, retention metadata, medição request-effective e A/B live.
 - **Estado de produção:** a extensão já possui integração real default-off para `contextProjection` em continuations, com admissão determinística e veto econômico opcional. Produção ampla/default continua desligada; não há `NavNeuronService` persistente ou integração completa do lifecycle epistemológico ao Agent geral.
-- **Próximo gate oficial:** nenhum próximo gate está definido neste documento após B1. O próximo plano deve nascer da análise do B1 fechado, especialmente do desnível entre o slice de continuation default-off e a integração ampla do lifecycle epistemológico ao Agent geral.
+- **Próximo gate oficial:** **C1 — Fixed Task Benchmark And Cost-Per-Correct-Task Baseline**. O objetivo é congelar novas peças arquiteturais, criar uma suíte fixa de tarefas e medir custo por tarefa verificada correta antes de escolher qualquer próxima intervenção.
 
 ### Atualização consolidada 2026-09-24 — passos 14 a 19
 
@@ -505,22 +505,22 @@ Somente divergências concretas encontradas:
 
 | Componente | Produção | Experimental | Documentado | Próximo gate |
 | --- | --- | --- | --- | --- |
-| AgentRuntime | Sim | `contextProjection`/continuation projection default-off, live smokes | Sim | Definir próximo bloco após análise deste snapshot |
+| AgentRuntime | Sim | `contextProjection`/continuation projection default-off, live smokes | Sim | C1: benchmark fixo e custo por tarefa correta antes de nova intervenção |
 | WorkingMemory | Sim, por budget/recência | Telemetria seletiva + projection seam | Sim | Paridade com request efetivo e lifetime decisório amplo |
 | ContextCondenser | Sim | Selective-context evals | Sim | Métricas/reliability, sem gate imediato |
 | NavBrain | Sim | Discovery evals | Sim | Manter freshness; política adaptativa depois dos gates |
 | Locators | Não no fluxo | Sim, módulo + harness/live | Sim | Política adaptativa antes de adoção |
-| Evidence Lifetime | Parcial, via continuation projection default-off | Sim, dense/sparse/adaptive/runtime gates passaram | Sim | Sem próximo gate definido |
-| DecisionCheckpoint | Parcial, emissão/projection lifecycle-driven no B1 continuation default-off | Sim, lifecycle-driven, composto e medido | Sim | Generalização para decisões reais amplas depende de novo plano |
+| Evidence Lifetime | Parcial, via continuation projection default-off | Sim, dense/sparse/adaptive/runtime gates passaram | Sim | C1 mede impacto em tarefas fixas antes de ampliar |
+| DecisionCheckpoint | Parcial, emissão/projection lifecycle-driven no B1 continuation default-off | Sim, lifecycle-driven, composto e medido | Sim | Generalização depende de gargalo medido em C1 |
 | DecisionState | Não | Sim, reducer completo | Sim | Já liberou leases/WorkingSet |
 | MaterialGap | Não | Sim | Sim | Generalização só após projeção/sessão |
 | SufficiencyAssessment | Não | Sim | Sim | Entrada do controller; medir na matriz |
-| RetentionLease | Parcial, metadados B1 default-off na continuation | Sim | Sim | Generalização só após medição efetiva/A-B de B1 |
-| WorkingSet por consumidores | Não | Sim | Sim | Integração futura dependente de novo plano |
+| RetentionLease | Parcial, metadados B1 default-off na continuation | Sim | Sim | Generalização só se C1 mostrar retenção sem consumidor como gargalo |
+| WorkingSet por consumidores | Não | Sim | Sim | Integração futura depende de gargalo medido em C1 |
 | PromptProjection | Parcial, runtime default-off/continuation | Sim, boundary mensurável e session-scoped | Sim | Não ampliar default antes de novo gate |
-| ActivationSession | Não | Sim, run-scoped | Sim | Integração futura dependente de novo plano |
-| NavNeuron | Não | Embriões + slices runtime default-off | Sim | Não existe serviço de produção; novo plano pendente |
-| Executive Controller | Parcial, economic/admission policy para continuation | Sim, mínimo e auditável | Sim | Generalização futura dependente de novo plano |
+| ActivationSession | Não | Sim, run-scoped | Sim | Integração futura depende de gargalo medido em C1 |
+| NavNeuron | Não | Embriões + slices runtime default-off | Sim | Não existe serviço de produção; C1 congela arquitetura especulativa |
+| Executive Controller | Parcial, economic/admission policy para continuation | Sim, mínimo e auditável | Sim | Generalização futura depende de gargalo medido em C1 |
 | ProjectMemory | Sim | Testes | Sim | Curadoria/evolução incremental |
 | Subtask orchestration | Sim, sequencial | E2Es/model diagnostics | Sim | Comparativos e evidence limits |
 | Verification | Sim | Live E2Es | Sim | Melhorar cobertura semântica/UX |
@@ -591,13 +591,14 @@ Literal/reasoning/tool transcript consumido
 
 ## 19. Próximo passo oficial
 
-- **Próximo passo:** nenhum próximo gate está definido neste documento após o fechamento de B1 para o caminho estreito de continuation. O próximo plano deve ser definido a partir deste snapshot atualizado.
+- **Próximo passo:** iniciar **C1 — Fixed Task Benchmark And Cost-Per-Correct-Task Baseline**. Este gate não adiciona nova arquitetura; ele define manifest/versionamento de tarefas, schema de relatório, testes negativos de otimização e baseline repetível para custo por tarefa verificada correta.
 - **Gate recém-fechado:** Step 19, provider-aware economic admission/fallback para continuation projection. O gate passou com focused tests, smoke live raw/projected/economic-denied em DeepSeek e Z.AI/GLM, telemetry `denied_economic` e fallback raw sem enfraquecer suficiência, provenance, freshness, tools, approvals, verification ou mutation authority.
 - **Base criada neste início de B1:** `src/core/agent/agentDecisionLifecycle.ts` define lifecycle puro/default-off para decisão, observação, support, suficiência, commit, closure, checkpoint, projection e leases mínimos. `src/test/agentDecisionLifecycle.test.ts` cobre os invariantes centrais: `Observation != Support`, checkpoint apenas em `closed`, projection compatível com `AgentRuntimeContextProjection` e leases liberadas após closure.
 - **Primeiro wiring real de B1:** `AgentConversationRunner` agora aceita `enableContinuationDecisionLifecycleProjection`. Quando a flag está ativa, `buildAgentTaskContinuationDecisionLifecycleProjection(result)` transforma read-tool steps versionados em lifecycle `Observation`s, admite um support mínimo de continuação, registra leases ativos antes de closure, fecha a decisão, registra liberação dos leases, emite `DecisionCheckpoint` e alimenta a projection já provada. Quando a flag está ausente, o runner reporta `flag_disabled` e preserva replay bruto. Isso ainda não é suporte semântico proposto pelo modelo para decisões gerais do Agent.
 - **Medição B1.8 concluída:** `measureAgentProviderRequestShape()` e `measureAgentEffectiveRequest()` medem o request final enviado ao provider e expõem `providerPromptChars`, `budgetDelta`, reasoning chars, assistant replay chars, tool observation/tool-call chars e duplicação de reasoning/assistant replay sem gravar conteúdo bruto. Native/JSON drivers registram isso após montagem final; o JSON repair também é medido. A suíte determinística cobre o helper puro e um replay nativo multi-tool com reasoning duplicado.
 - **A/B B1.9 concluído:** run `conversation-continuation-projection-2026-09-24T17-36-41-393Z` passou com raw replay, projection legado, lifecycle projection e economic-denied fallback em DeepSeek e Z.AI/GLM. O lifecycle branch preservou consequência final/provenance, ocultou literais crus consumidos, manteve read-tool surface, fez uma live call por branch, admitiu checkpoint lifecycle-driven e registrou `RetentionLease` release (`9` ativos antes de `closed`, `0` depois, `9` liberados, `8` referências recuperáveis). DeepSeek reduziu input `3118 -> 1867`; Z.AI/GLM reduziu input `2249 -> 1738` e reasoning `789 -> 457`.
 - **Continua fora do escopo após B1:** habilitação ampla/default de `contextProjection`, integração completa `DecisionState → ActivationSession → RetentionLease → PromptProjection` no Agent geral, criação de `NavNeuronService` de produção, associação multi-hop, grafo estrutural persistente e qualquer dependência nova de modelo/decisor externo.
+- **Novo critério de avanço:** qualquer próxima intervenção precisa sair de uma hipótese registrada e de um gargalo observado no C1, não de arquitetura conceitualmente interessante.
 
 ## Registro da auditoria
 
@@ -626,4 +627,4 @@ Workspace: **não permaneceu byte a byte inalterado**, porque este pedido autori
 
 Atualização posterior autorizada: depois da auditoria somente leitura, o desenvolvimento prosseguiu com os slices experimentais de PromptProjection, DecisionCheckpoint, ActivationSession e Executive Controller, além do protocolo e das execuções da matriz sparse. A política adaptativa schema v3 agora possui input evaluator-free profundamente imutável, opções públicas de cobertura/custo, seleção determinística `allow | narrow | deny`, gate rigoroso de segunda recovery e perfis econômicos versionados que não podem vetar evidência obrigatória. O replay controlado das três células negativas do Z.AI continua em `narrow | deny | deny`; seus custos evitados permanecem contrafactuais offline. A fronteira `navbrain-adaptive-evidence-v1` também está implementada no runner experimental: aquisição/raw replay permanecem controles, e somente a entrega literal do checkpoint passa pelo controller. A primeira calibração DeepSeek preservou uma falha de provenance causada por resposta terminal sem recovery apesar de gap público; a calibração corrigida passou. O main seguinte expôs que o alias adaptativo não herdava o primeiro read obrigatório da matriz sparse; ambos os protocolos agora compartilham essa regra e uma regressão.
 
-Atualização consolidada 2026-09-24: os Steps 14–19 levaram uma parte controlada da arquitetura para a fronteira real do AgentRuntime sem ativação ampla. `contextProjection` default-off, `BoundedDecisionTurn`, runtime bounded branch, continuation projection, admission/fallback determinístico, profile matrix e provider-aware economic fallback passaram seus gates. O Gate B1 adicionou a base production-facing de lifecycle decisório, ligou esse lifecycle à continuation projection somente via `enableContinuationDecisionLifecycleProjection`, registrou retention metadata, mediu o request efetivo e passou A/B live em DeepSeek + Z.AI/GLM. O fluxo de produção amplo ainda não usa NavNeuron completo nem projection default; apenas callers explícitos e controlados podem usar a projeção experimental.
+Atualização consolidada 2026-09-24: os Steps 14–19 levaram uma parte controlada da arquitetura para a fronteira real do AgentRuntime sem ativação ampla. `contextProjection` default-off, `BoundedDecisionTurn`, runtime bounded branch, continuation projection, admission/fallback determinístico, profile matrix e provider-aware economic fallback passaram seus gates. O Gate B1 adicionou a base production-facing de lifecycle decisório, ligou esse lifecycle à continuation projection somente via `enableContinuationDecisionLifecycleProjection`, registrou retention metadata, mediu o request efetivo e passou A/B live em DeepSeek + Z.AI/GLM. O fluxo de produção amplo ainda não usa NavNeuron completo nem projection default; apenas callers explícitos e controlados podem usar a projeção experimental. O próximo bloco C1 muda a mentalidade para programa experimental: benchmark fixo, custo por tarefa correta, repetição, testes negativos e escolha da próxima intervenção somente após gargalo medido.

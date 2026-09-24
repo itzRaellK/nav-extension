@@ -29,9 +29,9 @@ The NavBrain discovery program has also moved beyond the initial representation 
 
 ## Attack Order
 
-1. Production Decision Loop: connect the proven decision/lifetime pieces to one narrow real Agent path.
-2. Runtime measurement prerequisites: effective-prompt parity and reasoning-duplication telemetry before claiming economic wins.
-3. Keep the completed Decision, Attention and Lifetime block as the experimental foundation; do not add new conceptual mechanisms until B1 passes.
+1. Experimental Evaluation Program: freeze speculative architecture and build a fixed benchmark/reporting layer around cost per verified correct task.
+2. Use B1 as the closed production-facing lifecycle slice: it proves one narrow continuation path, but does not authorize broad production enablement by itself.
+3. Keep the completed Decision, Attention and Lifetime block as the experimental foundation; do not add new conceptual mechanisms until C1 identifies a measured bottleneck.
 4. Existing hardening, UX, editing-quality and private-release tracks remain maintenance work unless new evidence reopens them.
 
 ## 1. Hardening
@@ -309,7 +309,70 @@ Done when:
 - that checkpoint drives the next projection;
 - A/B evidence shows whether the production-shaped lifecycle survives a real task.
 
-## 7. Release Readiness
+## 7. Experimental Evaluation Program
+
+Goal: turn Nav development into an evidence-driven experimental program. After B1, the project has enough mechanisms to stop adding architecture speculatively. The next phase measures complete task trajectories, finds the next real bottleneck and only then authorizes a targeted intervention.
+
+Gate C1: **Fixed Task Benchmark And Cost-Per-Correct-Task Baseline**.
+
+Scope rules:
+
+- freeze new architecture by default: no new NavNeuron service, multi-hop graph, controller layer, procedural memory or broad projection enablement during C1;
+- every future change must start from a recorded hypothesis tied to an observed failure/cost;
+- compare against a baseline arm whenever possible, with the same model, workspace, permissions, verifier, task and provider profile;
+- one variable changes per experimental gate unless a later compound run is explicitly testing interaction effects;
+- a single live provider run is diagnostic only; repeated runs are required before claiming a provider/model behavior;
+- economic interpretation uses cost per verified correct task, not input tokens alone;
+- negative tests are first-class: stale support, material gaps, invalid provenance and shared consumers must block unsafe optimization.
+
+C1 metric model:
+
+- correctness: final task status, verifier result, required evidence/provenance, mutation equivalence and safety/fallback reason;
+- provider cost: input, cached input/cache miss when available, output, reasoning, total tokens, request chars, response chars, live calls and latency;
+- tool trajectory: reads, rereads, recoveries, searches, mutations, verification calls, failed calls and repeated actions;
+- lifecycle trajectory: decisions opened, sufficient, committed and closed; calls after sufficiency; checkpoints projected; raw fallbacks and reasons; observations retained without active consumers; leases active/released; stale/revalidation events;
+- context area: not only max prompt or final total, but evidence active across time, especially how many calls a literal/tool transcript remains projected after its decision no longer needs it.
+
+Fixed task ladder:
+
+1. local read-only continuation: confirm lifecycle projection does not change consequence or provenance;
+2. local edit: one-file change with simple verifier;
+3. contract + consumer: implementation/contract evidence must not be replaced by adjacent consumer-only evidence;
+4. distant bug: symptom and cause live in separate areas of the repo;
+5. multi-file change: three or four files with required mutation parity;
+6. test-fail correction: initial edit fails verification and must correct once;
+7. distractor/near-duplicate: similar legacy/test/adjacent files pressure pattern separation;
+8. stale source/invalidation: checkpoint/sourceVersion becomes stale mid-run or between runs;
+9. long multi-decision task: several decisions close at different times and should release attention independently;
+10. subtask handoff: child receipt/checkpoint must transfer consequences without full child transcript replay.
+
+Active execution order:
+
+1. [ ] Define the versioned benchmark manifest format. Each task records repo/workspace setup, provider profile, autonomy, permissions, verifier expectations, success assertions, required provenance, allowed mutations and private evaluator fields. Prompt text, raw provider responses and secrets stay out of artifacts.
+2. [ ] Define the run report schema for cost per verified correct task. It must include the C1 metric model above plus sanitized hashes, branch identity, provider/model profile, retry/fallback reasons and lifecycle telemetry.
+3. [ ] Add deterministic/no-provider harness coverage for the report schema and negative optimization cases: stale support blocks projection, material gap blocks bounded commit, shared consumer prevents lease release, invalid provenance falls back to raw and checkpoint currentness is not preserved after source change.
+4. [ ] Build the first fixed task ladder fixtures. Start with read-only/local-edit/contract-consumer/distractor/stale cases before mutation-heavy or subtask cases.
+5. [ ] Establish baseline arms. Arm A is current runtime/raw replay; Arm B is the narrow B1 lifecycle projection only where the task shape reaches continuation. Additional arms require a written hypothesis.
+6. [ ] Run a diagnostic pilot on DeepSeek and Z.AI/GLM with strict call caps. Treat the first run as debugging data only.
+7. [ ] Repeat only the stable pilot cells enough times to measure provider variance. Use the repeated-run rule learned from the GLM reasoning profile matrix before claiming a provider-specific result.
+8. [ ] Produce a bottleneck report. It must identify whether the next observed waste is context area, rereads, recovery, post-sufficiency calls, reasoning/output, request-effective discrepancy, stale invalidation, mutation verifier cost, or subtask handoff.
+9. [ ] Define the next intervention only after the bottleneck report. If no bottleneck is isolated, expand/repair the benchmark instead of adding architecture.
+
+C1 passes only if:
+
+- at least five fixed task classes are versioned and reproducible;
+- every task has a baseline arm and success/provenance criteria;
+- run artifacts can compute cost per verified correct task without prompt/secret/raw-response storage;
+- deterministic negative tests prove when optimization must not apply;
+- DeepSeek and Z.AI/GLM each have at least one repeated baseline/projection measurement on the same task class;
+- the final report names one next bottleneck or explicitly says the data is insufficient.
+
+Done when:
+
+- the next implementation gate is selected because measured task trajectories exposed a concrete cost/quality problem;
+- no new architecture is added merely because it is conceptually attractive.
+
+## 8. Release Readiness
 
 Goal: prepare the extension for installation and daily use.
 
@@ -345,6 +408,6 @@ Done when:
 
 ## Open Work
 
-Gate B1, Real Decision Lifecycle Projection, is now closed for the narrow continuation path. The first real path is selected and wired default-off through lifecycle-driven continuation projection; the B1 retention slice, request-effective measurement prerequisites and live A/B evidence are in place. The immediate AgentRuntime smoke item from the previous block is complete; the paragraph below remains historical context for the closed Steps 14-19. The current full suite passes 612 tests after the request-effective measurement slice, and the B1 live A/B smoke passed in run `conversation-continuation-projection-2026-09-24T17-36-41-393Z`.
+The active work is now Gate C1, Fixed Task Benchmark And Cost-Per-Correct-Task Baseline. Gate B1, Real Decision Lifecycle Projection, is closed for the narrow continuation path. The first real path is selected and wired default-off through lifecycle-driven continuation projection; the B1 retention slice, request-effective measurement prerequisites and live A/B evidence are in place. The current full suite passes 612 tests after the request-effective measurement slice, and the B1 live A/B smoke passed in run `conversation-continuation-projection-2026-09-24T17-36-41-393Z`.
 
 The immediate active AgentRuntime smoke item is complete. The evaluator-free schema-v3 policy combines `allow | narrow | deny` with versioned provider economics derived from public telemetry. `navbrain-adaptive-evidence-v1` preserves sparse acquisition/raw replay as controls, rejects premature terminal answers over public material gaps and applies policy before literal delivery. DeepSeek and Z.AI adaptive batches both passed quality, provenance, freshness, safety and net-economics requirements. The Step 13 Z.AI pre-gate then removed the denied-recovery handshake by hiding recovery tools from sufficient checkpoint calls, passing 12/12 with 48 calls, -75.0% follow-up input and -34.1% acquisition-inclusive input. The accepted AgentRuntime boundary allows only prompt/context projection over confirmed evidence and explicitly excludes tool authority, ordinary read-tool hiding, full NavNeuron, multi-hop association and procedural memory. The default-off `contextProjection` implementation now has deterministic effective-request coverage for both Native and JSON drivers, and the live dev-host runtime/provider smoke passed on DeepSeek plus Z.AI/GLM through the real VS Code profile/Secret Storage path with sanitized hash/usage/latency artifacts. Production callers still do not enable the slice automatically. `BoundedDecisionTurn` now implements a default-off commit-only microtask for sufficient/fresh/gap-free checkpoints and removes investigative tools for that turn. Its deterministic gate and live quality/provenance smoke passed. The first wording regressed Z.AI versus normal projection; the compact v2 wording fixed the input-token regression; and the final fast-effort policy removed the Z.AI output/reasoning/latency tax in the smoke while improving DeepSeek as well. Step 15 is experimentally complete. Step 16 proves the admitted bounded commit path through `AgentRuntime.run()` itself with a fake tool hidden before the provider call and no tool execution. Step 17 adds the first real-task caller enablement: conversation continuations can explicitly project actual previous runtime evidence by path/sourceVersion while omitting raw literals and keeping ordinary tools available. Its measured dev-host continuation smoke passed on DeepSeek and Z.AI with one call per branch, raw-literal omission, checkpoint visibility, preserved read-tool surface and reduced input/latency; Z.AI also reduced output and reasoning in this fixture. Step 18 adds the deterministic admission/fallback policy and telemetry hook so continuation projection cannot be enabled by accident or by malformed checkpoint state; its real-conversation smoke passed. Step 19 adds provider-aware economic admission/fallback after epistemic admission, with `denied_economic` telemetry and an economic-denied smoke branch that falls back to raw replay while preserving the same safety/provenance rules. The current System-One-shaped control insight is documented as research guidance only: frequent bounded choices such as recovery admission, stop/verify/act routing and evidence retention may eventually use cheaper typed control, but the Step 14/15/16/17/18/19 gates measured prompt projection, bounded commit turns, provider effort policy, continuation caller enablement, admission control and provider-aware economic fallback first and did not add a new model dependency. The full suite now passes 612 tests after B1.8 request-effective measurement. The private-deployment, child-budget, multi-graph resume, orchestration split and provider-onboarding items remain complete. NVIDIA and other unavailable providers are out of scope rather than blockers; no public release is implied or planned.

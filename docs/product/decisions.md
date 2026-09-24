@@ -648,7 +648,7 @@ Consequences: B1 now has a production-code base and focused deterministic tests.
 
 ### ADR-2026-09-24-42: Wire Lifecycle-Driven Checkpoints Into Explicit Continuation Projection
 
-Date: 2026-09-24. Status: accepted narrow B1 implementation slice; broader B1 still open.
+Date: 2026-09-24. Status: accepted narrow B1 implementation slice; B1 later closed by ADR-45.
 
 Context: ADR-41 introduced the lifecycle module, but the runtime still consumed continuation checkpoints synthesized by a helper rather than checkpoints emitted from a lifecycle state. B1 needs the smallest real Agent path where actual tool observations can become lifecycle observations, close a decision and feed the already-proven continuation projection without enabling the mechanism globally.
 
@@ -660,7 +660,7 @@ Consequences: focused lifecycle tests prove the explicit flag path emits checkpo
 
 ### ADR-2026-09-24-43: Add B1 Retention Metadata To Lifecycle Continuation Projection
 
-Date: 2026-09-24. Status: accepted narrow B1 implementation slice; broader B1 still open.
+Date: 2026-09-24. Status: accepted narrow B1 implementation slice; B1 later closed by ADR-45.
 
 Context: the lifecycle module already had `deriveAgentRuntimeRetentionLeases`, but the explicit continuation path did not expose whether the real B1 decision held evidence active before closure and released it after closure. B1 needs this lifetime proof without replacing the general chronological Working Memory or adding a persistent NavNeuron service.
 
@@ -693,6 +693,18 @@ Decision: extend the real conversation continuation smoke with a fourth branch, 
 Evidence: run `conversation-continuation-projection-2026-09-24T17-36-41-393Z` passed on DeepSeek `deepseek-v4-flash` and Z.AI/GLM `glm-5.3-flash` through the Development Host profile/Secret Storage path. DeepSeek raw/projected/lifecycle input was `3118 / 1881 / 1867`, request chars `11760 / 8234 / 8139`, output `31 / 31 / 31` and elapsed `3.765s / 1.092s / 1.107s`. Z.AI/GLM raw/projected/lifecycle input was `2249 / 1752 / 1738`, output `926 / 630 / 697`, reasoning `789 / 500 / 457`, request chars `10081 / 8120 / 8025` and elapsed `20.178s / 14.767s / 15.643s`. Both lifecycle branches reported admitted projection, no raw literal visibility, checkpoint visibility, preserved read-tool surface, `activeLeaseCountBeforeClose=9`, `activeLeaseCountAfterClose=0`, `releasedLeaseCountOnClose=9` and `recoverableReferenceCount=8`. Economic-denied branches fell back to raw replay as expected.
 
 Consequences: Gate B1 is closed for the narrow continuation path. The result proves a real Agent path can turn actual versioned read observations into a closed lifecycle checkpoint, release decision-scoped leases and reuse compact projection in the next continuation while preserving the final task consequence and provenance. This does not enable projection by default, does not add semantic model-proposed support for arbitrary decisions, does not replace chronological Working Memory, does not create a persistent `NavNeuronService`, and does not generalize the lifecycle to mutation-heavy Agent tasks. The next plan should start from this closed B1 snapshot rather than adding new conceptual layers on top of an unintegrated harness.
+
+### ADR-2026-09-24-46: Start Experimental Evaluation Program After B1
+
+Date: 2026-09-24. Status: accepted planning gate.
+
+Context: B1 closed the narrow real continuation lifecycle path after the earlier Decision, Attention and Lifetime gates proved locators, acquisition, checkpoints, adaptive recovery admission, bounded commit turns, provider effort profiles and lifecycle projection slices. The project now has enough mechanisms that adding a full `NavNeuronService`, persistent multi-hop graph, broader controller or more projection layers without a measured bottleneck would make the architecture harder to attribute. Existing evidence also shows that a single intermediate metric can mislead: locators reduced initial representation sharply but became expensive before lifetime/checkpointing fixed replay, and Z.AI/GLM later showed that input savings can be offset by reasoning/output/latency.
+
+Decision: define the next block as **Experimental Evaluation Program** and make C1, **Fixed Task Benchmark And Cost-Per-Correct-Task Baseline**, the first gate. C1 freezes speculative architecture and builds the measurement layer before any new intervention: a versioned benchmark manifest, a cost-per-verified-correct-task report schema, deterministic negative tests for unsafe optimization, fixed task classes, baseline arms and repeated provider runs where needed. Every future implementation change in this phase must start from a recorded hypothesis tied to an observed cost or quality problem, and the preferred metric is task success with provenance and verification divided by the complete trajectory cost rather than input, reasoning or latency alone.
+
+Alternatives: continuing the roadmap as feature implementation was rejected because B1's result moved the project from mechanism discovery to attribution. Building a complete production NavNeuron, persistent structural graph, association multi-hop or broad Executive Controller immediately was rejected because those pieces remain unjustified until a fixed benchmark identifies the next bottleneck. Enabling projection broadly by default was rejected because C1 must first prove when the narrow lifecycle slice helps, hurts or falls back on representative real tasks.
+
+Consequences: the immediate next work is not another architecture layer. It is C1.1-C1.3: define the benchmark manifest, define the report schema and add deterministic/no-provider coverage for reporting plus negative optimization cases. The fixed task ladder should include local read-only continuation, local edit, contract-plus-consumer, distant bug, multi-file change, test-fail correction, distractor/near-duplicate, stale/invalidation, long multi-decision and subtask handoff classes. C1 passes only when at least five task classes are versioned and reproducible, each run reports correctness/provenance/cost/lifecycle/tool trajectory without leaking prompts or secrets, DeepSeek and Z.AI/GLM have repeated comparable baseline/projection cells on the same task class, and the final report names the next measured bottleneck or declares the data insufficient.
 
 ## Open Work
 
