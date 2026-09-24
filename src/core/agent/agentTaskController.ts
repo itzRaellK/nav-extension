@@ -7,6 +7,7 @@ import {
   createAgentRuntimeDecisionCheckpoint,
   createAgentRuntimeDecisionObservationFromStep,
   createAgentRuntimeDecisionState,
+  deriveAgentRuntimeRetentionLeases,
   projectAgentRuntimeDecisionCheckpoint,
 } from "./agentDecisionLifecycle";
 import {
@@ -629,17 +630,37 @@ export function buildAgentTaskContinuationDecisionLifecycleProjection(
       "Previous runtime evidence has current sourceVersion provenance and can be treated as compact continuation support.",
     supportIds: ["continuation-support"],
   });
+  const activeLeasesBeforeClose = deriveAgentRuntimeRetentionLeases(decision);
   decision = closeAgentRuntimeDecision(decision);
+  const activeLeasesAfterClose = deriveAgentRuntimeRetentionLeases(decision);
+  const releasedLeaseIdsOnClose = activeLeasesBeforeClose
+    .filter((lease) =>
+      !activeLeasesAfterClose.some((activeLease) =>
+        activeLease.id === lease.id
+      )
+    )
+    .map((lease) => lease.id);
+  const checkpoint = createAgentRuntimeDecisionCheckpoint(decision);
 
-  return projectAgentRuntimeDecisionCheckpoint(
-    createAgentRuntimeDecisionCheckpoint(decision),
-    {
+  return {
+    ...projectAgentRuntimeDecisionCheckpoint(checkpoint, {
       consumedStepIndexes: observations.map((observation) =>
         observation.stepIndex
       ),
       maxProjectionChars: options.maxProjectionChars,
+    }),
+    retention: {
+      decisionId,
+      activeLeaseCountBeforeClose: activeLeasesBeforeClose.length,
+      activeLeaseCountAfterClose: activeLeasesAfterClose.length,
+      releasedLeaseCountOnClose: releasedLeaseIdsOnClose.length,
+      activeLeaseIdsBeforeClose: activeLeasesBeforeClose.map((lease) =>
+        lease.id
+      ),
+      releasedLeaseIdsOnClose,
+      recoverableReferenceCount: checkpoint.provenance.length,
     },
-  );
+  };
 }
 
 function formatContinuationChangeSet(result: AgentRunResult): string {

@@ -656,7 +656,19 @@ Decision: use conversation continuation after read-tool observations as the firs
 
 Alternatives: replacing the existing continuation projection path was rejected because B1 must stay default-off and comparable against the already-measured path. Starting with semantic model-proposed support was deferred because the first gate should isolate lifecycle closure and projection plumbing before introducing model judgment. Starting with mutation-heavy Agent tasks remains deferred because verifier, undo, subtasks and correction would obscure attribution.
 
-Consequences: focused lifecycle tests prove the explicit flag path emits checkpoint projection from a closed lifecycle state, omits consumed raw literals from the continuation request and preserves the default-off raw replay path when the flag is missing. This closes B1's first path-selection and lifecycle-to-projection wiring items, but not the full gate. The slice still uses minimal deterministic continuation support; model-proposed semantic support, B1-only `RetentionLease` behavior, effective request/reasoning measurement prerequisites and real A/B task evidence remain open.
+Consequences: focused lifecycle tests prove the explicit flag path emits checkpoint projection from a closed lifecycle state, omits consumed raw literals from the continuation request and preserves the default-off raw replay path when the flag is missing. This closes B1's first path-selection and lifecycle-to-projection wiring items, but not the full gate. The slice still uses minimal deterministic continuation support; model-proposed semantic support, effective request/reasoning measurement prerequisites and real A/B task evidence remain open.
+
+### ADR-2026-09-24-43: Add B1 Retention Metadata To Lifecycle Continuation Projection
+
+Date: 2026-09-24. Status: accepted narrow B1 implementation slice; broader B1 still open.
+
+Context: the lifecycle module already had `deriveAgentRuntimeRetentionLeases`, but the explicit continuation path did not expose whether the real B1 decision held evidence active before closure and released it after closure. B1 needs this lifetime proof without replacing the general chronological Working Memory or adding a persistent NavNeuron service.
+
+Decision: add optional retention metadata to `AgentRuntimeContextProjection` for the explicit lifecycle-continuation path. `buildAgentTaskContinuationDecisionLifecycleProjection(result)` now derives leases after support/commit while the decision is still active, closes the decision, derives leases again, records released lease ids/counts, and keeps recoverability via checkpoint provenance and sourceVersion references. This metadata is attached to the projection for telemetry/admission inspection; it is not rendered into the prompt and does not change tools, approvals, mutation authority or general memory selection.
+
+Alternatives: integrating leases into the whole `AgentWorkingMemory` immediately was rejected because B1 is intentionally one narrow path. Rendering lease ids to the model was rejected because the model needs the checkpoint/provenance, not internal lifetime bookkeeping. Persisting leases beyond the run was rejected because B1 remains run-scoped and default-off.
+
+Consequences: focused conversation-runner coverage now proves the lifecycle continuation branch has 9 active leases before closure for 8 observations plus 1 support, releases all 9 after `closed`, keeps zero active leases after closure and retains 8 recoverable provenance references. This closes the B1 minimum `RetentionLease` item only for the explicit continuation projection. General consumer-driven WorkingSet, broad Agent lifecycle integration, measurement prerequisites and real A/B task evidence remain open.
 
 ## Open Work
 

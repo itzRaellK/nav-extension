@@ -350,6 +350,15 @@ suite("Agent conversation runner", () => {
       status: string;
       reason: string;
       projectedPaths: string[];
+      retention?: {
+        decisionId: string;
+        activeLeaseCountBeforeClose: number;
+        activeLeaseCountAfterClose: number;
+        releasedLeaseCountOnClose: number;
+        recoverableReferenceCount: number;
+        activeLeaseIdsBeforeClose: string[];
+        releasedLeaseIdsOnClose: string[];
+      };
     }> = [];
 
     const result = await new AgentConversationRunner().run({
@@ -382,6 +391,7 @@ suite("Agent conversation runner", () => {
           status: decision.status,
           reason: decision.reason,
           projectedPaths: decision.projectedPaths,
+          retention: decision.contextProjection?.retention,
         });
       },
       onActivity: async () => undefined,
@@ -418,6 +428,35 @@ suite("Agent conversation runner", () => {
         "src/lifecycle-18.ts",
         "src/lifecycle-19.ts",
       ],
+      retention: {
+        decisionId: "runner-continuation-lifecycle-continuation-decision",
+        activeLeaseCountBeforeClose: 9,
+        activeLeaseCountAfterClose: 0,
+        releasedLeaseCountOnClose: 9,
+        recoverableReferenceCount: 8,
+        activeLeaseIdsBeforeClose: [
+          "lease:runner-continuation-lifecycle-continuation-decision:support:continuation-support",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-12",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-13",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-14",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-15",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-16",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-17",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-18",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-19",
+        ],
+        releasedLeaseIdsOnClose: [
+          "lease:runner-continuation-lifecycle-continuation-decision:support:continuation-support",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-12",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-13",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-14",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-15",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-16",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-17",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-18",
+          "lease:runner-continuation-lifecycle-continuation-decision:observation:continuation-observation-19",
+        ],
+      },
     }]);
   });
 

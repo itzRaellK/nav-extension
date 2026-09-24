@@ -276,6 +276,17 @@ export interface AgentRuntimeContextProjection {
   checkpoint?: AgentRuntimeDecisionCheckpointProjection;
   maxProjectionChars?: number;
   decisionTurn?: AgentRuntimeDecisionTurnProjection;
+  retention?: AgentRuntimeContextRetentionProjection;
+}
+
+export interface AgentRuntimeContextRetentionProjection {
+  decisionId: string;
+  activeLeaseCountBeforeClose: number;
+  activeLeaseCountAfterClose: number;
+  releasedLeaseCountOnClose: number;
+  activeLeaseIdsBeforeClose: string[];
+  releasedLeaseIdsOnClose: string[];
+  recoverableReferenceCount: number;
 }
 
 export interface AgentRuntimeDecisionTurnProjection {
