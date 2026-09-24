@@ -766,6 +766,18 @@ Alternatives: enabling B1 projection on every fixture was rejected because C1.5 
 
 Consequences: C1.5 is complete and the suite now passes 640 tests. The next step is C1.6: run a diagnostic pilot on DeepSeek and Z.AI/GLM with strict call caps. The first pilot remains debugging data only; repeated runs are still required before claiming provider-specific behavior.
 
+### ADR-2026-09-24-52: Run C1 Fixed-Task Diagnostic Pilot
+
+Date: 2026-09-24. Status: accepted C1.6 diagnostic slice.
+
+Context: C1.5 froze Arm A as raw replay across all five initial fixed tasks and Arm B as B1 lifecycle projection only on the continuation-eligible task. The next need was not another architecture layer, but a live diagnostic pilot that exercises the frozen public task manifest and baseline arms through the same VS Code Extension Host profile/Secret Storage path used by the other operator-approved smokes.
+
+Decision: add `scripts/test/run-agent-fixed-task-diagnostic-pilot.mjs` and the `test:agent:c1-diagnostic-pilot` npm script. The runner opens the real Extension Host, reads `manifest.public.json` plus `baseline-arms.public.json`, expands the 12 deterministic task/provider/arm cells, executes one provider call per cell under a strict call cap, and writes sanitized hash/usage/latency reports under `artifacts/agent-fixed-task-diagnostic-pilot/`. The C1.6 request is bounded with `latencyPreference: "fast"` so existing provider request policy applies DeepSeek thinking defaults and GLM `reasoning_effort: low`; it does not store raw prompts, raw responses, reasoning text or credentials.
+
+Evidence: the first live attempt `c1-fixed-task-diagnostic-pilot-2026-09-24T19-54-50-321Z` failed before producing cell results because GLM-5.3-Flash returned empty visible content after spending the completion on `reasoning_content` (`finish_reason=length`, `content_chars=0`, `reasoning_content_chars=3484`). The runner was corrected to send the C1.6 calls as bounded `fast` requests and to treat empty visible responses as diagnosable cell failures instead of aborting the entire report. The passing run `c1-fixed-task-diagnostic-pilot-2026-09-24T19-58-57-656Z` completed 12/12 diagnostic cells with 12 provider calls and 0 failed diagnostics. Totals were `4511` input tokens, `1292` output tokens, `19848` request chars, `5730` response chars and `27744 ms` elapsed provider time. GLM reported zero reasoning tokens on four cells and 12 reasoning tokens on two cells; DeepSeek did not report reasoning tokens in this run. The full local suite still passes 640 tests after the runner.
+
+Consequences: C1.6 is complete as diagnostic/debugging evidence. It proves the frozen C1 matrix can run through the real profile/Secret Storage path with call caps and sanitized artifacts, and it confirms that GLM can waste a call in reasoning unless the bounded fast policy is applied. It does not prove statistical stability, does not prove broad provider behavior, and does not yet run full Agent mutation/verification equivalence on every task. The next C1 step is C1.7: repeat only the stable pilot cells enough times to measure provider variance before making provider-specific claims or selecting the next intervention.
+
 ## Open Work
 
 - Promote only durable decisions here.
