@@ -29,11 +29,10 @@ The NavBrain discovery program has also moved beyond the initial representation 
 
 ## Attack Order
 
-1. Decision, attention and lifetime: complete the forced-gap decision-state program below.
-2. Runtime context prerequisites: effective-prompt telemetry, budget parity and one cognitive turn across operational tool calls.
-3. Dense/sparse evaluation and an evidence-based adaptive projection policy.
-4. Minimum production integration only after the experimental gates pass.
-5. Existing hardening, UX, editing-quality and private-release tracks remain maintenance work unless new evidence reopens them.
+1. Production Decision Loop: connect the proven decision/lifetime pieces to one narrow real Agent path.
+2. Runtime measurement prerequisites: effective-prompt parity and reasoning-duplication telemetry before claiming economic wins.
+3. Keep the completed Decision, Attention and Lifetime block as the experimental foundation; do not add new conceptual mechanisms until B1 passes.
+4. Existing hardening, UX, editing-quality and private-release tracks remain maintenance work unless new evidence reopens them.
 
 ## 1. Hardening
 
@@ -232,7 +231,7 @@ Active execution order:
     - [x] Fall back to raw continuation replay instead of failing when the projection builder is missing, returns empty, throws, produces stale/insufficient/gap-bearing state, lacks provenance or references invalid consumed steps.
     - [x] Add an auditable `onContinuationProjectionDecision` hook reporting `disabled | admitted | denied | error`, reason, projected path count, consumed step count and builder errors without storing prompt text.
     - [x] Wire the same policy through main agent continuations and correction continuations while preserving ordinary read/search tools, approvals, budgets, verification and runtime safety authority.
-    - [x] Add deterministic coverage for disabled policy, valid admission, empty projection fallback, builder-error fallback, invalid consumed-step rejection, admitted runner request shape and unversioned-evidence raw replay fallback. The full suite now passes 603 tests after the Step 19 additions.
+    - [x] Add deterministic coverage for disabled policy, valid admission, empty projection fallback, builder-error fallback, invalid consumed-step rejection, admitted runner request shape and unversioned-evidence raw replay fallback. The full suite passed 603 tests after the Step 19 additions and now passes 608 tests after the B1 lifecycle base.
     - [x] Re-run the lower-level measured dev-host continuation projection smoke after the policy change. Run `continuation-projection-2026-09-24T11-43-54-276Z` passed on DeepSeek and Z.AI in 4 total provider calls. DeepSeek reduced request chars/input/elapsed from `8,849/2,700/1.826s` to `5,282/1,466/1.139s`; Z.AI/GLM reduced request chars/input/output/reasoning/elapsed from `8,849/2,256/539/206/12.553s` to `5,280/1,303/336/62/10.362s`. This revalidates the lower-level request economics but does not exercise `AgentConversationRunner` policy admission.
     - [x] Run an exploratory reasoning/thinking profile matrix on the same continuation projection smoke. Z.AI/GLM passed `reasoning_effort=low|high|max`; DeepSeek passed default plus `thinking.type=disabled|enabled`. In this single sample, GLM `high` was the best projected-vs-raw profile across input/output/reasoning/latency, GLM `low` zeroed reasoning but made the projected branch slower, and DeepSeek `enabled` reported reasoning tokens while default/disabled behaved nearly identically. This is calibration evidence only, not a provider default change.
     - [x] Repeat the reasoning/thinking profile matrix before changing any provider-aware default. The new `npm run test:agent:continuation-profile-matrix` runner produced 10 successful reports per profile. DeepSeek remained stable: default and `thinking.type=disabled` both reduced continuation input `2700 -> 1466` with unchanged output and lower median latency; `thinking.type=enabled` reduced input `2725 -> 1491` and median reasoning by 4 tokens, but with higher variance. GLM reduced input `2256 -> 1303` in all modes, but no reasoning profile cleared a broad default change: `low` kept reasoning at zero but increased median output and latency, `high` reduced median output/reasoning but still increased median latency, and `max` had the worst latency/outlier behavior. This supersedes the single-sample impression that GLM `high` is generally best.
@@ -264,7 +263,53 @@ Done when:
 - dense and sparse results identify whether savings came from selectivity, retention or both;
 - only the passing minimum slice is eligible for production integration.
 
-## 6. Release Readiness
+## 6. Production Decision Loop
+
+Goal: prove the smallest production-shaped NavNeuron slice in a real Agent path. The question is no longer whether decision-scoped lifetime can work in a harness; it is whether the real runtime can create, close and reuse its own compact decision knowledge without fixture-synthesized checkpoints.
+
+Gate B1: **Real Decision Lifecycle Projection**.
+
+Scope rules:
+
+- default-off only;
+- one narrow Agent path first, preferably read/continuation before mutation-heavy tasks;
+- no broad production enablement;
+- no persistent `NavNeuronService`;
+- no multi-hop association, structural graph expansion, procedural memory or new external decision model;
+- existing tools, approvals, budgets, verifier, undo and mutation authority remain owned by `AgentRuntime`.
+
+Active execution order:
+
+1. [x] Define the production-facing lifecycle base in `src/core/agent/agentDecisionLifecycle.ts`. The first module is pure and default-off: it can create a real `DecisionState`, turn a real tool `AgentStep` into a versioned `Observation`, admit explicit `DecisionSupport`, recompute deterministic `SufficiencyAssessment`, commit, close and emit a lifecycle-driven `DecisionCheckpoint`.
+2. [x] Preserve the core forced-gap invariants in production code: `Observation != Support`, `Sufficiency != Closure`, and checkpoints require authoritative `closed` state. Reading a file creates an observation only; support appears only after a claim is linked to current observation/provenance and admitted by the deterministic lifecycle layer.
+3. [x] Add deterministic base coverage for the lifecycle module. The first tests prove that reading does not satisfy support, current linked support satisfies a requirement/gap, checkpoint emission is rejected before `closed`, lifecycle checkpoints project into the existing `AgentRuntimeContextProjection` shape, and retention leases exist only while the decision remains active.
+4. [ ] Select the first real Agent path for B1. Prefer a continuation after a real read operation so the first experiment isolates observation -> support -> sufficiency -> checkpoint -> projection before involving mutation, verification, undo, subtasks or correction.
+5. [ ] Wire the lifecycle base behind an explicit B1 flag. A real tool observation should create a lifecycle `Observation`; model output may propose support/claim/outcome, but deterministic code owns transition, support linkage, sufficiency and closure.
+6. [ ] Make a lifecycle-driven checkpoint feed the already-proven continuation projection. This closes the current gap where the runtime can consume a valid `AgentRuntimeDecisionCheckpointProjection`, but does not yet emit the lifecycle checkpoint itself.
+7. [ ] Add minimum `RetentionLease` behavior only for the B1 decision. Evidence remains active while the decision consumes it; after `closed`, literal evidence may leave attention while path/sourceVersion recovery remains available.
+8. [ ] Add request-effective measurement prerequisites before making economic claims: compare estimated working-memory budget with provider-bound request shape and expose reasoning/output duplication attributable to replay or repeated turn construction.
+9. [ ] Run B1 A/B on the same workspace, provider, permissions and verifier. Arm A uses the current runtime. Arm B uses real decision lifecycle + checkpoint/projection. Measure success, final consequence, provenance, input, output, reasoning, latency, calls, reads/rereads, recoveries, mutations, verification, request size and fallback reason.
+
+B1 passes only if:
+
+- B produces an equivalent task result, not less work disguised as economy;
+- verifier/requisite evidence parity is preserved;
+- provenance is complete and current;
+- fallback to raw replay is safe and auditable;
+- literal/tool transcript/reasoning omission does not remove required evidence;
+- request/replay reduction is measurable without unacceptable increases in calls, reasoning, output or latency;
+- ordinary runtime safety authority remains unchanged.
+
+Done when:
+
+- one real Agent decision is born from a real tool observation;
+- support and sufficiency are admitted deterministically;
+- the decision reaches `closed`;
+- a lifecycle checkpoint is emitted without retaining raw literal/tool transcript/reasoning;
+- that checkpoint drives the next projection;
+- A/B evidence shows whether the production-shaped lifecycle survives a real task.
+
+## 7. Release Readiness
 
 Goal: prepare the extension for installation and daily use.
 
@@ -299,5 +344,7 @@ Done when:
 - Provider failure handling starts with typed categories before adding retry or richer UI.
 
 ## Open Work
+
+The active work is now Gate B1, Real Decision Lifecycle Projection. The immediate AgentRuntime smoke item from the previous block is complete; the paragraph below remains historical context for the closed Steps 14-19. The current full suite passes 608 tests after the B1 lifecycle base.
 
 The immediate active AgentRuntime smoke item is complete. The evaluator-free schema-v3 policy combines `allow | narrow | deny` with versioned provider economics derived from public telemetry. `navbrain-adaptive-evidence-v1` preserves sparse acquisition/raw replay as controls, rejects premature terminal answers over public material gaps and applies policy before literal delivery. DeepSeek and Z.AI adaptive batches both passed quality, provenance, freshness, safety and net-economics requirements. The Step 13 Z.AI pre-gate then removed the denied-recovery handshake by hiding recovery tools from sufficient checkpoint calls, passing 12/12 with 48 calls, -75.0% follow-up input and -34.1% acquisition-inclusive input. The accepted AgentRuntime boundary allows only prompt/context projection over confirmed evidence and explicitly excludes tool authority, ordinary read-tool hiding, full NavNeuron, multi-hop association and procedural memory. The default-off `contextProjection` implementation now has deterministic effective-request coverage for both Native and JSON drivers, and the live dev-host runtime/provider smoke passed on DeepSeek plus Z.AI/GLM through the real VS Code profile/Secret Storage path with sanitized hash/usage/latency artifacts. Production callers still do not enable the slice automatically. `BoundedDecisionTurn` now implements a default-off commit-only microtask for sufficient/fresh/gap-free checkpoints and removes investigative tools for that turn. Its deterministic gate and live quality/provenance smoke passed. The first wording regressed Z.AI versus normal projection; the compact v2 wording fixed the input-token regression; and the final fast-effort policy removed the Z.AI output/reasoning/latency tax in the smoke while improving DeepSeek as well. Step 15 is experimentally complete. Step 16 proves the admitted bounded commit path through `AgentRuntime.run()` itself with a fake tool hidden before the provider call and no tool execution. Step 17 adds the first real-task caller enablement: conversation continuations can explicitly project actual previous runtime evidence by path/sourceVersion while omitting raw literals and keeping ordinary tools available. Its measured dev-host continuation smoke passed on DeepSeek and Z.AI with one call per branch, raw-literal omission, checkpoint visibility, preserved read-tool surface and reduced input/latency; Z.AI also reduced output and reasoning in this fixture. Step 18 adds the deterministic admission/fallback policy and telemetry hook so continuation projection cannot be enabled by accident or by malformed checkpoint state; its real-conversation smoke passed. Step 19 adds provider-aware economic admission/fallback after epistemic admission, with `denied_economic` telemetry and an economic-denied smoke branch that falls back to raw replay while preserving the same safety/provenance rules. The current System-One-shaped control insight is documented as research guidance only: frequent bounded choices such as recovery admission, stop/verify/act routing and evidence retention may eventually use cheaper typed control, but the Step 14/15/16/17/18/19 gates measured prompt projection, bounded commit turns, provider effort policy, continuation caller enablement, admission control and provider-aware economic fallback first and did not add a new model dependency. The full suite passes 603 tests. The private-deployment, child-budget, multi-graph resume, orchestration split and provider-onboarding items remain complete. NVIDIA and other unavailable providers are out of scope rather than blockers; no public release is implied or planned.

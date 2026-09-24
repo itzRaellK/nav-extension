@@ -11,8 +11,8 @@ Fonte de verdade: checkout local, código, fixtures, testes e documentação ati
 ## 1. Estado executivo atual
 
 - **Versão declarada:** `0.1.6` em `package.json:4`.
-- **Suíte atual:** **603 testes passando** no Extension Test Host.
-- **Validação executada neste snapshot:** `npm test` passou em 2026-09-24 com pretest completo (`compile-tests`, `compile`, `check-types`, `lint`, `esbuild`) e **603 passing**. A resolução remota da versão do VS Code foi bloqueada por `EACCES`; o runner reutilizou a instalação local do VS Code `1.139.0`. Isso não afetou a suíte.
+- **Suíte atual:** **608 testes passando** no Extension Test Host.
+- **Validação executada neste snapshot:** `npm test` passou em 2026-09-24 com pretest completo (`compile-tests`, `compile`, `check-types`, `lint`, `esbuild`) e **608 passing**. A resolução remota da versão do VS Code foi bloqueada por `EACCES`; o runner reutilizou a instalação local do VS Code `1.139.0`. Isso não afetou a suíte.
 - **VSIX/smoke mais recente confirmado:** o smoke completo de instalação/uso privado continua sendo o de `nav.nav@0.1.2`, com edição aprovada, verificação, ProjectMemory e undo exato (`docs/product/release-readiness.md:24-24`). Há um smoke instalado mais novo e específico do NavBrain em `nav.nav@0.1.6`, que confirmou reconciliação/eventos e embeddings locais 3 → 1 → 0 (`docs/architecture/context-pipeline.md:287-295`). Não há evidência no repositório de um novo smoke completo de edição/undo do checkout `0.1.6` atual.
 - **Trabalho ativo/concluído neste bloco:** o plano `Decision, Attention And Lifetime` está fechado até o **passo 19**. `DecisionState`, forced-gap, `RetentionLease`, WorkingSet por consumidores, PromptProjection mensurável, DecisionCheckpoint lifecycle-driven, ActivationSession run-scoped, Executive Controller mínimo, política adaptativa, pre-gating de recovery, projeção default-off no AgentRuntime, `BoundedDecisionTurn`, branch bounded via `AgentRuntime.run()`, continuation projection, admissão/fallback determinística e gate econômico provider-aware passaram seus gates definidos.
 - **Estado de produção:** a extensão já possui integração real default-off para `contextProjection` em continuations, com admissão determinística e veto econômico opcional. Produção ampla/default continua desligada; não há `NavNeuronService` persistente ou integração completa do lifecycle epistemológico ao Agent geral.
@@ -33,7 +33,7 @@ Resultados recentes principais:
 
 | Teste/gate | Resultado |
 | --- | --- |
-| Suíte local | `npm test` → **603 passing** |
+| Suíte local | `npm test` → **608 passing** |
 | Step 19 focused tests | `Agent task continuation projection policy` → 8/8 |
 | Step 19 live smoke | 6 provider calls; DeepSeek input raw/projected/economic-denied `3118 / 1881 / 3118`; Z.AI/GLM `2545 / 1753 / 2545` |
 | Repeated DeepSeek profile matrix | 10 reports por perfil; default e `thinking.type=disabled` estáveis com input `2700 -> 1466` |
@@ -587,9 +587,10 @@ Literal/reasoning/tool transcript consumido
 
 ## 19. Próximo passo oficial
 
-- **Próximo passo:** nenhum novo passo oficial está definido neste snapshot. O bloco `Decision, Attention And Lifetime` está concluído até o Step 19; o próximo plano deve ser definido depois da leitura deste documento consolidado.
+- **Próximo passo:** iniciar o bloco **Production Decision Loop**, com o Gate B1 — **Real Decision Lifecycle Projection**. O objetivo é provar o menor NavNeuron vivo possível em um caminho real do Agent: tool observation real → `DecisionState` real → support real → suficiência real → `closed` → checkpoint lifecycle-driven real → projection real na continuation.
 - **Gate recém-fechado:** Step 19, provider-aware economic admission/fallback para continuation projection. O gate passou com focused tests, smoke live raw/projected/economic-denied em DeepSeek e Z.AI/GLM, telemetry `denied_economic` e fallback raw sem enfraquecer suficiência, provenance, freshness, tools, approvals, verification ou mutation authority.
-- **Bloqueado até novo plano:** habilitação ampla/default de `contextProjection`, integração de lifecycle completo `DecisionState → ActivationSession → RetentionLease → PromptProjection` no Agent geral, criação de `NavNeuronService` de produção, associação multi-hop, grafo estrutural persistente e qualquer dependência nova de modelo/decisor externo.
+- **Base criada neste início de B1:** `src/core/agent/agentDecisionLifecycle.ts` define lifecycle puro/default-off para decisão, observação, support, suficiência, commit, closure, checkpoint, projection e leases mínimos. `src/test/agentDecisionLifecycle.test.ts` cobre os invariantes centrais: `Observation != Support`, checkpoint apenas em `closed`, projection compatível com `AgentRuntimeContextProjection` e leases liberadas após closure.
+- **Bloqueado até B1:** habilitação ampla/default de `contextProjection`, integração completa `DecisionState → ActivationSession → RetentionLease → PromptProjection` no Agent geral, criação de `NavNeuronService` de produção, associação multi-hop, grafo estrutural persistente e qualquer dependência nova de modelo/decisor externo.
 
 ## Registro da auditoria
 
@@ -612,10 +613,10 @@ Comandos executados pela auditoria original e pela atualização consolidada:
 - `npm run package`;
 - `git diff --check` após a escrita deste relatório (exit 0 para o diff rastreado);
 - `git diff --no-index --check -- /dev/null docs/arquitetura-details.md` para o arquivo novo: nenhuma falha de whitespace foi apontada; o status 1 é o status normal de “há diferenças” contra arquivo vazio.
-- `npm test` em 2026-09-24: pretest completo e **603 passing**; resolução remota do VS Code bloqueada por `EACCES`, runner reutilizou a instalação local `1.139.0`.
+- `npm test` em 2026-09-24: pretest completo e **608 passing**; resolução remota do VS Code bloqueada por `EACCES`, runner reutilizou a instalação local `1.139.0`.
 
 Workspace: **não permaneceu byte a byte inalterado**, porque este pedido autorizou atualizar a documentação. A auditoria original preencheu `docs/arquitetura-details.md`; a atualização consolidada de 2026-09-24 também ajustou os MDs ativos que apontavam para gates ou contagens antigas. Nenhum arquivo de código, configuração ou fixture foi editado por esta atualização documental. Nenhuma chamada de modelo ou provider pago foi executada nesta consolidação. O runner tentou resolver a versão do VS Code pela rede, recebeu `EACCES` e usou a instalação local `1.139.0`; não houve download.
 
 Atualização posterior autorizada: depois da auditoria somente leitura, o desenvolvimento prosseguiu com os slices experimentais de PromptProjection, DecisionCheckpoint, ActivationSession e Executive Controller, além do protocolo e das execuções da matriz sparse. A política adaptativa schema v3 agora possui input evaluator-free profundamente imutável, opções públicas de cobertura/custo, seleção determinística `allow | narrow | deny`, gate rigoroso de segunda recovery e perfis econômicos versionados que não podem vetar evidência obrigatória. O replay controlado das três células negativas do Z.AI continua em `narrow | deny | deny`; seus custos evitados permanecem contrafactuais offline. A fronteira `navbrain-adaptive-evidence-v1` também está implementada no runner experimental: aquisição/raw replay permanecem controles, e somente a entrega literal do checkpoint passa pelo controller. A primeira calibração DeepSeek preservou uma falha de provenance causada por resposta terminal sem recovery apesar de gap público; a calibração corrigida passou. O main seguinte expôs que o alias adaptativo não herdava o primeiro read obrigatório da matriz sparse; ambos os protocolos agora compartilham essa regra e uma regressão.
 
-Atualização consolidada 2026-09-24: os Steps 14–19 levaram uma parte controlada da arquitetura para a fronteira real do AgentRuntime sem ativação ampla. `contextProjection` default-off, `BoundedDecisionTurn`, runtime bounded branch, continuation projection, admission/fallback determinístico, profile matrix e provider-aware economic fallback passaram seus gates. A suíte local passa **603 testes**. O fluxo de produção amplo ainda não usa NavNeuron completo nem projection default; apenas callers explícitos e controlados podem usar a projeção experimental.
+Atualização consolidada 2026-09-24: os Steps 14–19 levaram uma parte controlada da arquitetura para a fronteira real do AgentRuntime sem ativação ampla. `contextProjection` default-off, `BoundedDecisionTurn`, runtime bounded branch, continuation projection, admission/fallback determinístico, profile matrix e provider-aware economic fallback passaram seus gates. O início do Gate B1 adicionou a base production-facing de lifecycle decisório. A suíte local passa **608 testes**. O fluxo de produção amplo ainda não usa NavNeuron completo nem projection default; apenas callers explícitos e controlados podem usar a projeção experimental.

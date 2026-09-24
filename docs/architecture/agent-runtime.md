@@ -140,6 +140,8 @@ The repeated continuation profile matrix is invoked by `npm run test:agent:conti
 
 Step 19 adds provider-aware economic admission/fallback after the deterministic epistemic gate. `runAgentTaskWithContinuations` still checks recoverability, sufficiency, freshness, material gaps, path/sourceVersion provenance and consumed step indexes first. Only after those pass can an optional `continuationProjectionEconomicPolicy` admit projection, deny it with raw-replay fallback or record a provider effort preference. Telemetry now distinguishes `denied_epistemic`, `denied_economic` and `admitted_with_provider_preference`. Run `conversation-continuation-projection-2026-09-24T15-45-59-794Z` passed raw/projected/economic-denied branches on both providers in 6 live calls. DeepSeek raw/projected/economic-denied input was `3118 / 1881 / 3118`; Z.AI/GLM was `2545 / 1753 / 2545`. The economic-denied branches rendered raw replay, exposed no checkpoint projection, preserved ordinary tools and did not add provider calls.
 
+The next block, Production Decision Loop B1, now has a default-off lifecycle base in `agentDecisionLifecycle.ts`. It is production code but not wired into ordinary Agent runs. The module lets a real `AgentStep` become a versioned observation, requires explicit support admission before sufficiency, emits checkpoints only from `closed` decisions and can project those checkpoints into the existing `AgentRuntimeContextProjection` shape. This closes none of the production enablement gates by itself; it only provides the narrow base needed to connect a real Agent path in B1.
+
 Minimum deterministic gate before production enablement:
 
 - sufficient checkpoint omits prior raw literal evidence from the effective request;
