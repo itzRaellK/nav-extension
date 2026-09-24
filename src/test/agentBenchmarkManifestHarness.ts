@@ -169,7 +169,7 @@ const assertionKindSet = new Set<AgentBenchmarkAssertionKind>([
   "mutation_equivalence",
 ]);
 
-const forbiddenFieldName = /(?:api[_-]?key|authorization|bearer|password|secret|token|raw[_-]?prompt|prompt[_-]?text|raw[_-]?provider[_-]?response|raw[_-]?response|messages|conversation)/i;
+const forbiddenFieldName = /(?:api[_-]?key|authorization|bearer|password|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|raw[_-]?prompt|prompt[_-]?text|raw[_-]?provider[_-]?response|raw[_-]?response|messages|conversation)/i;
 
 export function validateAgentBenchmarkManifest(
   value: unknown,

@@ -716,7 +716,19 @@ Decision: define `agent-fixed-task-benchmark-v1` in `src/test/agentBenchmarkMani
 
 Alternatives: storing free-form fixture JSON without validation was rejected because it would make future A/B comparisons and artifact hygiene non-auditable. Putting this in production runtime code was rejected because C1.1 is benchmark scaffolding, not Agent behavior. Collapsing private evaluator expectations into public success assertions was rejected because it could leak the hidden answer into the run.
 
-Consequences: C1.1 is complete with deterministic coverage in `src/test/agentBenchmarkManifestHarness.test.ts`. The suite now passes 617 tests. The next C1 step is the run report schema for cost per verified correct task; the manifest itself does not execute providers, mutate workspaces or enable projection.
+Consequences: C1.1 is complete with deterministic coverage in `src/test/agentBenchmarkManifestHarness.test.ts`. The suite passed 617 tests after this slice. The manifest itself does not execute providers, mutate workspaces or enable projection. ADR-48 later completed the run report schema for cost per verified correct task.
+
+### ADR-2026-09-24-48: Define C1 Cost-Per-Verified-Correct-Task Report Schema
+
+Date: 2026-09-24. Status: accepted C1.2 implementation slice.
+
+Context: C1.1 defined reproducible task manifests, but the experimental program still needed a sanitized artifact format that can answer the central metric question: how much did a verified-correct task cost across provider, tool, lifecycle and context-area dimensions? The report must remain independent from raw prompts/responses and must distinguish failed/blocked runs from successful verified work.
+
+Decision: define `agent-fixed-task-report-v1` in `src/test/agentBenchmarkReportHarness.ts` as a harness-only report contract. A report records manifest identity, task identity, branch identity, provider profile, hypotheses, timestamps, sanitized artifact hashes, correctness, provider cost, tool trajectory, lifecycle trajectory and context-area metrics. Validation can be run against a manifest to reject unknown tasks/provider profiles/hypotheses and task-class mismatches. Scoring marks a run verified-correct only when final status, required verifier, required assertions, required provenance, mutation equivalence and unsafe-fallback checks all pass. Aggregation computes total cost and cost per verified correct task, while preserving `unavailable` for provider metrics that are not reported.
+
+Alternatives: using input tokens as the primary report metric was rejected because prior experiments showed input savings can be offset by acquisition, reasoning, output or latency. Treating failed runs as zero-cost successes was rejected because it would reward doing less work. Storing raw provider prompts/responses was rejected for artifact hygiene and because shape/hash/metric data is enough for C1.
+
+Consequences: C1.2 is complete with deterministic coverage in `src/test/agentBenchmarkReportHarness.test.ts`. The suite now passes 622 tests. The next C1 step is deterministic/no-provider coverage for negative optimization cases: stale support blocks projection, material gaps block bounded commit, shared consumers prevent lease release, invalid provenance falls back to raw and checkpoint currentness is not preserved after source change.
 
 ## Open Work
 
