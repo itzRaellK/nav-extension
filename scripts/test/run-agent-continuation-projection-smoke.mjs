@@ -161,9 +161,17 @@ function jsonObjectOption(name) {
 function buildRequestOptionsOverride() {
   const fromJson = jsonObjectOption("--request-options-json") ?? {};
   const reasoningEffort = optionalStringOption("--reasoning-effort");
+  const thinkingType = optionalStringOption("--thinking-type");
+  if (
+    thinkingType !== undefined &&
+    !["disabled", "enabled"].includes(thinkingType)
+  ) {
+    throw new Error("--thinking-type must be disabled or enabled.");
+  }
   const merged = {
     ...fromJson,
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(thinkingType ? { thinking: { type: thinkingType } } : {}),
   };
   return Object.keys(merged).length ? merged : undefined;
 }
