@@ -17,9 +17,14 @@ const targets = stringOption(
   "--targets",
   "deepseek:deepseek-v4-flash,zai:glm-5.3-flash",
 );
-const maxProviderCalls = integerOption("--max-provider-calls", 12);
-const timeoutMs = integerOption("--timeout-ms", 180_000);
+const repetitions = integerOption("--repetitions", 1);
+const maxProviderCalls = integerOption("--max-provider-calls", 12 * repetitions);
+const timeoutMs = integerOption(
+  "--timeout-ms",
+  Math.max(180_000, repetitions * 90_000),
+);
 const maxOutputTokens = integerOption("--max-output-tokens", 768);
+const printCells = booleanOption("--print-cells", repetitions === 1);
 const allowUnavailableProfile = booleanOption(
   "--allow-unavailable-profile",
   true,
@@ -41,6 +46,7 @@ await writeFile(
     maxProviderCalls,
     timeoutMs,
     maxOutputTokens,
+    repetitions,
     allowUnavailableProfile,
     ...(requestOptionsOverride ? { requestOptionsOverride } : {}),
     reportPath,
@@ -52,9 +58,11 @@ console.log(JSON.stringify({
   event: `${smokeEvent}.ready`,
   runId,
   targets,
+  repetitions,
   maxProviderCalls,
   timeoutMs,
   maxOutputTokens,
+  printCells,
   allowUnavailableProfile,
   requestOptionsOverrideKeys: requestOptionsOverride
     ? Object.keys(requestOptionsOverride).sort()
@@ -73,13 +81,16 @@ console.log(JSON.stringify({
   runId,
   status: report.status,
   providerCalls: report.providerCalls ?? "unavailable",
+  repetitions: report.repetitions ?? "unavailable",
   cellCount: report.cellCount ?? "unavailable",
   verifiedDiagnosticCount: report.verifiedDiagnosticCount ?? "unavailable",
   failedDiagnosticCount: report.failedDiagnosticCount ?? "unavailable",
   totals: report.totals,
+  stableCellSummaries: report.stableCellSummaries,
   reportPath,
-  cells: Array.isArray(report.cells)
+  cells: printCells && Array.isArray(report.cells)
     ? report.cells.map((cell) => ({
+      repetition: cell.repetition,
       taskId: cell.taskId,
       providerProfileId: cell.providerProfileId,
       armId: cell.armId,

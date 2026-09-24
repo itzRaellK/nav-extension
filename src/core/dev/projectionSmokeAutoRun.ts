@@ -54,6 +54,7 @@ interface ProjectionSmokeConfig {
   maxProviderCalls?: number;
   timeoutMs?: number;
   maxOutputTokens?: number;
+  repetitions?: number;
   allowUnavailableProfile?: boolean;
   requestOptionsOverride?: Record<string, unknown>;
   reportPath?: string;
@@ -317,6 +318,7 @@ interface C1PilotCell {
 }
 
 interface C1PilotCellReport {
+  repetition: number;
   taskId: string;
   taskClass: string;
   providerProfileId: string;
@@ -570,55 +572,63 @@ async function runC1FixedTaskDiagnosticPilot(
     baselineArms,
     configuredTargets,
   );
-  const maxProviderCalls = config.maxProviderCalls ?? cells.length;
-  if (maxProviderCalls < cells.length) {
+  const repetitions = normalizePositiveInteger(config.repetitions, 1);
+  const requiredProviderCalls = cells.length * repetitions;
+  const maxProviderCalls = config.maxProviderCalls ?? requiredProviderCalls;
+  if (maxProviderCalls < requiredProviderCalls) {
     throw new Error(
-      `C1 diagnostic pilot call cap ${maxProviderCalls} is lower than required cells ${cells.length}.`,
+      `C1 diagnostic pilot call cap ${maxProviderCalls} is lower than required calls ${requiredProviderCalls}.`,
     );
   }
 
   const reports: C1PilotCellReport[] = [];
   let providerCalls = 0;
 
-  for (const cell of cells) {
-    const profile = await resolveProfile(
-      secretStorage,
-      cell.target.provider,
-      cell.target.model,
-      Boolean(config.allowUnavailableProfile),
-    );
-    const effectiveProfile = constrainProfile(profile, config);
-    const report = await callC1PilotCell(secretStorage, {
-      extensionPath,
-      fixtureRoot,
-      profile: effectiveProfile,
-      cell,
-    });
-    providerCalls += 1;
-    if (providerCalls > maxProviderCalls) {
-      throw new Error("C1 diagnostic pilot provider call cap exceeded.");
+  for (let repetition = 1; repetition <= repetitions; repetition += 1) {
+    for (const cell of cells) {
+      const profile = await resolveProfile(
+        secretStorage,
+        cell.target.provider,
+        cell.target.model,
+        Boolean(config.allowUnavailableProfile),
+      );
+      const effectiveProfile = constrainProfile(profile, config);
+      const report = await callC1PilotCell(secretStorage, {
+        extensionPath,
+        fixtureRoot,
+        profile: effectiveProfile,
+        cell,
+        repetition,
+      });
+      providerCalls += 1;
+      if (providerCalls > maxProviderCalls) {
+        throw new Error("C1 diagnostic pilot provider call cap exceeded.");
+      }
+      reports.push(report);
     }
-    reports.push(report);
   }
+  const failedDiagnosticCount = reports.filter((cell) =>
+    !cell.score.diagnosticPassed
+  ).length;
 
   return {
     event: "agent-fixed-task-diagnostic-pilot",
-    status: "passed",
+    status: failedDiagnosticCount === 0 ? "passed" : "failed",
     checkedAt,
     benchmarkId: benchmarkManifest.benchmarkId,
     benchmarkRevision: benchmarkManifest.revision,
     protocol: "agent-fixed-task-diagnostic-pilot-v1",
     diagnosticOnly: true,
+    repetitions,
     providerCalls,
     maxProviderCalls,
     cellCount: reports.length,
     verifiedDiagnosticCount: reports.filter((cell) =>
       cell.score.diagnosticPassed
     ).length,
-    failedDiagnosticCount: reports.filter((cell) =>
-      !cell.score.diagnosticPassed
-    ).length,
+    failedDiagnosticCount,
     totals: summarizeC1PilotCells(reports),
+    stableCellSummaries: summarizeC1PilotCellGroups(reports),
     cells: reports,
   };
 }
@@ -701,6 +711,7 @@ async function callC1PilotCell(
     fixtureRoot: string;
     profile: ModelProfile;
     cell: C1PilotCell;
+    repetition: number;
   },
 ): Promise<C1PilotCellReport> {
   const messages = await buildC1PilotMessages(
@@ -741,6 +752,7 @@ async function callC1PilotCell(
   const reasoningTokens = usage.reasoningTokens ?? 0;
 
   return {
+    repetition: options.repetition,
     taskId: options.cell.task.id,
     taskClass: options.cell.task.class,
     providerProfileId: options.cell.providerProfile.id,
@@ -963,6 +975,74 @@ function summarizeC1PilotCells(cells: C1PilotCellReport[]) {
       cells.map((cell) => cell.score.totalKnownModelTokens),
     ),
   };
+}
+
+function summarizeC1PilotCellGroups(cells: C1PilotCellReport[]) {
+  const groups = new Map<string, C1PilotCellReport[]>();
+  for (const cell of cells) {
+    const key = [
+      cell.providerProfileId,
+      cell.taskId,
+      cell.armId,
+    ].join("::");
+    const group = groups.get(key) ?? [];
+    group.push(cell);
+    groups.set(key, group);
+  }
+
+  return Array.from(groups.values()).map((group) => {
+    const [first] = group;
+    const reasoningUnavailable = group.some((cell) =>
+      cell.usage.reasoningTokens === undefined
+    );
+    return {
+      taskId: first.taskId,
+      providerProfileId: first.providerProfileId,
+      armId: first.armId,
+      branchKind: first.branchKind,
+      runs: group.length,
+      passed: group.filter((cell) => cell.score.diagnosticPassed).length,
+      failed: group.filter((cell) => !cell.score.diagnosticPassed).length,
+      inputTokens: c1Stats(group.map((cell) => cell.usage.inputTokens)),
+      outputTokens: c1Stats(group.map((cell) => cell.usage.outputTokens)),
+      reasoningTokens: reasoningUnavailable
+        ? { count: 0, unavailable: true }
+        : c1Stats(group.map((cell) => cell.usage.reasoningTokens ?? 0)),
+      elapsedMs: c1Stats(group.map((cell) => cell.elapsedMs)),
+      responseChars: c1Stats(group.map((cell) => cell.responseChars)),
+      totalKnownModelTokens: c1Stats(
+        group.map((cell) => cell.score.totalKnownModelTokens),
+      ),
+    };
+  }).sort((left, right) =>
+    left.providerProfileId.localeCompare(right.providerProfileId) ||
+    left.taskId.localeCompare(right.taskId) ||
+    left.armId.localeCompare(right.armId)
+  );
+}
+
+function c1Stats(values: number[]) {
+  const numeric = values.filter((value) =>
+    Number.isFinite(value)
+  ).sort((left, right) => left - right);
+  if (!numeric.length) {
+    return { count: 0 };
+  }
+  const total = numeric.reduce((sum, value) => sum + value, 0);
+  return {
+    count: numeric.length,
+    min: numeric[0],
+    median: c1Median(numeric),
+    max: numeric[numeric.length - 1],
+    mean: Number((total / numeric.length).toFixed(3)),
+  };
+}
+
+function c1Median(sortedValues: number[]): number {
+  const middle = Math.floor(sortedValues.length / 2);
+  return sortedValues.length % 2
+    ? sortedValues[middle]
+    : Number(((sortedValues[middle - 1] + sortedValues[middle]) / 2).toFixed(3));
 }
 
 async function runConversationContinuationProjectionSmoke(
@@ -2441,6 +2521,15 @@ function subtractOptional(
 
 function sumNumbers(values: number[]): number {
   return values.reduce((total, value) => total + value, 0);
+}
+
+function normalizePositiveInteger(
+  value: number | undefined,
+  fallback: number,
+): number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : fallback;
 }
 
 function getAgentE2EEnvProfile(provider: string, id: string): ModelProfile | undefined {
