@@ -728,7 +728,19 @@ Decision: define `agent-fixed-task-report-v1` in `src/test/agentBenchmarkReportH
 
 Alternatives: using input tokens as the primary report metric was rejected because prior experiments showed input savings can be offset by acquisition, reasoning, output or latency. Treating failed runs as zero-cost successes was rejected because it would reward doing less work. Storing raw provider prompts/responses was rejected for artifact hygiene and because shape/hash/metric data is enough for C1.
 
-Consequences: C1.2 is complete with deterministic coverage in `src/test/agentBenchmarkReportHarness.test.ts`. The suite now passes 622 tests. The next C1 step is deterministic/no-provider coverage for negative optimization cases: stale support blocks projection, material gaps block bounded commit, shared consumers prevent lease release, invalid provenance falls back to raw and checkpoint currentness is not preserved after source change.
+Consequences: C1.2 is complete with deterministic coverage in `src/test/agentBenchmarkReportHarness.test.ts`. The suite passed 622 tests after this slice. ADR-49 later completed deterministic/no-provider coverage for negative optimization cases.
+
+### ADR-2026-09-24-49: Add C1 Negative Optimization Gates
+
+Date: 2026-09-24. Status: accepted C1.3 implementation slice.
+
+Context: C1 needs evidence not only that compact projection can save cost, but also that the benchmark harness catches situations where optimization must not apply. The risk is that a future task benchmark might look cheaper because it projected stale/incomplete evidence, entered bounded commit with open gaps, released shared evidence too early or treated changed sourceVersion as still current.
+
+Decision: add `src/test/agentBenchmarkNegativeOptimization.test.ts` as deterministic/no-provider coverage for the C1 negative gates. The tests reuse production/harness primitives instead of adding runtime behavior: `selectAgentWorkingMemory()` and `isCommitOnlyDecisionTurn()` prove stale checkpoints, material gaps and invalid provenance do not project or enter bounded commit; `NavBrainRetentionLeaseHarness` proves a shared observation remains active while another decision still consumes it; `assessNavBrainDecisionCheckpointValidity()` proves sourceVersion changes mark a checkpoint `needs_revalidation` and non-projectable.
+
+Alternatives: relying only on positive projection/report tests was rejected because C1 explicitly treats unsafe optimization as a first-class failure mode. Duplicating production admission logic inside the benchmark harness was rejected where exported primitives already exist. Running live provider tests for these negatives was rejected because the gate is structural and should fail fast without cost or model variance.
+
+Consequences: C1.3 is complete and the suite now passes 627 tests. The next C1 step is C1.4: build the first fixed task ladder fixtures, starting with read-only continuation, local edit, contract/consumer, distractor/near-duplicate and stale/invalidation before mutation-heavy or subtask cases.
 
 ## Open Work
 
