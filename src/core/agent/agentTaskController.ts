@@ -7,6 +7,8 @@ import {
   AgentChangeSetOperation,
   AgentRunRequest,
   AgentRunResult,
+  AgentRuntimeDecisionCheckpointReference,
+  AgentRuntimeContextProjection,
   AgentStep,
   AgentWorkingSetCommand,
   AgentWorkingSetFile,
@@ -24,7 +26,9 @@ export interface AgentTaskContinuationCompleteEvent
 }
 
 export interface AgentTaskContinuationPromptOptions
-  extends AgentTaskContinuationEvent {}
+  extends AgentTaskContinuationEvent {
+  contextProjection?: AgentRuntimeContextProjection;
+}
 
 export interface AgentTaskControllerOptions {
   runtime: AgentRuntime;
@@ -38,6 +42,9 @@ export interface AgentTaskControllerOptions {
   buildContinuationContext(
     options: AgentTaskContinuationPromptOptions,
   ): string | undefined;
+  buildContinuationContextProjection?(
+    options: AgentTaskContinuationEvent,
+  ): AgentRuntimeContextProjection | undefined;
   onContinuationStart?(
     event: AgentTaskContinuationEvent,
   ): void | Promise<void>;
@@ -64,12 +71,22 @@ export async function runAgentTaskWithContinuations(
       result,
     };
     await options.onContinuationStart?.(event);
+    const contextProjection = options.buildContinuationContextProjection?.(
+      event,
+    );
 
     const continuation = await options.runtime.run({
       ...options.runRequest,
       runId: `${options.continuationRunIdPrefix ?? options.runRequest.runId ?? "agent"}-continue-${attempt}`,
-      goal: options.buildContinuationGoal(event),
-      context: options.buildContinuationContext(event),
+      goal: options.buildContinuationGoal({
+        ...event,
+        contextProjection,
+      }),
+      context: options.buildContinuationContext({
+        ...event,
+        contextProjection,
+      }),
+      contextProjection,
     });
 
     result = mergeAgentRunResults(result, continuation);
@@ -112,6 +129,7 @@ export function formatAgentTaskContinuationState(
     maxCommands?: number;
     maxSteps?: number;
     maxObservationChars?: number;
+    contextProjection?: AgentRuntimeContextProjection;
   } = {},
 ): string {
   const maxFiles = options.maxFiles ?? 24;
@@ -124,8 +142,87 @@ export function formatAgentTaskContinuationState(
     formatContinuationCheckpoint(result),
     formatContinuationFiles(result.workingSet.files, maxFiles),
     formatContinuationCommands(result.workingSet.commands, maxCommands),
-    formatContinuationSteps(result.steps, maxSteps, maxObservationChars),
+    formatContinuationSteps(
+      result.steps,
+      maxSteps,
+      maxObservationChars,
+      getProjectedContinuationStepIndexes(options.contextProjection),
+    ),
   ].join("\n\n");
+}
+
+export function buildAgentTaskContinuationContextProjection(
+  result: AgentRunResult,
+  options: {
+    maxReferences?: number;
+    maxSummaryChars?: number;
+  } = {},
+): AgentRuntimeContextProjection | undefined {
+  const maxReferences = Math.max(1, options.maxReferences ?? 8);
+  const maxSummaryChars = Math.max(80, options.maxSummaryChars ?? 220);
+  const references: Array<{
+    stepIndex: number;
+    reference: AgentRuntimeDecisionCheckpointReference;
+  }> = [];
+
+  for (const step of result.steps) {
+    if (
+      step.decision.type !== "tool" ||
+      !step.observation ||
+      step.observation.isError
+    ) {
+      continue;
+    }
+
+    const metadata = step.observation.metadata ?? {};
+    const sourcePath = typeof metadata.path === "string"
+      ? metadata.path
+      : undefined;
+    const sourceVersion = typeof metadata.sha256 === "string"
+      ? metadata.sha256
+      : typeof metadata.sourceVersion === "string"
+      ? metadata.sourceVersion
+      : undefined;
+    if (!sourcePath || !sourceVersion) {
+      continue;
+    }
+
+    const range = typeof metadata.range === "string"
+      ? metadata.range
+      : undefined;
+    references.push({
+      stepIndex: step.index,
+      reference: {
+        path: sourcePath,
+        sourceVersion,
+        ...(range ? { range } : {}),
+        summary: summarizeContinuationObservation(
+          step,
+          sourcePath,
+          maxSummaryChars,
+        ),
+      },
+    });
+  }
+
+  const selectedReferences = references.slice(-maxReferences);
+
+  if (!selectedReferences.length) {
+    return undefined;
+  }
+
+  return {
+    enabled: true,
+    checkpoint: {
+      id: `${result.runId}-continuation-checkpoint`,
+      status: "sufficient",
+      freshness: "fresh",
+      summary:
+        "Previous runtime evidence has current sourceVersion provenance and can be treated as compact continuation support.",
+      provenance: selectedReferences.map((entry) => entry.reference),
+      consumedStepIndexes: selectedReferences.map((entry) => entry.stepIndex),
+    },
+  };
 }
 
 function formatContinuationChangeSet(result: AgentRunResult): string {
@@ -234,6 +331,7 @@ function formatContinuationSteps(
   steps: AgentStep[],
   maxSteps: number,
   maxObservationChars: number,
+  projectedStepIndexes: ReadonlySet<number> = new Set(),
 ): string {
   if (!steps.length) {
     return "Recent steps:\n- No previous steps recorded.";
@@ -245,6 +343,9 @@ function formatContinuationSteps(
       const decision = step.decision.type === "tool"
         ? `${step.decision.name} ${JSON.stringify(step.decision.input)}`
         : `final: ${step.decision.content}`;
+      if (projectedStepIndexes.has(step.index)) {
+        return `- ${decision} -> covered by continuation checkpoint`;
+      }
       const observation = step.observation?.content
         ? ` -> ${truncateText(step.observation.content, maxObservationChars)}`
         : "";
@@ -252,6 +353,27 @@ function formatContinuationSteps(
       return `- ${decision}${observation}`;
     })
     .join("\n")}`;
+}
+
+function getProjectedContinuationStepIndexes(
+  contextProjection: AgentRuntimeContextProjection | undefined,
+): ReadonlySet<number> {
+  const indexes = contextProjection?.enabled
+    ? contextProjection.checkpoint?.consumedStepIndexes ?? []
+    : [];
+  return new Set(indexes.filter((index) =>
+    Number.isInteger(index) && index >= 0
+  ));
+}
+
+function summarizeContinuationObservation(
+  step: AgentStep,
+  sourcePath: string,
+  maxChars: number,
+): string {
+  const toolName = step.decision.type === "tool" ? step.decision.name : "step";
+  const summary = `${toolName} observed current versioned evidence for ${sourcePath}; literal content remains recoverable by provenance if needed.`;
+  return truncateText(summary, maxChars);
 }
 
 function truncateText(value: string, maxChars: number): string {

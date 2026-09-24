@@ -200,6 +200,95 @@ suite("Agent conversation runner", () => {
     assert.deepStrictEqual(executions, Array.from({ length: 21 }, (_, index) => index));
   });
 
+  test("projects real continuation evidence only when explicitly enabled", async () => {
+    const provider = new QueueProvider([
+      ...Array.from({ length: 20 }, (_, index) => ({
+        content: JSON.stringify({
+          type: "tool",
+          name: "workspace.readFile",
+          input: { path: `src/fixture-${index}.ts` },
+        }),
+      })),
+      createFinalDecision("Finished from projected continuation evidence."),
+    ]);
+    const reads: string[] = [];
+    const readTool: AgentTool = {
+      name: "workspace.readFile",
+      description: "Read a fixture file.",
+      inputSchema: {
+        type: "object",
+      },
+      risk: "read",
+      async execute(input) {
+        const path = typeof (input as { path?: unknown }).path === "string"
+          ? (input as { path: string }).path
+          : "src/fixture.ts";
+        reads.push(path);
+        const index = reads.length - 1;
+
+        return {
+          content: `RAW_CONTINUATION_LITERAL_SHOULD_BE_OMITTED ${index} `.repeat(80),
+          metadata: {
+            path,
+            sha256: `sha-${index}`,
+          },
+        };
+      },
+    };
+
+    const result = await new AgentConversationRunner().run({
+      runId: "runner-continuation-projection",
+      goal: "Continue from versioned read evidence.",
+      provider,
+      tools: new AgentToolRegistry([readTool]),
+      recentMessages: [{
+        role: "user",
+        content: "Continue from versioned read evidence.",
+      }],
+      autonomy: "autoEdit",
+      signal: new AbortController().signal,
+      performanceTrace: new ConversationPerformanceTrace(
+        "runner-continuation-projection",
+      ),
+      promptBudget: {
+        contextWindow: 8_192,
+        maxOutputTokens: 2_048,
+      },
+      verifierPolicy: {
+        includeGitDiff: false,
+        includeDiagnostics: false,
+        includePreview: false,
+        includeTests: false,
+      },
+      enableContinuationContextProjection: true,
+      onActivity: async () => undefined,
+      startActivity: async () => undefined,
+      finishActivity: async () => undefined,
+      requestApproval: async () => "approved",
+    });
+
+    const continuationRequest = provider.requests[20];
+    assert.ok(continuationRequest, "Expected a continuation provider request.");
+    const serialized = JSON.stringify(continuationRequest.messages);
+
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(
+      result.responseContent,
+      "Finished from projected continuation evidence.",
+    );
+    assert.match(serialized, /checkpointProjection/);
+    assert.match(serialized, /runner-continuation-projection-continuation-checkpoint/);
+    assert.match(serialized, /src\/fixture-19\.ts/);
+    assert.match(serialized, /sha-19/);
+    assert.match(serialized, /covered by continuation checkpoint/);
+    assert.doesNotMatch(serialized, /RAW_CONTINUATION_LITERAL_SHOULD_BE_OMITTED/);
+    assert.match(serialized, /workspace\.readFile/);
+    assert.deepStrictEqual(
+      reads,
+      Array.from({ length: 20 }, (_, index) => `src/fixture-${index}.ts`),
+    );
+  });
+
   test("carries the accepted change set and completion checkpoint into continuations", async () => {
     const changeSet = {
       id: "cs-continuation",

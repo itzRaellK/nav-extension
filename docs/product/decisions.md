@@ -588,6 +588,18 @@ The follow-up controlled runtime branch entered `AgentRuntime.run()` itself. It 
 
 Evidence: [`bounded-decision-turn.md`](../architecture/bounded-decision-turn.md) records the contract and live smoke results. The implementation changes are in `AgentRuntimeContextProjection`, `AgentWorkingMemory`, `JsonAgentTurnDriver`, `NativeAgentTurnDriver`, `AgentRuntime` tool filtering, `modelRequestPolicy` and the dev-host projection smoke. The full suite passes 593 tests, and both final DeepSeek/Z.AI fast-effort smokes plus the controlled real-runtime smoke passed through the real Extension Host profile path with sanitized hash/usage/latency artifacts.
 
+### ADR-2026-09-24-37: Enable Continuation Projection Only Behind An Explicit Caller Flag
+
+Date: 2026-09-24. Status: accepted deterministic slice; live provider comparison pending.
+
+Context: after the controlled `runtimeBoundedProjection` smoke proved the projection boundary can survive `AgentRuntime.run()`, the next dependency was a real caller that builds projection from actual runtime evidence instead of synthetic fixture state. The safest candidate is a recoverable continuation, because the previous `AgentRunResult` already contains real `AgentStep[]` observations, working set metadata and source hashes.
+
+Decision: add continuation projection as a default-off caller capability. `runAgentTaskWithContinuations` accepts an optional `buildContinuationContextProjection` hook. `AgentConversationRunner` wires it only when `enableContinuationContextProjection` is explicitly true. `buildAgentTaskContinuationContextProjection` projects only successful tool observations with `path` and `sha256`/`sourceVersion` metadata, emits path/version support summaries without raw observation text, and marks consumed recent steps as covered by the continuation checkpoint. It does not activate `BoundedDecisionTurn`, so ordinary tools remain available.
+
+Alternatives: enabling projection for every continuation was rejected because live economics have not been measured. Summarizing observation content deterministically was rejected after the first regression exposed raw literal leakage inside support summaries. Hiding read tools was rejected because continuation often still needs investigation or repair.
+
+Consequences: a deterministic real-caller gate now proves continuation projection can be built from actual runtime evidence, omit raw literals from the effective request and preserve the read tool surface. The full suite passes 594 tests. The next gate is a measured live/dev-host continuation comparison on DeepSeek and Z.AI before considering broader defaults.
+
 ## Open Work
 
 - Promote only durable decisions here.
