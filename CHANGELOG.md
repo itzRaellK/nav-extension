@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.12 - 2026-10-19 (UI experiment)
+
+- Unify composer control heights, corner radii, focus states and dropdown surfaces; replace the circular send button with the shared rounded rectangle.
+- Replace click-to-cycle mode, runtime and permission controls with explicit choices. Secondary choices stay inside the options panel with back navigation.
+- Add keyboard navigation, preserve per-mode model choices and retain explicit permissions when model controls refresh.
+- Keep long model names within their available space in narrow sidebars; retain inline, collapsed activity in the conversation.
+
 ## 0.1.11 - 2026-10-19 (UI experiment)
 
 - Anchor model and options popovers to the buttons that open them, with viewport bounds and vertical flipping when needed.

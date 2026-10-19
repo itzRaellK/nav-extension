@@ -172,15 +172,65 @@ suite("Activity duration", () => {
 
   test("secondary composer actions retain their routing and approval behavior", () => {
     const ui = createWebview();
+    ui.node("chat-options").open = true;
+    ui.node("chat-options").emit("toggle");
     ui.node("chat-runtime-toggle").click();
+    assert.strictEqual(ui.node("chat-runtime-label").textContent, "Todos");
+    assert.strictEqual(ui.node("chat-runtime-menu").hidden, false);
+    ui.node("chat-runtime-menu").children.find((option) => option.dataset.choiceValue === "cloud")!.click();
     assert.strictEqual(ui.node("chat-runtime-label").textContent, "Nuvem");
+    ui.node("chat-options").open = true;
+    ui.node("chat-options").emit("toggle");
     ui.node("chat-autonomy-toggle").click();
+    assert.strictEqual(ui.node("chat-options-trigger").dataset.autonomy, "ask");
+    ui.node("chat-autonomy-menu").children.find((option) => option.dataset.choiceValue === "autoEdit")!.click();
     assert.strictEqual(ui.node("chat-options-trigger").dataset.autonomy, "autoEdit");
     assert.match(ui.node("chat-options-trigger").getAttribute("aria-label")!, /Editar automaticamente/);
     ui.node("chat-options").open = true;
     ui.node("navbrain-index-button").click();
     assert.strictEqual(ui.node("chat-options").open, false);
     assert.ok(ui.posted.some((message) => message.type === "settingsAction" && message.action === "navBrainIndex"));
+  });
+
+  test("opens explicit mode choices without changing the mode until one is selected", () => {
+    const ui = createWebview();
+    ui.node("chat-mode-toggle").click();
+    assert.strictEqual(ui.node("chat-mode-label").textContent, "Auto");
+    assert.strictEqual(ui.node("chat-mode-menu").hidden, false);
+    assert.strictEqual(ui.node("chat-mode-toggle").getAttribute("aria-expanded"), "true");
+    const choice = ui.node("chat-mode-menu").children.find((option) => option.dataset.choiceValue === "shadow")!;
+    choice.click();
+    assert.strictEqual(ui.node("chat-mode-label").textContent, "Shadow");
+    assert.strictEqual(choice.getAttribute("aria-selected"), "true");
+    assert.strictEqual(ui.node("chat-mode-menu").hidden, true);
+    assert.strictEqual(ui.state().chatMode, "shadow");
+    ui.node("chat-message").value = "Explain this code";
+    ui.node("send-message-button").click();
+    assert.ok(ui.posted.some((message) => message.type === "sendMessage" && message.mode === "shadow"));
+  });
+
+  test("keeps the secondary selectors inside a single options panel with a way back", () => {
+    const ui = createWebview();
+    ui.node("chat-options").open = true;
+    ui.node("chat-options").emit("toggle");
+    ui.node("chat-autonomy-toggle").click();
+    assert.strictEqual(ui.node("chat-options-root").hidden, true);
+    assert.strictEqual(ui.node("chat-autonomy-menu").hidden, false);
+    assert.strictEqual(ui.node("chat-options-back").hidden, false);
+    assert.strictEqual(ui.node("chat-autonomy-label").textContent, "Pedir aprovação");
+    ui.node("chat-options-back").click();
+    assert.strictEqual(ui.node("chat-options-root").hidden, false);
+    assert.strictEqual(ui.node("chat-autonomy-menu").hidden, true);
+    assert.strictEqual(ui.node("chat-options").open, true);
+  });
+
+  test("does not overwrite an explicit permission choice when model controls refresh", () => {
+    const ui = createWebview();
+    ui.node("chat-autonomy-toggle").click();
+    ui.node("chat-autonomy-menu").children.find((option) => option.dataset.choiceValue === "planOnly")!.click();
+    ui.send({ type: "chatControlsData", models: [], agent: { defaultAutonomy: "autoEdit" } });
+    assert.strictEqual(ui.node("chat-autonomy-label").textContent, "Somente planejar");
+    assert.strictEqual(ui.state().autonomyPreset, "planOnly");
   });
 
   test("positions both composer popovers at their own triggers on opening", () => {
@@ -228,6 +278,9 @@ suite("Activity duration", () => {
     const module = { exports: {} as { renderChatInputScript(): string } };
     vm.runInNewContext(built.outputFiles[0].text, { module, exports: module.exports });
     const ui = createWebview(module.exports.renderChatInputScript());
+    ui.node("chat-mode-toggle").click();
+    ui.node("chat-mode-menu").children.find((option) => option.dataset.choiceValue === "shadow")!.click();
+    assert.strictEqual(ui.state().chatMode, "shadow");
     ui.node("chat-model-trigger").click();
     assert.strictEqual(ui.node("chat-model-menu").style.left, "40px");
     ui.start("production");
@@ -332,9 +385,9 @@ function createWebview(script = renderChatInputScript()) {
   const node = (id: string) => {
     if (!nodes.has(id)) {
       const element = new TestElement();
-      if (id === "chat-model-menu" || id === ".chat-input__options-panel") {
+      if (["chat-model-menu", "chat-mode-menu", "chat-runtime-menu", "chat-autonomy-menu", ".chat-input__options-panel"].includes(id)) {
         element.rect = { left: 0, right: 260, top: 0, bottom: 180, width: 260, height: 180 };
-        element.hidden = id === "chat-model-menu";
+        element.hidden = id !== ".chat-input__options-panel";
       }
       if (id === "chat-options-trigger") {
         element.rect = { left: 364, right: 392, top: 700, bottom: 728, width: 28, height: 28 };
@@ -350,6 +403,7 @@ function createWebview(script = renderChatInputScript()) {
   };
   let onMessage: (event: { data: unknown }) => void = () => assert.fail("Missing message handler");
   const posted: Array<Record<string, unknown>> = [];
+  let state: Record<string, unknown> = {};
   const document = {
     getElementById: node,
     querySelector: node,
@@ -361,7 +415,7 @@ function createWebview(script = renderChatInputScript()) {
   vm.runInNewContext(script.replace(/^\s*<script>/, "").replace(/<\/script>\s*$/, ""), {
     document,
     performance: { now: clock.now },
-    acquireVsCodeApi: () => ({ getState: () => ({}), setState: () => undefined, postMessage: (message: Record<string, unknown>) => posted.push(message) }),
+    acquireVsCodeApi: () => ({ getState: () => state, setState: (value: Record<string, unknown>) => { state = value; }, postMessage: (message: Record<string, unknown>) => posted.push(message) }),
     window: {
       innerWidth: 420, innerHeight: 800,
       setInterval: clock.setInterval, clearInterval: clock.clearInterval,
@@ -373,6 +427,7 @@ function createWebview(script = renderChatInputScript()) {
     clock,
     node,
     posted,
+    state: () => state,
     messages: node("chat-messages"),
     send: (message: unknown) => onMessage({ data: message }),
     start: (runId: string) => onMessage({ data: { type: "activityRunStarted", runId } }),

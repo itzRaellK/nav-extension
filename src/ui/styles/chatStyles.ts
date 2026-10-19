@@ -993,14 +993,33 @@ export function renderChatStyles(): string {
             }
 
             .chat-input {
+                --nav-control-radius: 6px;
+                --nav-menu-radius: 8px;
                 position: relative;
                 flex: none;
                 margin: 0 12px 12px;
                 padding: 10px;
                 border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
-                border-radius: 10px;
+                border-radius: var(--nav-menu-radius);
                 background: var(--vscode-input-background);
                 transition: border-color 120ms ease, box-shadow 120ms ease;
+            }
+
+            .chat-input [hidden] {
+                display: none !important;
+            }
+
+            .chat-input button,
+            .chat-input summary {
+                font-family: inherit;
+            }
+
+            .chat-input .repo-chip {
+                border-radius: var(--nav-control-radius);
+            }
+
+            .chat-input .repo-chip__remove {
+                border-radius: 4px;
             }
 
             .chat-input:focus-within {
@@ -1016,7 +1035,7 @@ export function renderChatStyles(): string {
                 place-items: center;
                 width: 28px;
                 height: 28px;
-                border-radius: 5px;
+                border-radius: var(--nav-control-radius);
                 color: var(--vscode-descriptionForeground);
                 cursor: pointer;
                 list-style: none;
@@ -1036,19 +1055,20 @@ export function renderChatStyles(): string {
                 color: var(--vscode-textLink-foreground);
             }
 
-            .chat-input__options-panel {
+            .chat-composer-menu {
                 position: fixed;
                 visibility: hidden;
                 z-index: 21;
                 display: flex;
                 flex-direction: column;
+                gap: 2px;
                 width: min(280px, calc(100vw - 24px));
                 max-height: min(360px, 60vh);
                 overflow-y: auto;
                 box-sizing: border-box;
                 padding: 6px;
                 border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
-                border-radius: 8px;
+                border-radius: var(--nav-menu-radius);
                 background: var(--vscode-dropdown-background);
                 color: var(--vscode-dropdown-foreground);
                 box-shadow: 0 4px 16px var(--vscode-widget-shadow);
@@ -1058,13 +1078,34 @@ export function renderChatStyles(): string {
                 display: none;
             }
 
+            #chat-options-root {
+                display: flex;
+                flex-direction: column;
+            }
+
+            .chat-input__options-back {
+                margin-bottom: 4px;
+            }
+
+            .chat-composer-menu .chat-model-menu__option:first-child {
+                margin-bottom: 0;
+                box-shadow: none;
+            }
+
+            .chat-choice-menu .chat-model-menu__provider {
+                white-space: normal;
+                overflow: visible;
+                line-height: 1.4;
+                font-size: 11px;
+            }
+
             .chat-input__option-heading {
                 padding: 8px 8px 4px;
                 color: var(--vscode-descriptionForeground);
                 font-size: 11px;
             }
 
-            .chat-input__options-panel button {
+            .chat-input__options-panel button:not(.chat-choice-menu__option) {
                 display: flex;
                 align-items: center;
                 gap: 8px;
@@ -1225,10 +1266,10 @@ export function renderChatStyles(): string {
 
             .chat-input__action,
             .chat-input__send{
-                width: 24px;
-                height: 24px;
+                width: 28px;
+                height: 28px;
                 border: 0;
-                border-radius: 20px;
+                border-radius: var(--nav-control-radius);
                 cursor: pointer;
             }
 
@@ -1246,17 +1287,15 @@ export function renderChatStyles(): string {
                 background: var(--vscode-toolbar-hoverBackground);
             }
 
-            .chat-input__mode-toggle,
-            .chat-input__runtime-toggle,
-            .chat-input__autonomy-toggle {
+            .chat-input__select-trigger {
                 display: inline-flex;
                 align-items: center;
                 gap: 4px;
-                height: 24px;
-                margin-left: 2px;
+                min-width: 0;
+                height: 28px;
                 padding: 0 6px;
                 border: 1px solid transparent;
-                border-radius: 5px;
+                border-radius: var(--nav-control-radius);
                 color: var(--vscode-descriptionForeground);
                 background: transparent;
                 font: inherit;
@@ -1264,18 +1303,10 @@ export function renderChatStyles(): string {
                 cursor: pointer;
             }
 
-            .chat-input__mode-toggle:hover,
-            .chat-input__runtime-toggle:hover,
-            .chat-input__autonomy-toggle:hover {
+            .chat-input__select-trigger:hover,
+            .chat-input__select-trigger[aria-expanded="true"] {
                 color: var(--vscode-foreground);
                 background: var(--vscode-toolbar-hoverBackground);
-            }
-
-            .chat-input__mode-toggle:focus-visible,
-            .chat-input__runtime-toggle:focus-visible,
-            .chat-input__autonomy-toggle:focus-visible {
-                border-color: var(--vscode-focusBorder);
-                outline: none;
             }
 
             .chat-input__mode-toggle {
@@ -1284,36 +1315,14 @@ export function renderChatStyles(): string {
 
             .chat-input__model-picker {
                 min-width: 0;
+                max-width: min(180px, 35vw);
                 flex: 0 1 auto;
                 margin-left: 2px;
             }
 
             .chat-input__model-trigger {
-                display: inline-flex;
-                align-items: center;
-                gap: 5px;
-                max-width: min(180px, 35vw);
-                height: 24px;
-                padding: 0 6px;
+                max-width: 100%;
                 overflow: hidden;
-                border: 1px solid transparent;
-                border-radius: 5px;
-                color: var(--vscode-descriptionForeground);
-                background: transparent;
-                font: inherit;
-                font-size: 11px;
-                cursor: pointer;
-            }
-
-            .chat-input__model-trigger:hover,
-            .chat-input__model-picker--open .chat-input__model-trigger {
-                color: var(--vscode-foreground);
-                background: var(--vscode-toolbar-hoverBackground);
-            }
-
-            .chat-input__model-trigger:focus-visible {
-                border-color: var(--vscode-focusBorder);
-                outline: none;
             }
 
             .chat-input__model-current {
@@ -1323,33 +1332,22 @@ export function renderChatStyles(): string {
                 white-space: nowrap;
             }
 
-            .chat-input__model-trigger .codicon-chevron-up {
+            .chat-input__model-trigger .codicon-chevron-down {
                 margin-left: auto;
                 font-size: 10px;
                 transition: transform 120ms ease;
             }
 
-            .chat-input__model-picker--open .codicon-chevron-up {
+            .chat-input__model-picker--open .codicon-chevron-down {
                 transform: rotate(180deg);
             }
 
-            .chat-model-menu {
-                position: fixed;
-                visibility: hidden;
-                z-index: 20;
-                display: flex;
-                flex-direction: column;
-                gap: 2px;
-                width: min(260px, calc(100vw - 40px));
-                max-height: min(330px, 55vh);
-                padding: 5px;
-                overflow-y: auto;
-                border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
-                border-radius: 8px;
-                color: var(--vscode-dropdown-foreground);
-                background: var(--vscode-dropdown-background);
-                box-shadow: 0 8px 24px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.34));
-                box-sizing: border-box;
+            .chat-input__mode-toggle[aria-expanded="true"] .codicon-chevron-down {
+                transform: rotate(180deg);
+            }
+
+            .chat-input__mode-toggle > .codicon-chevron-down {
+                font-size: 10px;
             }
 
             .chat-model-menu[hidden] {
@@ -1369,6 +1367,7 @@ export function renderChatStyles(): string {
                 color: var(--vscode-dropdown-foreground);
                 background: transparent;
                 text-align: left;
+                font: inherit;
                 cursor: pointer;
             }
 
@@ -1430,13 +1429,13 @@ export function renderChatStyles(): string {
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                flex: 0 0 24px;
-                width: 24px;
-                height: 24px;
+                flex: 0 0 28px;
+                width: 28px;
+                height: 28px;
                 margin-left: auto;
                 padding: 0;
                 border: 0;
-                border-radius: 50%;
+                border-radius: var(--nav-control-radius);
                 color: var(--vscode-button-foreground);
                 background: var(--vscode-button-background);
                 cursor: pointer;
@@ -1465,7 +1464,7 @@ export function renderChatStyles(): string {
                     padding-right: 10px;
                     padding-left: 10px;
                 }
-                .chat-input__model-trigger {
+                .chat-input__model-picker {
                     max-width: 27vw;
                 }
                 .chat-input__model-trigger > .codicon:first-child {

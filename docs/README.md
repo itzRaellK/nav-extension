@@ -9,6 +9,12 @@ This folder is the project memory for Nav. It must explain the current system, r
 
 ## Current Handoff
 
+Current UI experiment: **0.1.12**, focused on consistent composer shapes and explicit selectors. The operator preferred the collapsed activity in the conversation; that presentation is retained. See the [input follow-up](product/ui-experiments.md#follow-up--consistent-input-private-version-0112). Footer controls share dimensions/corners, mode/model open consistent menus, and runtime/permissions use choice lists with back navigation inside the options panel.
+
+Validation: **681 passing**, types/lint passed, and local renderer checks cover choice behavior, keyboard/back navigation, control-shape consistency and non-overlap at four sidebar widths. Installed input acceptance remains open.
+
+Latest operator package: `artifacts/vsix/nav-0.1.12.vsix`; production packaging passed and the packaged runtime matches the build.
+
 The UI branch follow-up is **0.1.11**: model/options popovers now anchor to their own triggers and remain within the webview on resizing or composer growth. Regression validation passed **678 tests**; local renderer checks assert anchor proximity as well as viewport bounds. See the [popover follow-up](product/ui-experiments.md#follow-up--popover-anchors-private-version-0111).
 
 Private follow-up package: `artifacts/vsix/nav-0.1.11.vsix`; type checks, lint and production packaging passed, and its runtime matches the production bundle.

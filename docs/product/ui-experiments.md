@@ -38,3 +38,19 @@ Operator screenshots showed both menus opening relative to the composer corner r
 Validation: **678 passing** using the cached VS Code 1.139.0 test host. Geometry cases cover ordinary alignment, left/right bounds, opening below a high trigger and constrained height. The actual generated script, including production-minified helpers, exercises both menu anchors. Local Chrome renderer checks passed ten anchor assertions across 280/320/420/720px widths, expanded composer text and a 260px-high viewport, with no renderer exceptions. Evidence: `artifacts/ui-preview/menu-anchors/`. These checks use fixture data; installed-extension visual acceptance still belongs to the operator.
 
 Type checks, lint and production packaging passed for `artifacts/vsix/nav-0.1.11.vsix`. The packaged runtime matches the production bundle.
+
+## Follow-up — consistent input, private version 0.1.12
+
+The operator preferred the conversation's collapsed activity presentation but rejected the composer's mixed shapes and interactions. This iteration preserves the conversation workflow and changes the composer only.
+
+- Footer controls share a 28px height and 6px corner radius; composer and menu surfaces use 8px corners. Attachment chips use the same control family. Send/stop is a rounded rectangle rather than a circle.
+- Mode and model use the same dropdown surface and trigger styling. Clicking a selector opens choices without changing its value. A choice is required to update the setting.
+- Runtime and permissions use explicit lists inside the existing options panel with a back button. This keeps a single options surface instead of stacking secondary windows. Attach, index, embedding and send remain direct actions.
+- Lists support keyboard navigation, Escape and visible selection. Model choices remain remembered per mode; choosing the current runtime preserves the model, and an explicit permission selection survives later model-control refreshes.
+- Long model labels shrink within their allocated width to prevent overlap with adjacent controls.
+
+Local Chrome renderer checks cover uniform control dimensions/corners and non-overlap at 280/320/420/720px, eleven anchor cases, explicit selection, keyboard/back navigation, per-mode model memory and light/dark screenshots. Evidence: `artifacts/ui-preview/consistent-input/`. These use fixture data rather than model calls; installed visual acceptance remains open.
+
+The full deterministic suite passed **681 tests** with the cached VS Code 1.139.0 host; types and lint passed. Coverage includes unchanged values when opening selectors, explicit selection, single-panel secondary navigation, per-mode selection and preservation of explicit permissions during model refresh.
+
+Production packaging passed for `artifacts/vsix/nav-0.1.12.vsix`; its runtime matches the production bundle. Operator input acceptance remains open.

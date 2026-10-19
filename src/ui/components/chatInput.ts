@@ -29,15 +29,20 @@ export function renderChatInput(): string {
 
                     <button
                         id="chat-mode-toggle"
-                        class="chat-input__mode-toggle"
+                        class="chat-input__mode-toggle chat-input__select-trigger"
                         type="button"
                         data-mode="auto"
-                        title="Current mode: Auto. Click for Chat mode"
-                        aria-label="Current mode: Auto. Switch to Chat mode"
+                        title="Escolher modo"
+                        aria-label="Escolher modo: Auto"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-controls="chat-mode-menu"
                     >
                         <span class="codicon codicon-wand"></span>
                         <span id="chat-mode-label">Auto</span>
+                        <span class="codicon codicon-chevron-down" aria-hidden="true"></span>
                     </button>
+                    <div id="chat-mode-menu" class="chat-composer-menu chat-choice-menu" role="listbox" aria-label="Modo da conversa" hidden></div>
 
                     <div
                         id="chat-model-picker"
@@ -45,10 +50,10 @@ export function renderChatInput(): string {
                     >
                         <button
                             id="chat-model-trigger"
-                            class="chat-input__model-trigger"
+                            class="chat-input__model-trigger chat-input__select-trigger"
                             type="button"
-                            title="Model used for this chat"
-                            aria-label="Choose chat model"
+                            title="Escolher modelo: Auto"
+                            aria-label="Escolher modelo: Auto"
                             aria-haspopup="listbox"
                             aria-expanded="false"
                             aria-controls="chat-model-menu"
@@ -58,14 +63,14 @@ export function renderChatInput(): string {
                                 id="chat-model-label"
                                 class="chat-input__model-current"
                             >Auto</span>
-                            <span class="codicon codicon-chevron-up"></span>
+                            <span class="codicon codicon-chevron-down" aria-hidden="true"></span>
                         </button>
 
                         <div
                             id="chat-model-menu"
-                            class="chat-model-menu"
+                            class="chat-model-menu chat-composer-menu"
                             role="listbox"
-                            aria-label="Chat models"
+                            aria-label="Modelos da conversa"
                             hidden
                         ></div>
                     </div>
@@ -75,17 +80,24 @@ export function renderChatInput(): string {
                     <summary id="chat-options-trigger" title="Opções da conversa" aria-label="Opções da conversa">
                         <span class="codicon codicon-ellipsis" aria-hidden="true"></span>
                     </summary>
-                    <div class="chat-input__options-panel" aria-label="Opções da conversa">
+                    <div class="chat-input__options-panel chat-composer-menu" aria-label="Opções da conversa">
+                        <button id="chat-options-back" class="chat-input__option chat-input__options-back" type="button" hidden>
+                            <span class="codicon codicon-chevron-left" aria-hidden="true"></span>
+                            <span id="chat-options-page-title">Opções</span>
+                        </button>
+                        <div id="chat-options-root">
                         <span class="chat-input__option-heading">Execução</span>
-                        <button id="chat-runtime-toggle" class="chat-input__runtime-toggle" type="button" data-runtime="any">
+                        <button id="chat-runtime-toggle" class="chat-input__runtime-toggle" type="button" data-runtime="any" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-runtime-menu">
                             <span class="codicon codicon-layers"></span>
                             <span>Modelos</span>
-                            <span id="chat-runtime-label">Any</span>
+                            <span id="chat-runtime-label">Todos</span>
+                            <span class="codicon codicon-chevron-right" aria-hidden="true"></span>
                         </button>
-                        <button id="chat-autonomy-toggle" class="chat-input__autonomy-toggle" type="button" data-autonomy="ask">
+                        <button id="chat-autonomy-toggle" class="chat-input__autonomy-toggle" type="button" data-autonomy="ask" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-autonomy-menu">
                             <span class="codicon codicon-shield"></span>
                             <span>Permissões</span>
-                            <span id="chat-autonomy-label">Ask</span>
+                            <span id="chat-autonomy-label">Pedir aprovação</span>
+                            <span class="codicon codicon-chevron-right" aria-hidden="true"></span>
                         </button>
                         <span class="chat-input__option-heading">NavBrain</span>
                         <button id="navbrain-index-button" class="chat-input__option" type="button">
@@ -96,6 +108,9 @@ export function renderChatInput(): string {
                             <span class="codicon codicon-symbol-numeric"></span>
                             Reconstruir embeddings
                         </button>
+                        </div>
+                        <div id="chat-runtime-menu" class="chat-choice-menu" role="listbox" aria-label="Onde executar" hidden></div>
+                        <div id="chat-autonomy-menu" class="chat-choice-menu" role="listbox" aria-label="Permissões" hidden></div>
                     </div>
                 </details>
 
