@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.10 - 2026-10-19 (UI experiment)
+
+- Move live activity into the conversation as a compact disclosure, preserving inspectable steps and elapsed time after completion or cancellation.
+- Keep approval actions visible when needed and flag verification/review findings in collapsed outcomes.
+- Simplify the composer by moving runtime, autonomy and NavBrain maintenance into an options menu while retaining model, mode, attachments and stop controls.
+- Follow VS Code light/dark colors and use its native toolbar for new conversations, history and settings.
+
 ## 0.1.9 - 2026-10-19
 
 - Teach Shadow code through adjacent comments/docstrings explaining responsibilities, inputs/outputs, decisions and connections across technologies.

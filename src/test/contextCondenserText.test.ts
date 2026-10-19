@@ -28,7 +28,6 @@ import { renderSettingsHub } from "../ui/components/settingsHub";
 import { renderChatInputScript } from "../ui/scripts/chatInputScript";
 import { renderSettingsPanelScript } from "../ui/scripts/settingsPanelScript";
 import { renderChatInput } from "../ui/components/chatInput";
-import { renderChatActivityDock } from "../ui/components/chatActivityDock";
 import { renderChatStyles } from "../ui/styles/chatStyles";
 import { ModelRouter } from "../core/modelRouter";
 import { classifyWorkspaceItem } from "../core/workspaceAttachments";
@@ -509,14 +508,6 @@ suite("Context condenser text", () => {
     assert.match(html, /id="chat-model-menu"/);
   });
 
-  test("renders transient activity outside the message history", () => {
-    const html = renderChatActivityDock();
-
-    assert.match(html, /id="chat-activity-dock"/);
-    assert.match(html, /aria-live="polite"/);
-    assert.match(html, /hidden/);
-  });
-
   test("renders agent plan activity support", () => {
     const script = renderChatInputScript();
 
@@ -552,9 +543,7 @@ suite("Context condenser text", () => {
     assert.match(styles, /chat-approval__meta/);
     assert.match(styles, /chat-approval__diff-truncated/);
     assert.match(styles, /@media \(max-width: 340px\)/);
-    assert.match(styles, /#chat-mode-label/);
     assert.match(styles, /chat-input__model-current/);
-    assert.match(styles, /data-mode="shadow"/);
   });
 
   test("routes to the exact explicitly selected response model", () => {

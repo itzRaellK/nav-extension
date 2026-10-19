@@ -9,7 +9,8 @@ export function renderChatInputScript(): string {
             const bootScreen = document.getElementById('boot-screen');
             const messagesContainer = document.getElementById('chat-messages');
             const statusElement = document.getElementById('chat-status');
-            const activityDock = document.getElementById('chat-activity-dock');
+            const chatOptions = document.getElementById('chat-options');
+            const chatOptionsTrigger = document.getElementById('chat-options-trigger');
             const textarea = document.getElementById('chat-message');
             const sendButton = document.getElementById('send-message-button');
             const chatInput = document.querySelector('.chat-input');
@@ -558,11 +559,11 @@ export function renderChatInputScript(): string {
 
                 const title = document.createElement('span');
                 title.className = 'chat-activity__title';
-                title.textContent = label || 'Nav está trabalhando';
+                title.textContent = label || 'Preparando contexto';
 
                 const summary = document.createElement('span');
                 summary.className = 'chat-activity__summary';
-                summary.textContent = 'Iniciando…';
+                summary.hidden = true;
                 heading.append(title, summary);
 
                 const duration = document.createElement('span');
@@ -586,13 +587,11 @@ export function renderChatInputScript(): string {
                     item.classList.toggle('chat-activity--collapsed', expanded);
                 });
 
-                const progress = document.createElement('span');
-                progress.className = 'chat-activity__progress';
-                progress.setAttribute('aria-hidden', 'true');
-
-                item.append(header, progress, body);
-                activityDock.replaceChildren(item);
-                activityDock.hidden = false;
+                const previousMessage = messagesContainer.lastElementChild;
+                item.append(header, body);
+                messagesContainer.append(item);
+                updateEmptyState();
+                scrollToBottom();
 
                 const run = {
                     item,
@@ -607,7 +606,7 @@ export function renderChatInputScript(): string {
                     history: undefined,
                     historyCard: undefined,
                     status: 'running',
-                    previousMessage: messagesContainer.lastElementChild,
+                    previousMessage,
                     timer: createActivityTimer(
                         (elapsedMs) => { duration.textContent = formatDurationMs(elapsedMs); },
                         {
@@ -706,9 +705,6 @@ export function renderChatInputScript(): string {
 
                 run.planCard = renderAgentPlan(plan);
                 run.body.append(run.planCard);
-                run.header.setAttribute('aria-expanded', 'true');
-                run.body.hidden = false;
-                run.item.classList.remove('chat-activity--collapsed');
             }
 
             function getActivityStatusIcon(status) {
@@ -766,15 +762,12 @@ export function renderChatInputScript(): string {
                 step.label.textContent = activity.label;
                 step.detail.textContent = activity.detail || '';
                 step.detail.hidden = !activity.detail;
-                run.summary.textContent = activity.status === 'running'
-                    ? activity.label.replace(/…$/, '')
-                    : run.steps.size + ' etapa(s)';
-
-                if (activity.status === 'waiting') {
-                    run.header.setAttribute('aria-expanded', 'true');
-                    run.body.hidden = false;
-                    run.item.classList.remove('chat-activity--collapsed');
+                if (activity.status === 'running' || activity.status === 'waiting') {
+                    run.title.textContent = activity.label.replace(/…$/, '');
                 }
+                run.headerIcon.className = 'codicon ' +
+                    getActivityStatusIcon(activity.status === 'waiting' ? 'waiting' : 'running') +
+                    ' chat-activity__header-icon';
             }
 
             const formatDurationMs = ${formatDurationMs.toString()};
@@ -1263,9 +1256,6 @@ export function renderChatInputScript(): string {
                 if (run.status === 'failed' && !run.historyCard) {
                     run.historyCard = renderAgentRunHistory(history);
                     run.body.append(run.historyCard);
-                    run.header.setAttribute('aria-expanded', 'true');
-                    run.body.hidden = false;
-                    run.item.classList.remove('chat-activity--collapsed');
                 }
             }
 
@@ -1309,81 +1299,55 @@ export function renderChatInputScript(): string {
                     assistantMessage === run.previousMessage ||
                     !assistantMessage.classList.contains('chat-message--assistant')
                 ) {
-                    // Cancellation/failure may not produce a model response. Keep
-                    // this receipt with its own task, never a previous answer.
                     assistantMessage = document.createElement('article');
                     assistantMessage.className = 'chat-message chat-message--assistant';
                     messagesContainer.append(assistantMessage);
                     updateEmptyState();
                 }
 
-                const receipt = document.createElement('div');
-                receipt.className = 'chat-activity-receipt';
-                receipt.classList.add('chat-activity-receipt--' + run.status);
-                if (run.history?.failure?.source === 'provider') {
-                    receipt.classList.add('chat-activity-receipt--provider-failure');
-                }
-
-                const trigger = document.createElement('button');
-                trigger.type = 'button';
+                const receipt = document.createElement('details');
+                receipt.className = 'chat-activity-receipt chat-activity-receipt--' + run.status;
+                const needsAttention = run.history?.verification?.status === 'failed' ||
+                    run.history?.review?.status === 'findings' ||
+                    ['failed', 'blocked'].includes(run.history?.subtasks?.status);
+                receipt.classList.toggle('chat-activity-receipt--attention', needsAttention);
+                const trigger = document.createElement('summary');
                 trigger.className = 'chat-activity-receipt__trigger';
-                trigger.setAttribute('aria-expanded', 'false');
-
                 const icon = document.createElement('span');
-                icon.className = 'codicon ' + getActivityRunIcon(run.status);
-
+                icon.className = 'codicon ' + (needsAttention && run.status === 'completed'
+                    ? 'codicon-warning' : getActivityRunIcon(run.status));
                 const label = document.createElement('span');
-                const durationLabel = formatDurationMs(durationMs);
-                label.textContent = run.steps.size + ' etapas · ' + durationLabel + ' · Ver detalhes';
-                trigger.append(icon, label);
-                label.textContent = 'Detalhes';
+                label.textContent = needsAttention && run.status === 'completed'
+                    ? 'Concluído com pendências' : getActivityRunTitle(run.status);
+                const duration = document.createElement('span');
+                duration.className = 'chat-activity__duration';
+                duration.textContent = formatDurationMs(durationMs);
+                const chevron = document.createElement('span');
+                chevron.className = 'codicon codicon-chevron-right';
+                trigger.append(icon, label, duration, chevron);
+                receipt.append(trigger);
 
-                receipt.append(renderReceiptSummary(run, durationMs));
-
+                const details = document.createElement('div');
+                details.className = 'chat-activity-receipt__details';
+                details.append(renderReceiptSummary(run, durationMs));
+                // Move the live nodes so approval decisions remain inspectable.
+                run.body.hidden = false;
+                details.append(run.body);
+                if (run.history && !run.historyCard) {
+                    details.append(renderAgentRunHistory(run.history));
+                }
                 if (run.history?.undoAvailable) {
                     const undoButton = document.createElement('button');
                     undoButton.type = 'button';
                     undoButton.className = 'chat-activity-receipt__undo';
-                    undoButton.title = 'Undo last agent changes';
-                    undoButton.setAttribute('aria-label', 'Undo last agent changes');
-                    const undoIcon = document.createElement('span');
-                    undoIcon.className = 'codicon codicon-discard';
-                    undoButton.append(
-                        undoIcon,
-                        document.createTextNode('Undo changes')
-                    );
+                    undoButton.textContent = 'Desfazer alterações';
                     undoButton.addEventListener('click', () => {
                         vscode.postMessage({ type: 'undoLastAgentRun' });
                     });
-                    receipt.append(undoButton);
+                    details.append(undoButton);
                 }
-
-                const details = document.createElement('div');
-                details.className = 'chat-activity-receipt__details';
-                details.hidden = true;
-                const steps = run.body.cloneNode(true);
-                steps.hidden = false;
-                details.append(steps);
-
-                if (run.history) {
-                    details.append(renderAgentRunHistory(run.history));
-                }
-
-                trigger.addEventListener('click', () => {
-                    const expanded = trigger.getAttribute('aria-expanded') === 'true';
-                    trigger.setAttribute('aria-expanded', String(!expanded));
-                    details.hidden = expanded;
-                    label.textContent = run.steps.size + ' etapas · ' + durationLabel +
-                        (expanded ? ' · Ver detalhes' : ' · Ocultar detalhes');
-                });
-
-                trigger.addEventListener('click', () => {
-                    const expanded = trigger.getAttribute('aria-expanded') === 'true';
-                    label.textContent = expanded ? 'Ocultar' : 'Detalhes';
-                });
-
-                receipt.append(trigger, details);
-                assistantMessage.append(receipt);
+                receipt.append(details);
+                assistantMessage.prepend(receipt);
             }
 
             function finishActivityRun(runId, status) {
@@ -1416,17 +1380,8 @@ export function renderChatInputScript(): string {
                     }
                 }
 
-                if (status === 'completed') {
-                    run.header.setAttribute('aria-expanded', 'false');
-                    run.body.hidden = true;
-                    run.item.classList.add('chat-activity--collapsed');
-
-                    dismissActivityRun(runId, run, 900);
-                }
-
-                if (status === 'canceled') {
-                    dismissActivityRun(runId, run, 900);
-                }
+                run.item.remove();
+                activityRuns.delete(runId);
 
                 scrollToBottom();
             }
@@ -1461,19 +1416,6 @@ export function renderChatInputScript(): string {
                         step.detail.hidden = false;
                     }
                 }
-            }
-
-            function dismissActivityRun(runId, run, delayMs) {
-                window.setTimeout(() => {
-                    run.item.classList.add('chat-activity--leaving');
-                }, delayMs);
-                window.setTimeout(() => {
-                    if (activityDock.contains(run.item)) {
-                        activityDock.hidden = true;
-                        activityDock.replaceChildren();
-                    }
-                    activityRuns.delete(runId);
-                }, delayMs + 350);
             }
 
             function extractApprovalFiles(details) {
@@ -1575,6 +1517,9 @@ export function renderChatInputScript(): string {
                 }
 
                 const run = ensureActivityRun(request.runId);
+                if (!run) {
+                    return;
+                }
                 const card = document.createElement('section');
                 card.className = 'chat-approval';
 
@@ -1661,8 +1606,6 @@ export function renderChatInputScript(): string {
                     run.timer.stop();
                 }
                 messagesContainer.replaceChildren();
-                activityDock.replaceChildren();
-                activityDock.hidden = true;
                 activityRuns.clear();
                 finishedActivityRunIds.clear();
                 approvalCards.clear();
@@ -2321,8 +2264,8 @@ export function renderChatInputScript(): string {
                     (runtimeIndex + 1) % runtimePreferences.length
                 ];
                 const labels = {
-                    any: 'Any',
-                    cloud: 'Cloud',
+                    any: 'Todos',
+                    cloud: 'Nuvem',
                     local: 'Local'
                 };
                 const icons = {
@@ -2351,9 +2294,9 @@ export function renderChatInputScript(): string {
                     (autonomyIndex + 1) % autonomyPresets.length
                 ];
                 const labels = {
-                    ask: 'Ask',
-                    autoEdit: 'Auto Edit',
-                    planOnly: 'Plan Only'
+                    ask: 'Pedir aprovação',
+                    autoEdit: 'Editar automaticamente',
+                    planOnly: 'Somente planejar'
                 };
                 const icons = {
                     ask: 'codicon-shield',
@@ -2380,6 +2323,9 @@ export function renderChatInputScript(): string {
                 chatAutonomyToggle.querySelector('.codicon').className =
                     'codicon ' + icons[autonomyPreset];
                 chatAutonomyLabel.textContent = labels[autonomyPreset];
+                chatOptionsTrigger.title = 'Opções da conversa: ' + labels[autonomyPreset];
+                chatOptionsTrigger.setAttribute('aria-label', chatOptionsTrigger.title);
+                chatOptionsTrigger.dataset.autonomy = autonomyPreset;
             }
 
             function setModelMenuOpen(isOpen) {
@@ -2440,6 +2386,7 @@ export function renderChatInputScript(): string {
             });
 
             chatModelTrigger.addEventListener('click', () => {
+                chatOptions.open = false;
                 setModelMenuOpen(chatModelMenu.hidden);
 
                 if (!chatModelMenu.hidden) {
@@ -2479,6 +2426,9 @@ export function renderChatInputScript(): string {
             });
 
             document.addEventListener('click', (event) => {
+                if (!chatOptions.contains(event.target)) {
+                    chatOptions.open = false;
+                }
                 if (!chatModelPicker.contains(event.target)) {
                     setModelMenuOpen(false);
                 }
@@ -2499,6 +2449,10 @@ export function renderChatInputScript(): string {
                 }
 
                 if (event.key === 'Escape') {
+                    if (chatOptions.open) {
+                        chatOptions.open = false;
+                        chatOptionsTrigger.focus();
+                    }
                     closeSettingsSelects();
                 }
             });
@@ -2507,7 +2461,12 @@ export function renderChatInputScript(): string {
                 vscode.postMessage({ type: 'pickWorkspaceItems' });
             });
 
+            chatOptions.addEventListener('toggle', () => {
+                if (chatOptions.open) { setModelMenuOpen(false); }
+            });
+
             navBrainIndexButton.addEventListener('click', () => {
+                chatOptions.open = false;
                 statusElement.hidden = false;
                 statusElement.textContent = 'Reindexing NavBrain...';
                 vscode.postMessage({
@@ -2517,6 +2476,7 @@ export function renderChatInputScript(): string {
             });
 
             navBrainEmbeddingsButton.addEventListener('click', () => {
+                chatOptions.open = false;
                 statusElement.hidden = false;
                 statusElement.textContent = 'Building NavBrain embeddings...';
                 vscode.postMessage({

@@ -2,7 +2,7 @@ import { renderIconButton } from "./iconButton";
 
 export function renderChatHeader(): string {
   return `
-        <header class="chat-header>
+        <header class="chat-header">
             <span class="chat-header__title">Nav</span>
 
             <div class="chat-header__actions">

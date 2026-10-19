@@ -2,7 +2,7 @@
   "name": "nav",
   "displayName": "Nav",
   "description": "AI-powered coding assistant for Visual Studio Code with support for local and cloud models.",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "publisher": "nav",
   "license": "UNLICENSED",
   "repository": {
@@ -530,7 +530,12 @@
         {
           "command": "nav.undoLastAgentRun",
           "when": "view == nav.chatView",
-          "group": "navigation@3"
+          "group": "2_actions@1"
+        },
+        {
+          "command": "nav.chatHistory",
+          "when": "view == nav.chatView",
+          "group": "navigation@2"
         },
         {
           "command": "nav.openSettings",

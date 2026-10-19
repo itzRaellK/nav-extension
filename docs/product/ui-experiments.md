@@ -1,0 +1,32 @@
+# UI experiments
+
+Date: 2026-10-19. Branch: `ui/minimal-chat`.
+
+## Direction
+
+The operator rejected the initial generated mockups as too busy. The Codex and Claude Code screenshots are references for information density and progressive disclosure. The target is a distinctly Nav interface centered on the conversation and composer, with secondary details available on demand. Light and dark should follow the VS Code theme rather than add another permanent control.
+
+## Experiment 01 — private version 0.1.10
+
+- Put live activity in the conversation as one clickable line with the current observable stage and elapsed time. Keep plans, steps and ordinary waits collapsed. Explicit approval requests still expand their actions.
+- Preserve a native, initially collapsed details disclosure before each answer after completion, cancellation or failure. Keep metrics, verification, review and undo inside it; indicate failed verification or review findings in the collapsed outcome.
+- Keep attachment, mode, model and send controls in the composer. Move runtime preference, autonomy and NavBrain maintenance into the options menu. Keep existing routing, permission and stop behavior.
+- Retain the native VS Code title toolbar: new conversation, history and settings. Put the standalone undo command in its overflow menu.
+- Use theme colors, quieter surfaces, comfortable prose spacing and fewer highlighted controls. Keep mode/model labels usable in narrow panels.
+
+This first experiment focuses on the chat, composer and activity. A broader Settings Hub redesign is still open. The stable `main` baseline is `9bd6bb0` / version 0.1.9; this experiment is not merged into it.
+
+## Validation
+
+The full suite passed **672 tests** with `npm test -- --code-version 1.139.0`; type checks and lint passed. Regression checks cover activity disclosure, timers, cancellation, receipt ownership, approvals, secondary controls, pending verification/review, late approvals and production-minified script execution. Production packaging passed for `artifacts/vsix/nav-0.1.10.vsix`, and its runtime bundle matches the production build.
+
+Local Chrome headless captures use the actual compiled webview modules with a fixture host, synthetic conversation and simulated VS Code theme variables. They are renderer checks, not an installed-extension interaction or live model run. Captures and layout measurements are stored locally under `artifacts/ui-preview/minimal-01/`. Width checks cover 280, 320, 420 and 720 pixels, including send-button and options-menu bounds; no renderer exceptions were observed.
+
+## Operator checks
+
+1. Install the experiment VSIX and reload VS Code. Compare the installed interface in light and dark themes and at a narrow sidebar width.
+2. Send a Shadow request: the current phase should appear in the conversation; click to inspect its steps, then collapse it again. Stop a request and inspect its retained outcome.
+3. Open the options menu and confirm runtime/autonomy settings remain understandable. Use a task requiring approval and confirm its actions appear without manually expanding activity.
+4. Inspect a completed task with verification/review findings and confirm the collapsed outcome indicates pending work. Check copy, attachments, model selection, history and undo.
+
+Installed usability and visual acceptance remain operator gates. The earlier generated image proposals are not treated as accepted designs.

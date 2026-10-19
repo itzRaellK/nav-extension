@@ -1,7 +1,6 @@
 import * as vscode from "vscode";
 import { renderChatStyles } from "./styles/chatStyles";
 import { renderChatInput } from "./components/chatInput";
-import { renderChatActivityDock } from "./components/chatActivityDock";
 import { renderSettingsHub } from "./components/settingsHub";
 import { renderChatInputScript } from "./scripts/chatInputScript";
 import { formatDurationMs } from "./scripts/activityTiming";
@@ -1982,7 +1981,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               hidden
             ></div>
 
-            ${renderChatActivityDock()}
             ${renderChatInput()}
             ${renderSettingsHub()}
           </div>

@@ -123,6 +123,89 @@ suite("Activity duration", () => {
     assert.match(ui.messages.textContent, /1 min, 2 sec/);
   });
 
+  test("keeps live steps in the conversation, collapsed until requested", () => {
+    const ui = createWebview();
+    ui.start("inline");
+    assert.strictEqual(ui.messages.children.length, 1);
+    const header = ui.messages.querySelector(".chat-activity__header")!;
+    const body = ui.messages.querySelector(".chat-activity__steps")!;
+    ui.send({ type: "activityUpdate", activity: { runId: "inline", id: "read", label: "Lendo arquivos", status: "running" } });
+    assert.match(header.textContent, /Lendo arquivos/);
+    assert.strictEqual(body.hidden, true);
+    ui.send({ type: "agentPlanReady", runId: "inline", plan: { summary: "Plano", steps: ["Ler", "Verificar"] } });
+    ui.send({ type: "activityUpdate", activity: { runId: "inline", id: "wait", label: "Aguardando o modelo", status: "waiting" } });
+    assert.strictEqual(body.hidden, true);
+    header.click();
+    assert.strictEqual(body.hidden, false);
+    assert.strictEqual(header.getAttribute("aria-expanded"), "true");
+    header.click();
+    assert.strictEqual(body.hidden, true);
+  });
+
+  test("shows approval actions and preserves the decision while retiring the live activity", () => {
+    const ui = createWebview();
+    ui.start("approval");
+    ui.send({ type: "approvalRequest", request: { id: "write", runId: "approval", title: "Editar arquivo", description: "Modificar users.py", risk: "normal" } });
+    assert.strictEqual(ui.messages.querySelector(".chat-activity__steps")!.hidden, false);
+    ui.messages.querySelector(".chat-approval__button--secondary")!.click();
+    assert.ok(ui.posted.some((message) => message.type === "approvalDecision" && message.decision === "denied"));
+    ui.send({ type: "activityRunFinished", runId: "approval", status: "canceled" });
+    assert.strictEqual(ui.messages.querySelectorAll(".chat-activity").length, 0);
+    assert.strictEqual(ui.messages.querySelectorAll(".chat-activity-receipt").length, 1);
+    assert.match(ui.messages.textContent, /Não autorizado/);
+  });
+
+  test("keeps terminal details before their own answer without a visible metrics wall", () => {
+    const ui = createWebview();
+    ui.start("complete");
+    ui.send({ type: "appendMessage", message: { role: "assistant", content: "Resposta" } });
+    ui.clock.advance(3_000);
+    ui.send({ type: "activityRunFinished", runId: "complete", status: "completed" });
+    const answer = ui.messages.lastElementChild!;
+    const receipt = answer.children[0];
+    assert.ok(receipt.classList.contains("chat-activity-receipt"));
+    assert.strictEqual(receipt.open, false);
+    assert.strictEqual(receipt.children[0].tagName, "summary");
+    assert.match(receipt.children[0].textContent, /3 sec/);
+    assert.strictEqual(ui.messages.querySelectorAll(".chat-activity").length, 0);
+  });
+
+  test("secondary composer actions retain their routing and approval behavior", () => {
+    const ui = createWebview();
+    ui.node("chat-runtime-toggle").click();
+    assert.strictEqual(ui.node("chat-runtime-label").textContent, "Nuvem");
+    ui.node("chat-autonomy-toggle").click();
+    assert.strictEqual(ui.node("chat-options-trigger").dataset.autonomy, "autoEdit");
+    assert.match(ui.node("chat-options-trigger").getAttribute("aria-label")!, /Editar automaticamente/);
+    ui.node("chat-options").open = true;
+    ui.node("navbrain-index-button").click();
+    assert.strictEqual(ui.node("chat-options").open, false);
+    assert.ok(ui.posted.some((message) => message.type === "settingsAction" && message.action === "navBrainIndex"));
+  });
+
+  test("keeps verification and review findings visible in the collapsed outcome", () => {
+    for (const history of [
+      { verification: { status: "failed", summary: "Tests failed" } },
+      { review: { status: "findings", summary: "Review needs attention" } },
+    ]) {
+      const ui = createWebview();
+      ui.start("attention");
+      ui.send({ type: "agentRunHistory", runId: "attention", history: { status: "completed", ...history } });
+      const receipt = ui.messages.querySelector(".chat-activity-receipt")!;
+      assert.match(receipt.children[0].textContent, /Concluído com pendências/);
+      assert.strictEqual(receipt.open, false);
+    }
+  });
+
+  test("ignores late approvals after a canceled run instead of reviving its controls", () => {
+    const ui = createWebview();
+    ui.start("retired");
+    ui.send({ type: "activityRunFinished", runId: "retired", status: "canceled" });
+    ui.send({ type: "approvalRequest", request: { id: "late", runId: "retired", title: "Late request" } });
+    assert.strictEqual(ui.messages.querySelectorAll(".chat-approval").length, 0);
+    assert.strictEqual(ui.messages.querySelectorAll(".chat-activity").length, 0);
+  });
+
   test("runs the actual minified production webview helpers without name dependencies", () => {
     const built = buildSync({
       entryPoints: [path.resolve(__dirname, "../../src/ui/scripts/chatInputScript.ts")],
@@ -168,6 +251,10 @@ class TestElement {
   style = {};
   hidden = false;
   value = "";
+  open = false;
+  parentElement?: TestElement;
+  constructor(readonly tagName = "div") {}
+  private listeners = new Map<string, Array<() => void>>();
   private text = "";
   private attributes = new Map<string, string>();
   classList = {
@@ -184,11 +271,24 @@ class TestElement {
   get textContent(): string { return this.text + this.children.map((child) => child.textContent).join(""); }
   set textContent(value: string) { this.text = value; this.children = []; }
   get lastElementChild() { return this.children.at(-1); }
-  append(...children: TestElement[]) { this.children.push(...children); }
-  replaceChildren(...children: TestElement[]) { this.children = children; this.text = ""; }
+  append(...children: TestElement[]) {
+    for (const child of children) { child.remove(); child.parentElement = this; this.children.push(child); }
+  }
+  prepend(child: TestElement) { child.remove(); child.parentElement = this; this.children.unshift(child); }
+  remove() {
+    if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter((child) => child !== this); }
+    this.parentElement = undefined;
+  }
+  replaceChildren(...children: TestElement[]) {
+    for (const child of this.children) { child.parentElement = undefined; }
+    this.children = []; this.text = ""; this.append(...children);
+  }
   setAttribute(key: string, value: string) { this.attributes.set(key, value); }
   getAttribute(key: string) { return this.attributes.get(key); }
-  addEventListener() { /* Events unrelated to timing are not dispatched. */ }
+  addEventListener(type: string, handler: () => void) {
+    this.listeners.set(type, [...this.listeners.get(type) ?? [], handler]);
+  }
+  click() { for (const handler of this.listeners.get("click") ?? []) { handler(); } }
   focus() { /* No browser focus in unit tests. */ }
   contains(child: TestElement): boolean { return this === child || this.children.some((item) => item.contains(child)); }
   querySelectorAll(selector: string): TestElement[] {
@@ -223,18 +323,19 @@ function createWebview(script = renderChatInputScript()) {
     return nodes.get(id)!;
   };
   let onMessage: (event: { data: unknown }) => void = () => assert.fail("Missing message handler");
+  const posted: Array<Record<string, unknown>> = [];
   const document = {
     getElementById: node,
     querySelector: node,
     querySelectorAll: () => [],
-    createElement: () => new TestElement(),
+    createElement: (tag: string) => new TestElement(tag),
     createTextNode: (text: string) => { const element = new TestElement(); element.textContent = text; return element; },
     addEventListener: () => undefined,
   };
   vm.runInNewContext(script.replace(/^\s*<script>/, "").replace(/<\/script>\s*$/, ""), {
     document,
     performance: { now: clock.now },
-    acquireVsCodeApi: () => ({ getState: () => ({}), setState: () => undefined, postMessage: () => undefined }),
+    acquireVsCodeApi: () => ({ getState: () => ({}), setState: () => undefined, postMessage: (message: Record<string, unknown>) => posted.push(message) }),
     window: {
       setInterval: clock.setInterval, clearInterval: clock.clearInterval,
       setTimeout: () => 0, clearTimeout: () => undefined,
@@ -243,9 +344,11 @@ function createWebview(script = renderChatInputScript()) {
   });
   return {
     clock,
+    node,
+    posted,
     messages: node("chat-messages"),
     send: (message: unknown) => onMessage({ data: message }),
     start: (runId: string) => onMessage({ data: { type: "activityRunStarted", runId } }),
-    duration: () => node("chat-activity-dock").querySelector(".chat-activity__duration")?.textContent,
+    duration: () => node("chat-messages").querySelector(".chat-activity__duration")?.textContent,
   };
 }

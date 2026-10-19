@@ -9,6 +9,10 @@ This folder is the project memory for Nav. It must explain the current system, r
 
 ## Current Handoff
 
+The `ui/minimal-chat` branch carries [UI experiment 01](product/ui-experiments.md), private version 0.1.10. It simplifies the chat/composer and moves activity into the conversation with on-demand details; approvals remain visible and pending verification/review is indicated in the collapsed outcome. It follows VS Code light/dark themes. Validation: **672 passing**, types and lint passed; local renderer checks covered 280/320/420/720px. The stable main baseline is `9bd6bb0` / 0.1.9. Installed visual acceptance and the broader Settings Hub redesign remain open.
+
+Private operator artifact: `artifacts/vsix/nav-0.1.10.vsix`; production packaging passed and the packaged runtime matches the build. The local renderer checks also verified Escape closes the options menu and an empty chat hides correctly when Settings opens. No live model request was needed for this UI validation.
+
 The current Shadow contract (0.1.9) teaches directly in commented code across technologies. It opens only necessary artifacts; brief integration notes stay in chat. Automatically synthesized study guides, mandatory lesson sections, coverage worksheets and default exercises have been removed after the operator clarified the intended experience. See the [inline teaching correction](product/post-foundation-attack-plan.md#inline-teaching-correction---019), [runtime contract](architecture/agent-runtime.md#shadow-mode) and [manual evaluation](diagnostics/performance-quality.md#shadow-tutor-evaluation--2026-10-19).
 
 Current deterministic validation: **667 passing** on VS Code 1.139.0, with types and lint passing. Private VSIX packaging passed: `artifacts/vsix/nav-0.1.9.vsix`; its runtime bundle matches the production build. The older 0.1.7 guide design and 0.1.8 coverage tags are historical, superseded contracts. Their 661/665-test results remain recorded in the attack plan. New live model teaching quality and installed-package behavior still require operator evidence.

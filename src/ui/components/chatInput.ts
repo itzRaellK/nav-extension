@@ -28,26 +28,6 @@ export function renderChatInput(): string {
                     </button>
 
                     <button
-                        id="navbrain-index-button"
-                        class="chat-input__action"
-                        type="button"
-                        title="Reindex NavBrain"
-                        aria-label="Reindex NavBrain"
-                    >
-                        <span class="codicon codicon-database"></span>
-                    </button>
-
-                    <button
-                        id="navbrain-embeddings-button"
-                        class="chat-input__action"
-                        type="button"
-                        title="Rebuild NavBrain embeddings"
-                        aria-label="Rebuild NavBrain embeddings"
-                    >
-                        <span class="codicon codicon-symbol-numeric"></span>
-                    </button>
-
-                    <button
                         id="chat-mode-toggle"
                         class="chat-input__mode-toggle"
                         type="button"
@@ -57,30 +37,6 @@ export function renderChatInput(): string {
                     >
                         <span class="codicon codicon-wand"></span>
                         <span id="chat-mode-label">Auto</span>
-                    </button>
-
-                    <button
-                        id="chat-runtime-toggle"
-                        class="chat-input__runtime-toggle"
-                        type="button"
-                        data-runtime="any"
-                        title="Current runtime: Any. Click for Cloud"
-                        aria-label="Current runtime: Any. Switch to Cloud"
-                    >
-                        <span class="codicon codicon-layers"></span>
-                        <span id="chat-runtime-label">Any</span>
-                    </button>
-
-                    <button
-                        id="chat-autonomy-toggle"
-                        class="chat-input__autonomy-toggle"
-                        type="button"
-                        data-autonomy="ask"
-                        title="Current autonomy: Ask. Click for Auto Edit"
-                        aria-label="Current autonomy: Ask. Switch to Auto Edit"
-                    >
-                        <span class="codicon codicon-shield"></span>
-                        <span id="chat-autonomy-label">Ask</span>
                     </button>
 
                     <div
@@ -114,6 +70,34 @@ export function renderChatInput(): string {
                         ></div>
                     </div>
                 </div>
+
+                <details id="chat-options" class="chat-input__options">
+                    <summary id="chat-options-trigger" title="Opções da conversa" aria-label="Opções da conversa">
+                        <span class="codicon codicon-ellipsis" aria-hidden="true"></span>
+                    </summary>
+                    <div class="chat-input__options-panel" aria-label="Opções da conversa">
+                        <span class="chat-input__option-heading">Execução</span>
+                        <button id="chat-runtime-toggle" class="chat-input__runtime-toggle" type="button" data-runtime="any">
+                            <span class="codicon codicon-layers"></span>
+                            <span>Modelos</span>
+                            <span id="chat-runtime-label">Any</span>
+                        </button>
+                        <button id="chat-autonomy-toggle" class="chat-input__autonomy-toggle" type="button" data-autonomy="ask">
+                            <span class="codicon codicon-shield"></span>
+                            <span>Permissões</span>
+                            <span id="chat-autonomy-label">Ask</span>
+                        </button>
+                        <span class="chat-input__option-heading">NavBrain</span>
+                        <button id="navbrain-index-button" class="chat-input__option" type="button">
+                            <span class="codicon codicon-database"></span>
+                            Atualizar índice
+                        </button>
+                        <button id="navbrain-embeddings-button" class="chat-input__option" type="button">
+                            <span class="codicon codicon-symbol-numeric"></span>
+                            Reconstruir embeddings
+                        </button>
+                    </div>
+                </details>
 
                 <button
                     id="send-message-button"
