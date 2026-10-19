@@ -30,3 +30,11 @@ Local Chrome headless captures use the actual compiled webview modules with a fi
 4. Inspect a completed task with verification/review findings and confirm the collapsed outcome indicates pending work. Check copy, attachments, model selection, history and undo.
 
 Installed usability and visual acceptance remain operator gates. The earlier generated image proposals are not treated as accepted designs.
+
+## Follow-up — popover anchors, private version 0.1.11
+
+Operator screenshots showed both menus opening relative to the composer corner rather than their triggers. Model selection now aligns to the model button's left edge; options align to the ellipsis button's right edge. A shared viewport calculation keeps a six-pixel gap, shifts horizontally only to avoid clipping, and uses the available vertical side with constrained scrolling. Open menus track viewport resizing, control-width changes and composer growth.
+
+Validation: **678 passing** using the cached VS Code 1.139.0 test host. Geometry cases cover ordinary alignment, left/right bounds, opening below a high trigger and constrained height. The actual generated script, including production-minified helpers, exercises both menu anchors. Local Chrome renderer checks passed ten anchor assertions across 280/320/420/720px widths, expanded composer text and a 260px-high viewport, with no renderer exceptions. Evidence: `artifacts/ui-preview/menu-anchors/`. These checks use fixture data; installed-extension visual acceptance still belongs to the operator.
+
+Type checks, lint and production packaging passed for `artifacts/vsix/nav-0.1.11.vsix`. The packaged runtime matches the production bundle.

@@ -1,5 +1,6 @@
 import { extractWorkspaceDropValues } from "./workspaceDrop";
 import { createActivityTimer, formatDurationMs } from "./activityTiming";
+import { getPopoverPosition } from "./popoverPosition";
 
 export function renderChatInputScript(): string {
   return `
@@ -11,6 +12,7 @@ export function renderChatInputScript(): string {
             const statusElement = document.getElementById('chat-status');
             const chatOptions = document.getElementById('chat-options');
             const chatOptionsTrigger = document.getElementById('chat-options-trigger');
+            const chatOptionsPanel = document.querySelector('.chat-input__options-panel');
             const textarea = document.getElementById('chat-message');
             const sendButton = document.getElementById('send-message-button');
             const chatInput = document.querySelector('.chat-input');
@@ -101,6 +103,7 @@ export function renderChatInputScript(): string {
             function resizeTextarea() {
                 textarea.style.height = 'auto';
                 textarea.style.height = textarea.scrollHeight + 'px';
+                repositionComposerPopovers();
             }
 
             function updateEmptyState() {
@@ -2228,6 +2231,7 @@ export function renderChatInputScript(): string {
                     }) === selectedChatModel
                 );
                 chatModelLabel.textContent = selectedModel?.label || 'Auto';
+                repositionComposerPopovers();
             }
 
             function renderChatMode() {
@@ -2335,6 +2339,44 @@ export function renderChatInputScript(): string {
                     'chat-input__model-picker--open',
                     isOpen
                 );
+                if (isOpen) {
+                    positionComposerPopover(chatModelMenu, chatModelTrigger, 'start');
+                }
+            }
+
+            const getPopoverPosition = ${getPopoverPosition.toString()};
+
+            function positionComposerPopover(popover, trigger, alignment) {
+                // Measure its preferred CSS size before constraining it to the available space.
+                popover.style.maxHeight = '';
+                popover.style.maxWidth = '';
+                const position = getPopoverPosition(
+                    trigger.getBoundingClientRect(),
+                    popover.getBoundingClientRect(),
+                    { width: window.innerWidth, height: window.innerHeight },
+                    alignment
+                );
+                popover.style.left = position.left + 'px';
+                popover.style.top = position.top + 'px';
+                popover.style.maxWidth = position.maxWidth + 'px';
+                popover.style.maxHeight = position.maxHeight + 'px';
+                popover.style.visibility = 'visible';
+            }
+
+            function repositionComposerPopovers() {
+                if (!chatModelMenu.hidden) {
+                    positionComposerPopover(chatModelMenu, chatModelTrigger, 'start');
+                }
+                if (chatOptions.open) {
+                    positionComposerPopover(chatOptionsPanel, chatOptionsTrigger, 'end');
+                }
+            }
+
+            window.addEventListener('resize', repositionComposerPopovers);
+            if (typeof ResizeObserver !== 'undefined') {
+                const composerObserver = new ResizeObserver(repositionComposerPopovers);
+                composerObserver.observe(chatInput);
+                composerObserver.observe(chatModelTrigger);
             }
 
             const extractDraggedValues = ${extractWorkspaceDropValues.toString()};
@@ -2462,7 +2504,10 @@ export function renderChatInputScript(): string {
             });
 
             chatOptions.addEventListener('toggle', () => {
-                if (chatOptions.open) { setModelMenuOpen(false); }
+                if (chatOptions.open) {
+                    setModelMenuOpen(false);
+                    positionComposerPopover(chatOptionsPanel, chatOptionsTrigger, 'end');
+                }
             });
 
             navBrainIndexButton.addEventListener('click', () => {

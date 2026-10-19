@@ -9,6 +9,10 @@ This folder is the project memory for Nav. It must explain the current system, r
 
 ## Current Handoff
 
+The UI branch follow-up is **0.1.11**: model/options popovers now anchor to their own triggers and remain within the webview on resizing or composer growth. Regression validation passed **678 tests**; local renderer checks assert anchor proximity as well as viewport bounds. See the [popover follow-up](product/ui-experiments.md#follow-up--popover-anchors-private-version-0111).
+
+Private follow-up package: `artifacts/vsix/nav-0.1.11.vsix`; type checks, lint and production packaging passed, and its runtime matches the production bundle.
+
 The `ui/minimal-chat` branch carries [UI experiment 01](product/ui-experiments.md), private version 0.1.10. It simplifies the chat/composer and moves activity into the conversation with on-demand details; approvals remain visible and pending verification/review is indicated in the collapsed outcome. It follows VS Code light/dark themes. Validation: **672 passing**, types and lint passed; local renderer checks covered 280/320/420/720px. The stable main baseline is `9bd6bb0` / 0.1.9. Installed visual acceptance and the broader Settings Hub redesign remain open.
 
 Private operator artifact: `artifacts/vsix/nav-0.1.10.vsix`; production packaging passed and the packaged runtime matches the build. The local renderer checks also verified Escape closes the options menu and an empty chat hides correctly when Settings opens. No live model request was needed for this UI validation.

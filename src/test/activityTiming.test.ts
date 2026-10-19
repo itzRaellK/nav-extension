@@ -183,6 +183,20 @@ suite("Activity duration", () => {
     assert.ok(ui.posted.some((message) => message.type === "settingsAction" && message.action === "navBrainIndex"));
   });
 
+  test("positions both composer popovers at their own triggers on opening", () => {
+    const ui = createWebview();
+    ui.node("chat-model-trigger").click();
+    const menu = ui.node("chat-model-menu");
+    assert.strictEqual(menu.hidden, false);
+    assert.strictEqual(menu.style.left, "40px");
+    assert.strictEqual(menu.style.top, "514px");
+    ui.node("chat-options").open = true;
+    ui.node("chat-options").emit("toggle");
+    assert.strictEqual(menu.hidden, true);
+    assert.strictEqual(ui.node(".chat-input__options-panel").style.left, "132px");
+    assert.strictEqual(ui.node(".chat-input__options-panel").style.top, "514px");
+  });
+
   test("keeps verification and review findings visible in the collapsed outcome", () => {
     for (const history of [
       { verification: { status: "failed", summary: "Tests failed" } },
@@ -214,6 +228,8 @@ suite("Activity duration", () => {
     const module = { exports: {} as { renderChatInputScript(): string } };
     vm.runInNewContext(built.outputFiles[0].text, { module, exports: module.exports });
     const ui = createWebview(module.exports.renderChatInputScript());
+    ui.node("chat-model-trigger").click();
+    assert.strictEqual(ui.node("chat-model-menu").style.left, "40px");
     ui.start("production");
     ui.clock.advance(772_000);
     ui.clock.tick();
@@ -248,10 +264,11 @@ class TestElement {
   children: TestElement[] = [];
   className = "";
   dataset: Record<string, string> = {};
-  style = {};
+  style: Record<string, string> = {};
   hidden = false;
   value = "";
   open = false;
+  rect = { left: 40, right: 80, top: 700, bottom: 724, width: 40, height: 24 };
   parentElement?: TestElement;
   constructor(readonly tagName = "div") {}
   private listeners = new Map<string, Array<() => void>>();
@@ -288,7 +305,9 @@ class TestElement {
   addEventListener(type: string, handler: () => void) {
     this.listeners.set(type, [...this.listeners.get(type) ?? [], handler]);
   }
-  click() { for (const handler of this.listeners.get("click") ?? []) { handler(); } }
+  emit(type: string) { for (const handler of this.listeners.get(type) ?? []) { handler(); } }
+  click() { this.emit("click"); }
+  getBoundingClientRect() { return this.rect; }
   focus() { /* No browser focus in unit tests. */ }
   contains(child: TestElement): boolean { return this === child || this.children.some((item) => item.contains(child)); }
   querySelectorAll(selector: string): TestElement[] {
@@ -313,6 +332,13 @@ function createWebview(script = renderChatInputScript()) {
   const node = (id: string) => {
     if (!nodes.has(id)) {
       const element = new TestElement();
+      if (id === "chat-model-menu" || id === ".chat-input__options-panel") {
+        element.rect = { left: 0, right: 260, top: 0, bottom: 180, width: 260, height: 180 };
+        element.hidden = id === "chat-model-menu";
+      }
+      if (id === "chat-options-trigger") {
+        element.rect = { left: 364, right: 392, top: 700, bottom: 728, width: 28, height: 28 };
+      }
       const icon = new TestElement();
       icon.className = "codicon";
       if (["chat-mode-toggle", "chat-runtime-toggle", "chat-autonomy-toggle"].includes(id)) {
@@ -337,6 +363,7 @@ function createWebview(script = renderChatInputScript()) {
     performance: { now: clock.now },
     acquireVsCodeApi: () => ({ getState: () => ({}), setState: () => undefined, postMessage: (message: Record<string, unknown>) => posted.push(message) }),
     window: {
+      innerWidth: 420, innerHeight: 800,
       setInterval: clock.setInterval, clearInterval: clock.clearInterval,
       setTimeout: () => 0, clearTimeout: () => undefined,
       addEventListener: (type: string, handler: typeof onMessage) => { if (type === "message") { onMessage = handler; } },

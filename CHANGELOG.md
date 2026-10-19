@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.11 - 2026-10-19 (UI experiment)
+
+- Anchor model and options popovers to the buttons that open them, with viewport bounds and vertical flipping when needed.
+- Reposition open popovers when the sidebar resizes, model controls change width or the composer grows.
+- Add geometry and production-script regression coverage for trigger alignment, clipping and limited vertical space.
+
 ## 0.1.10 - 2026-10-19 (UI experiment)
 
 - Move live activity into the conversation as a compact disclosure, preserving inspectable steps and elapsed time after completion or cancellation.

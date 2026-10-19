@@ -1037,9 +1037,8 @@ export function renderChatStyles(): string {
             }
 
             .chat-input__options-panel {
-                position: absolute;
-                bottom: calc(100% + 6px);
-                right: 0;
+                position: fixed;
+                visibility: hidden;
                 z-index: 21;
                 display: flex;
                 flex-direction: column;
@@ -1335,9 +1334,8 @@ export function renderChatStyles(): string {
             }
 
             .chat-model-menu {
-                position: absolute;
-                bottom: calc(100% + 7px);
-                right: 0;
+                position: fixed;
+                visibility: hidden;
                 z-index: 20;
                 display: flex;
                 flex-direction: column;
