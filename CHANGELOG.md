@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.14 - 2026-10-19 (UI experiment)
+
+- Remove the composer ellipsis menu and place NavBrain index/embedding actions directly beside the other input controls.
+- Use one shared popup and selector renderer for mode, model, runtime and permissions, with matching trigger styling and keyboard behavior.
+- Preserve selected values, per-mode models, live option refresh and focus; keep controls in one row at narrow widths.
+
 ## 0.1.13 - 2026-10-19 (UI experiment)
 
 - Add runtime and permission shortcuts to the composer footer while retaining access through the options menu.

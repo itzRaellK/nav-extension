@@ -9,7 +9,13 @@ This folder is the project memory for Nav. It must explain the current system, r
 
 ## Current Handoff
 
-Latest UI follow-up: **0.1.13** adds runtime and permission shortcuts beside the mode/model controls, retaining access through `…`. Both entry points share selection state; inline popups open at their own buttons. Narrow sidebars use icons with current-value tooltips; wider layouts show short labels. See the [footer shortcut follow-up](product/ui-experiments.md#follow-up--footer-shortcuts-private-version-0113).
+Latest UI follow-up: **0.1.14** removes the ellipsis menu and puts NavBrain maintenance actions directly in the input footer. Mode, model, runtime and permissions share one popup and one trigger renderer. This supersedes 0.1.13's duplicated access through the options menu. Conversation/activity presentation is retained. See the [shared composer follow-up](product/ui-experiments.md#follow-up--shared-composer-private-version-0114).
+
+Validation: **683 passing** on VS Code 1.139.0, with types/lint passed. Local renderer evidence covers 59 anchors, seven widths in light/dark, direct NavBrain actions and keyboard/live-refresh behavior. Installed visual acceptance remains open.
+
+Private package: `artifacts/vsix/nav-0.1.14.vsix`; production packaging passed and its runtime matches the build, including the shared popup and removal of the ellipsis control.
+
+Previous UI follow-up: **0.1.13** adds runtime and permission shortcuts beside the mode/model controls, retaining access through `…`. Both entry points share selection state; inline popups open at their own buttons. Narrow sidebars use icons with current-value tooltips; wider layouts show short labels. See the [footer shortcut follow-up](product/ui-experiments.md#follow-up--footer-shortcuts-private-version-0113).
 
 Validation: **683 passing**, types/lint and production packaging passed. Local renderer checks cover nineteen anchors, synchronized selection, keyboard/outside dismissal and non-overlapping controls at four sidebar widths. Private artifact: `artifacts/vsix/nav-0.1.13.vsix`; its runtime matches the production build. Installed visual acceptance remains open.
 

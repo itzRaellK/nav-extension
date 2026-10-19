@@ -170,129 +170,113 @@ suite("Activity duration", () => {
     assert.strictEqual(ui.messages.querySelectorAll(".chat-activity").length, 0);
   });
 
-  test("secondary composer actions retain their routing and approval behavior", () => {
+  test("NavBrain footer actions retain their routing and close the shared popup", () => {
     const ui = createWebview();
-    ui.node("chat-options").open = true;
-    ui.node("chat-options").emit("toggle");
-    ui.node("chat-runtime-toggle").click();
-    assert.strictEqual(ui.node("chat-runtime-label").textContent, "Todos");
-    assert.strictEqual(ui.node("chat-runtime-menu").hidden, false);
-    ui.node("chat-runtime-menu").children.find((option) => option.dataset.choiceValue === "cloud")!.click();
-    assert.strictEqual(ui.node("chat-runtime-label").textContent, "Nuvem");
-    ui.node("chat-options").open = true;
-    ui.node("chat-options").emit("toggle");
-    ui.node("chat-autonomy-toggle").click();
-    assert.strictEqual(ui.node("chat-options-trigger").dataset.autonomy, "ask");
-    ui.node("chat-autonomy-menu").children.find((option) => option.dataset.choiceValue === "autoEdit")!.click();
-    assert.strictEqual(ui.node("chat-options-trigger").dataset.autonomy, "autoEdit");
-    assert.match(ui.node("chat-options-trigger").getAttribute("aria-label")!, /Editar automaticamente/);
-    ui.node("chat-options").open = true;
-    ui.node("navbrain-index-button").click();
-    assert.strictEqual(ui.node("chat-options").open, false);
-    assert.ok(ui.posted.some((message) => message.type === "settingsAction" && message.action === "navBrainIndex"));
+    for (const [id, action] of [["navbrain-index-button", "navBrainIndex"], ["navbrain-embeddings-button", "navBrainBuildEmbeddings"]]) {
+      ui.node("chat-mode-toggle").click();
+      ui.node(id).click();
+      assert.strictEqual(ui.node("chat-composer-menu").hidden, true);
+      assert.strictEqual(ui.node("chat-mode-toggle").getAttribute("aria-expanded"), "false");
+      assert.ok(ui.posted.some((message) => message.type === "settingsAction" && message.action === action));
+    }
   });
 
   test("opens explicit mode choices without changing the mode until one is selected", () => {
     const ui = createWebview();
     ui.node("chat-mode-toggle").click();
     assert.strictEqual(ui.node("chat-mode-label").textContent, "Auto");
-    assert.strictEqual(ui.node("chat-mode-menu").hidden, false);
+    assert.strictEqual(ui.node("chat-composer-menu").hidden, false);
     assert.strictEqual(ui.node("chat-mode-toggle").getAttribute("aria-expanded"), "true");
-    const choice = ui.node("chat-mode-menu").children.find((option) => option.dataset.choiceValue === "shadow")!;
+    const choice = ui.node("chat-composer-menu").children.find((option) => option.dataset.choiceValue === "shadow")!;
     choice.click();
     assert.strictEqual(ui.node("chat-mode-label").textContent, "Shadow");
-    assert.strictEqual(choice.getAttribute("aria-selected"), "true");
-    assert.strictEqual(ui.node("chat-mode-menu").hidden, true);
+    assert.strictEqual(ui.node("chat-composer-menu").hidden, true);
     assert.strictEqual(ui.state().chatMode, "shadow");
     ui.node("chat-message").value = "Explain this code";
     ui.node("send-message-button").click();
     assert.ok(ui.posted.some((message) => message.type === "sendMessage" && message.mode === "shadow"));
   });
 
-  test("keeps footer preferences synchronized with the options menu and sent request", () => {
+  test("uses footer runtime and permissions in the sent request", () => {
     const ui = createWebview();
     ui.node("chat-runtime-trigger").click();
     assert.strictEqual(ui.node("chat-runtime-label").textContent, "Todos");
-    const runtime = ui.node("chat-runtime-inline-menu");
-    assert.strictEqual(runtime.hidden, false);
-    assert.strictEqual(runtime.style.left, "40px");
-    assert.strictEqual(runtime.style.top, "514px");
-    runtime.children.find((option) => option.dataset.choiceValue === "local")!.click();
-    assert.strictEqual(runtime.hidden, true);
+    ui.node("chat-composer-menu").children.find((option) => option.dataset.choiceValue === "local")!.click();
     assert.strictEqual(ui.node("chat-runtime-label").textContent, "Local");
-    assert.strictEqual(ui.node("chat-runtime-inline-label").textContent, "Local");
-    assert.strictEqual(ui.node("chat-runtime-menu").children.find((option) => option.dataset.choiceValue === "local")!.getAttribute("aria-selected"), "true");
-
-    ui.node("chat-autonomy-toggle").click();
-    ui.node("chat-autonomy-menu").children.find((option) => option.dataset.choiceValue === "autoEdit")!.click();
-    assert.strictEqual(ui.node("chat-autonomy-trigger").dataset.autonomy, "autoEdit");
-    assert.strictEqual(ui.node("chat-autonomy-inline-label").textContent, "Autoeditar");
-    assert.strictEqual(ui.node("chat-autonomy-inline-menu").children.find((option) => option.dataset.choiceValue === "autoEdit")!.getAttribute("aria-selected"), "true");
     ui.node("chat-autonomy-trigger").click();
-    ui.node("chat-autonomy-inline-menu").children.find((option) => option.dataset.choiceValue === "planOnly")!.click();
-    assert.strictEqual(ui.node("chat-autonomy-toggle").dataset.autonomy, "planOnly");
+    ui.node("chat-composer-menu").children.find((option) => option.dataset.choiceValue === "planOnly")!.click();
+    assert.strictEqual(ui.node("chat-autonomy-trigger").dataset.autonomy, "planOnly");
+    assert.strictEqual(ui.node("chat-autonomy-label").textContent, "Planejar");
     ui.node("chat-message").value = "Plan this change";
     ui.node("send-message-button").click();
     assert.ok(ui.posted.some((message) => message.type === "sendMessage" && message.runtimePreference === "local" && message.autonomy === "planOnly"));
   });
 
-  test("opens only one footer popup at a time without changing preferences", () => {
+  test("reuses one popup and moves its anchor and selection across all four controls", () => {
     const ui = createWebview();
-    ui.node("chat-runtime-trigger").click();
+    const menu = ui.node("chat-composer-menu");
+    let previous: TestElement | undefined;
+    for (const [kind, id, value] of [["mode", "chat-mode-toggle", "auto"], ["model", "chat-model-trigger", ""], ["runtime", "chat-runtime-trigger", "any"], ["autonomy", "chat-autonomy-trigger", "ask"]]) {
+      const trigger = ui.node(id);
+      trigger.rect = { left: 40, right: 80, top: 600, bottom: 628, width: 40, height: 28 };
+      trigger.click();
+      assert.strictEqual(menu.hidden, false);
+      assert.strictEqual(menu.dataset.kind, kind);
+      assert.strictEqual(menu.style.left, "40px");
+      assert.strictEqual(menu.style.top, "414px");
+      assert.strictEqual(trigger.getAttribute("aria-expanded"), "true");
+      if (previous) { assert.strictEqual(previous.getAttribute("aria-expanded"), "false"); }
+      assert.strictEqual(menu.children.filter((option) => option.getAttribute("aria-selected") === "true").length, 1);
+      assert.strictEqual(menu.children.find((option) => option.getAttribute("aria-selected") === "true")!.dataset.choiceValue, value);
+      previous = trigger;
+    }
     ui.node("chat-autonomy-trigger").click();
-    assert.strictEqual(ui.node("chat-runtime-inline-menu").hidden, true);
-    assert.strictEqual(ui.node("chat-runtime-trigger").getAttribute("aria-expanded"), "false");
-    assert.strictEqual(ui.node("chat-autonomy-inline-menu").hidden, false);
+    assert.strictEqual(menu.hidden, true);
     assert.strictEqual(ui.node("chat-autonomy-trigger").dataset.autonomy, "ask");
-    ui.node("chat-model-trigger").click();
-    assert.strictEqual(ui.node("chat-autonomy-inline-menu").hidden, true);
-    ui.node("chat-runtime-trigger").click();
-    assert.strictEqual(ui.node("chat-model-menu").hidden, true);
-    ui.node("chat-runtime-trigger").click();
-    assert.strictEqual(ui.node("chat-runtime-inline-menu").hidden, true);
-    assert.strictEqual(ui.node("chat-runtime-trigger").dataset.runtime, "any");
-    ui.node("chat-autonomy-trigger").click();
-    ui.node("chat-options").open = true;
-    ui.node("chat-options").emit("toggle");
-    assert.strictEqual(ui.node("chat-autonomy-inline-menu").hidden, true);
-  });
-
-  test("keeps the secondary selectors inside a single options panel with a way back", () => {
-    const ui = createWebview();
-    ui.node("chat-options").open = true;
-    ui.node("chat-options").emit("toggle");
-    ui.node("chat-autonomy-toggle").click();
-    assert.strictEqual(ui.node("chat-options-root").hidden, true);
-    assert.strictEqual(ui.node("chat-autonomy-menu").hidden, false);
-    assert.strictEqual(ui.node("chat-options-back").hidden, false);
-    assert.strictEqual(ui.node("chat-autonomy-label").textContent, "Pedir aprovação");
-    ui.node("chat-options-back").click();
-    assert.strictEqual(ui.node("chat-options-root").hidden, false);
-    assert.strictEqual(ui.node("chat-autonomy-menu").hidden, true);
-    assert.strictEqual(ui.node("chat-options").open, true);
   });
 
   test("does not overwrite an explicit permission choice when model controls refresh", () => {
     const ui = createWebview();
-    ui.node("chat-autonomy-toggle").click();
-    ui.node("chat-autonomy-menu").children.find((option) => option.dataset.choiceValue === "planOnly")!.click();
+    ui.node("chat-autonomy-trigger").click();
+    ui.node("chat-composer-menu").children.find((option) => option.dataset.choiceValue === "planOnly")!.click();
     ui.send({ type: "chatControlsData", models: [], agent: { defaultAutonomy: "autoEdit" } });
-    assert.strictEqual(ui.node("chat-autonomy-label").textContent, "Somente planejar");
+    assert.strictEqual(ui.node("chat-autonomy-label").textContent, "Planejar");
     assert.strictEqual(ui.state().autonomyPreset, "planOnly");
   });
 
-  test("positions both composer popovers at their own triggers on opening", () => {
+  test("refreshes open model choices without replacing the permission popup", () => {
     const ui = createWebview();
     ui.node("chat-model-trigger").click();
-    const menu = ui.node("chat-model-menu");
-    assert.strictEqual(menu.hidden, false);
-    assert.strictEqual(menu.style.left, "40px");
-    assert.strictEqual(menu.style.top, "514px");
-    ui.node("chat-options").open = true;
-    ui.node("chat-options").emit("toggle");
-    assert.strictEqual(menu.hidden, true);
-    assert.strictEqual(ui.node(".chat-input__options-panel").style.left, "132px");
-    assert.strictEqual(ui.node(".chat-input__options-panel").style.top, "514px");
+    const menu = ui.node("chat-composer-menu");
+    assert.strictEqual(menu.children.length, 1);
+    const models = [{ id: "gemma", provider: "ollama", label: "Gemma", capabilities: ["chat", "agent"] }];
+    ui.send({ type: "chatControlsData", models });
+    assert.strictEqual(menu.children.length, 2);
+    menu.children[1].click();
+    const selected = ui.state().selectedChatModel;
+    ui.node("chat-runtime-trigger").click();
+    menu.children.find((option) => option.dataset.choiceValue === "any")!.click();
+    assert.strictEqual(ui.state().selectedChatModel, selected);
+    ui.node("chat-autonomy-trigger").click();
+    ui.send({ type: "chatControlsData", models: [] });
+    assert.strictEqual(menu.dataset.kind, "autonomy");
+    assert.strictEqual(menu.children.length, 3);
+    assert.strictEqual(menu.children[0].dataset.choiceValue, "ask");
+  });
+
+  test("retains the model choice when switching away from and back to a mode", () => {
+    const ui = createWebview();
+    const menu = ui.node("chat-composer-menu");
+    ui.send({ type: "chatControlsData", models: [{ id: "gemma", provider: "ollama", label: "Gemma", capabilities: ["chat", "agent"] }] });
+    ui.node("chat-model-trigger").click();
+    menu.children[1].click();
+    const selected = ui.state().selectedChatModel;
+    for (const mode of ["shadow", "auto"]) {
+      ui.node("chat-mode-toggle").click();
+      menu.children.find((option) => option.dataset.choiceValue === mode)!.click();
+    }
+    assert.strictEqual(ui.state().selectedChatModel, selected);
+    assert.strictEqual(ui.node("chat-model-label").textContent, "Gemma");
   });
 
   test("keeps verification and review findings visible in the collapsed outcome", () => {
@@ -327,10 +311,10 @@ suite("Activity duration", () => {
     vm.runInNewContext(built.outputFiles[0].text, { module, exports: module.exports });
     const ui = createWebview(module.exports.renderChatInputScript());
     ui.node("chat-mode-toggle").click();
-    ui.node("chat-mode-menu").children.find((option) => option.dataset.choiceValue === "shadow")!.click();
+    ui.node("chat-composer-menu").children.find((option) => option.dataset.choiceValue === "shadow")!.click();
     assert.strictEqual(ui.state().chatMode, "shadow");
     ui.node("chat-model-trigger").click();
-    assert.strictEqual(ui.node("chat-model-menu").style.left, "40px");
+    assert.strictEqual(ui.node("chat-composer-menu").style.left, "40px");
     ui.start("production");
     ui.clock.advance(772_000);
     ui.clock.tick();
@@ -433,16 +417,13 @@ function createWebview(script = renderChatInputScript()) {
   const node = (id: string) => {
     if (!nodes.has(id)) {
       const element = new TestElement();
-      if (["chat-model-menu", "chat-mode-menu", "chat-runtime-menu", "chat-autonomy-menu", "chat-runtime-inline-menu", "chat-autonomy-inline-menu", ".chat-input__options-panel"].includes(id)) {
+      if (id === "chat-composer-menu") {
         element.rect = { left: 0, right: 260, top: 0, bottom: 180, width: 260, height: 180 };
-        element.hidden = id !== ".chat-input__options-panel";
-      }
-      if (id === "chat-options-trigger") {
-        element.rect = { left: 364, right: 392, top: 700, bottom: 728, width: 28, height: 28 };
+        element.hidden = true;
       }
       const icon = new TestElement();
       icon.className = "codicon";
-      if (["chat-mode-toggle", "chat-runtime-toggle", "chat-autonomy-toggle", "chat-runtime-trigger", "chat-autonomy-trigger"].includes(id)) {
+      if (["chat-mode-toggle", "chat-model-trigger", "chat-runtime-trigger", "chat-autonomy-trigger"].includes(id)) {
         element.append(icon);
       }
       nodes.set(id, element);

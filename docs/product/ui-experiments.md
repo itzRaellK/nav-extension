@@ -64,3 +64,15 @@ The shared 28px control height and corner radius remain. Narrow sidebars show ru
 Local Chrome checks use actual compiled webview modules with fixture data: nineteen anchor assertions, synchronized selection, keyboard focus, outside dismissal, consistent dimensions and non-overlap across 280/320/420/720px. Light/dark captures and measurements: `artifacts/ui-preview/inline-controls/`. Installed visual acceptance remains with the operator.
 
 The full suite passed **683 tests** using VS Code 1.139.0; types/lint passed. Regression checks verify that either entry point updates both menus and the request sent to the host, opening a popup preserves preferences, and only one popup remains open. Production packaging passed for `artifacts/vsix/nav-0.1.13.vsix`, with the packaged runtime matching the build.
+
+## Follow-up — shared composer, private version 0.1.14
+
+The operator rejected the duplicated menus and the remaining ellipsis. The composer now has four selectors rendered through the same button helper and one shared popup, anchored to whichever selector is active. Their rows, hover/focus states, corner radii and keyboard behavior use the same renderer. Selection, model filtering, per-mode model memory and explicit permission persistence are retained. An open model list refreshes in place when host data arrives, preserving keyboard focus when its option remains available.
+
+Both NavBrain actions are direct footer buttons with descriptive tooltips: update index and rebuild embeddings. The ellipsis, nested options pages and duplicate lists have been removed. Responsive sizing keeps controls on one row; narrow widths use icons with current-value tooltips. Conversation and collapsible activity are retained.
+
+Local Chrome fixture checks cover 59 menu anchors across light/dark themes and seven widths (280, 320, 381, 400, 420, 560, 720px), plus resize/composer growth and a short viewport. Checks verify one shared list, consistent geometry, visible non-overlapping controls, keyboard navigation/focus, outside dismissal, live model refresh and both NavBrain action messages. Captures and measurements: `artifacts/ui-preview/shared-composer/`. This validates the local renderer with fixture data; installed visual acceptance remains with the operator.
+
+The full suite passed **683 tests** with the cached VS Code 1.139.0 host, including shared-menu ownership/selection, actual request preferences, live model refresh, per-mode memory, NavBrain routing and the minified production script. Type checks and lint passed.
+
+Production packaging passed for `artifacts/vsix/nav-0.1.14.vsix`. The packaged runtime matches the build; bundle checks confirm the shared popup is present and the ellipsis trigger is absent.

@@ -10,9 +10,6 @@ export function renderChatInputScript(): string {
             const bootScreen = document.getElementById('boot-screen');
             const messagesContainer = document.getElementById('chat-messages');
             const statusElement = document.getElementById('chat-status');
-            const chatOptions = document.getElementById('chat-options');
-            const chatOptionsTrigger = document.getElementById('chat-options-trigger');
-            const chatOptionsPanel = document.querySelector('.chat-input__options-panel');
             const textarea = document.getElementById('chat-message');
             const sendButton = document.getElementById('send-message-button');
             const chatInput = document.querySelector('.chat-input');
@@ -23,33 +20,16 @@ export function renderChatInputScript(): string {
             const navBrainEmbeddingsButton = document.getElementById('navbrain-embeddings-button');
             const chatModeToggle = document.getElementById('chat-mode-toggle');
             const chatModeLabel = document.getElementById('chat-mode-label');
-            const chatModeMenu = document.getElementById('chat-mode-menu');
-            const chatRuntimeMenu = document.getElementById('chat-runtime-menu');
-            const chatAutonomyMenu = document.getElementById('chat-autonomy-menu');
-            const inlinePreferences = {
-                runtime: {
-                    trigger: document.getElementById('chat-runtime-trigger'),
-                    menu: document.getElementById('chat-runtime-inline-menu'),
-                    label: document.getElementById('chat-runtime-inline-label')
-                },
-                autonomy: {
-                    trigger: document.getElementById('chat-autonomy-trigger'),
-                    menu: document.getElementById('chat-autonomy-inline-menu'),
-                    label: document.getElementById('chat-autonomy-inline-label')
-                }
-            };
-            const chatOptionsRoot = document.getElementById('chat-options-root');
-            const chatOptionsBack = document.getElementById('chat-options-back');
-            const chatOptionsPageTitle = document.getElementById('chat-options-page-title');
-            let optionsPage = '';
-            const chatRuntimeToggle = document.getElementById('chat-runtime-toggle');
+            const composerMenu = document.getElementById('chat-composer-menu');
+            const chatRuntimeToggle = document.getElementById('chat-runtime-trigger');
             const chatRuntimeLabel = document.getElementById('chat-runtime-label');
-            const chatAutonomyToggle = document.getElementById('chat-autonomy-toggle');
+            const chatAutonomyToggle = document.getElementById('chat-autonomy-trigger');
             const chatAutonomyLabel = document.getElementById('chat-autonomy-label');
-            const chatModelPicker = document.getElementById('chat-model-picker');
             const chatModelTrigger = document.getElementById('chat-model-trigger');
             const chatModelLabel = document.getElementById('chat-model-label');
-            const chatModelMenu = document.getElementById('chat-model-menu');
+            let openComposerKind = '';
+            let modelChoices = [];
+            const composerSelectors = {};
             const settingsHub = document.getElementById('settings-hub');
             const settingsBackButton = document.getElementById('settings-back-button');
             const settingsStatus = document.getElementById('settings-status');
@@ -2182,66 +2162,13 @@ export function renderChatInputScript(): string {
                     selectedModelsByMode[chatMode] = '';
                 }
 
-                chatModelMenu.replaceChildren();
-
-                function appendModelOption(value, label, provider, isAutomatic) {
-                    const option = document.createElement('button');
-                    option.type = 'button';
-                    option.className = 'chat-model-menu__option';
-                    option.dataset.modelValue = value;
-                    option.setAttribute('role', 'option');
-                    option.setAttribute(
-                        'aria-selected',
-                        String(value === selectedChatModel)
-                    );
-
-                    const leadingIcon = document.createElement('span');
-                    leadingIcon.className = 'codicon ' + (
-                        isAutomatic ? 'codicon-wand' : 'codicon-server-process'
-                    );
-
-                    const copy = document.createElement('span');
-                    copy.className = 'chat-model-menu__copy';
-
-                    const title = document.createElement('span');
-                    title.className = 'chat-model-menu__label';
-                    title.textContent = label;
-                    copy.append(title);
-
-                    if (provider) {
-                        const meta = document.createElement('span');
-                        meta.className = 'chat-model-menu__provider';
-                        meta.textContent = provider;
-                        copy.append(meta);
-                    }
-
-                    const check = document.createElement('span');
-                    check.className = 'codicon codicon-check chat-model-menu__check';
-                    option.append(leadingIcon, copy, check);
-                    chatModelMenu.append(option);
-                }
-
-                appendModelOption(
-                    '',
-                    'Auto',
-                    runtimePreference === 'any'
-                        ? 'Route by task capability'
-                        : 'Route by ' + runtimePreference + ' models',
-                    true
-                );
-
-                for (const model of availableModels) {
-                    const value = JSON.stringify({
-                        id: model.id,
-                        provider: model.provider
-                    });
-                    appendModelOption(
-                        value,
-                        model.label,
-                        model.provider,
-                        false
-                    );
-                }
+                modelChoices = [{
+                    value: '', label: 'Auto', icon: 'codicon-wand',
+                    description: runtimePreference === 'any' ? 'Roteamento por capacidade da tarefa.' : 'Roteamento entre modelos: ' + runtimePreference
+                }, ...availableModels.map((model) => ({
+                    value: JSON.stringify({ id: model.id, provider: model.provider }),
+                    label: model.label, icon: 'codicon-server-process', description: model.provider
+                }))];
 
                 const selectedModel = availableModels.find(
                     (model) => JSON.stringify({
@@ -2252,6 +2179,7 @@ export function renderChatInputScript(): string {
                 chatModelLabel.textContent = selectedModel?.label || 'Auto';
                 chatModelTrigger.title = 'Escolher modelo: ' + chatModelLabel.textContent;
                 chatModelTrigger.setAttribute('aria-label', chatModelTrigger.title);
+                refreshComposerMenu('model');
                 repositionComposerPopovers();
             }
 
@@ -2277,7 +2205,7 @@ export function renderChatInputScript(): string {
                 chatModeToggle.querySelector('.codicon').className =
                     'codicon ' + icons[chatMode];
                 chatModeLabel.textContent = labels[chatMode];
-                updateChoiceSelection(chatModeMenu, chatMode);
+                refreshComposerMenu('mode');
             }
 
             function renderRuntimePreference() {
@@ -2301,14 +2229,7 @@ export function renderChatInputScript(): string {
                 chatRuntimeToggle.querySelector('.codicon').className =
                     'codicon ' + icons[runtimePreference];
                 chatRuntimeLabel.textContent = labels[runtimePreference];
-                updateChoiceSelection(chatRuntimeMenu, runtimePreference);
-                const inline = inlinePreferences.runtime;
-                inline.trigger.dataset.runtime = runtimePreference;
-                inline.trigger.title = chatRuntimeToggle.title;
-                inline.trigger.setAttribute('aria-label', inline.trigger.title);
-                inline.trigger.querySelector('.codicon').className = 'codicon ' + icons[runtimePreference];
-                inline.label.textContent = labels[runtimePreference];
-                updateChoiceSelection(inline.menu, runtimePreference);
+                refreshComposerMenu('runtime');
             }
 
             function renderAutonomyPreset() {
@@ -2331,42 +2252,15 @@ export function renderChatInputScript(): string {
                 chatAutonomyToggle.dataset.autonomy = autonomyPreset;
                 chatAutonomyToggle.setAttribute(
                     'aria-label',
-                    'Current autonomy: ' + labels[autonomyPreset] + '. ' +
+                    'Permissões: ' + labels[autonomyPreset] + '. ' +
                         descriptions[autonomyPreset]
                 );
-                chatAutonomyToggle.title = 'Current autonomy: ' +
+                chatAutonomyToggle.title = 'Permissões: ' +
                     labels[autonomyPreset] + '. ' + descriptions[autonomyPreset];
                 chatAutonomyToggle.querySelector('.codicon').className =
                     'codicon ' + icons[autonomyPreset];
-                chatAutonomyLabel.textContent = labels[autonomyPreset];
-                updateChoiceSelection(chatAutonomyMenu, autonomyPreset);
-                const inline = inlinePreferences.autonomy;
-                inline.trigger.dataset.autonomy = autonomyPreset;
-                inline.trigger.title = 'Permissões: ' + labels[autonomyPreset];
-                inline.trigger.setAttribute('aria-label', inline.trigger.title);
-                inline.trigger.querySelector('.codicon').className = 'codicon ' + icons[autonomyPreset];
-                inline.label.textContent = { ask: 'Aprovar', autoEdit: 'Autoeditar', planOnly: 'Planejar' }[autonomyPreset];
-                updateChoiceSelection(inline.menu, autonomyPreset);
-                chatOptionsTrigger.title = 'Opções da conversa: ' + labels[autonomyPreset];
-                chatOptionsTrigger.setAttribute('aria-label', chatOptionsTrigger.title);
-                chatOptionsTrigger.dataset.autonomy = autonomyPreset;
-            }
-
-            function setModelMenuOpen(isOpen) {
-                if (isOpen) {
-                    closeInlinePreferences();
-                    setModeMenuOpen(false);
-                    chatOptions.open = false;
-                }
-                chatModelMenu.hidden = !isOpen;
-                chatModelTrigger.setAttribute('aria-expanded', String(isOpen));
-                chatModelPicker.classList.toggle(
-                    'chat-input__model-picker--open',
-                    isOpen
-                );
-                if (isOpen) {
-                    positionComposerPopover(chatModelMenu, chatModelTrigger, 'start');
-                }
+                chatAutonomyLabel.textContent = { ask: 'Aprovar', autoEdit: 'Autoeditar', planOnly: 'Planejar' }[autonomyPreset];
+                refreshComposerMenu('autonomy');
             }
 
             const getPopoverPosition = ${getPopoverPosition.toString()};
@@ -2389,17 +2283,8 @@ export function renderChatInputScript(): string {
             }
 
             function repositionComposerPopovers() {
-                for (const { menu, trigger } of Object.values(inlinePreferences)) {
-                    if (!menu.hidden) { positionComposerPopover(menu, trigger, 'start'); }
-                }
-                if (!chatModeMenu.hidden) {
-                    positionComposerPopover(chatModeMenu, chatModeToggle, 'start');
-                }
-                if (!chatModelMenu.hidden) {
-                    positionComposerPopover(chatModelMenu, chatModelTrigger, 'start');
-                }
-                if (chatOptions.open) {
-                    positionComposerPopover(chatOptionsPanel, chatOptionsTrigger, 'end');
+                if (openComposerKind) {
+                    positionComposerPopover(composerMenu, composerSelectors[openComposerKind].trigger, 'start');
                 }
             }
 
@@ -2414,72 +2299,51 @@ export function renderChatInputScript(): string {
 
             textarea.addEventListener('input', resizeTextarea);
 
-            function updateChoiceSelection(menu, value) {
-                for (const option of menu.querySelectorAll('.chat-choice-menu__option')) {
-                    option.setAttribute('aria-selected', String(option.dataset.choiceValue === value));
+            function closeComposerMenu(restoreFocus = false) {
+                const previous = composerSelectors[openComposerKind];
+                openComposerKind = '';
+                composerMenu.hidden = true;
+                if (previous) {
+                    previous.trigger.setAttribute('aria-expanded', 'false');
+                    if (restoreFocus) { previous.trigger.focus(); }
                 }
             }
 
-            function focusSelectedChoice(menu) {
-                (menu.querySelector('[aria-selected="true"]') || menu.querySelector('[role="option"]'))?.focus();
-            }
-
-            function setModeMenuOpen(isOpen) {
-                chatModeMenu.hidden = !isOpen;
-                chatModeToggle.setAttribute('aria-expanded', String(isOpen));
-                if (isOpen) {
-                    closeInlinePreferences();
-                    setModelMenuOpen(false);
-                    chatOptions.open = false;
-                    positionComposerPopover(chatModeMenu, chatModeToggle, 'start');
-                    focusSelectedChoice(chatModeMenu);
+            function refreshComposerMenu(kind) {
+                if (openComposerKind !== kind) { return; }
+                const selector = composerSelectors[kind];
+                const focusedValue = composerMenu.contains(document.activeElement)
+                    ? document.activeElement.dataset.choiceValue : undefined;
+                renderChoiceMenu(composerMenu, selector.choices(), selector.choose, selector.value());
+                repositionComposerPopovers();
+                if (focusedValue !== undefined) {
+                    const options = Array.from(composerMenu.querySelectorAll('[role="option"]'));
+                    (options.find((option) => option.dataset.choiceValue === focusedValue) ||
+                        composerMenu.querySelector('[aria-selected="true"]'))?.focus();
                 }
             }
 
-            function showOptionsPage(page = '') {
-                optionsPage = page;
-                chatOptionsRoot.hidden = Boolean(page);
-                chatRuntimeMenu.hidden = page !== 'runtime';
-                chatAutonomyMenu.hidden = page !== 'autonomy';
-                chatOptionsBack.hidden = !page;
-                chatRuntimeToggle.setAttribute('aria-expanded', String(page === 'runtime'));
-                chatAutonomyToggle.setAttribute('aria-expanded', String(page === 'autonomy'));
-                chatOptionsPageTitle.textContent = page === 'runtime' ? 'Onde executar' : 'Permissões';
-                if (chatOptions.open) {
-                    positionComposerPopover(chatOptionsPanel, chatOptionsTrigger, 'end');
-                    if (page) { focusSelectedChoice(page === 'runtime' ? chatRuntimeMenu : chatAutonomyMenu); }
-                }
+            function toggleComposerMenu(kind) {
+                const shouldOpen = openComposerKind !== kind;
+                closeComposerMenu();
+                if (!shouldOpen) { return; }
+                const selector = composerSelectors[kind];
+                openComposerKind = kind;
+                composerMenu.dataset.kind = kind;
+                composerMenu.setAttribute('aria-label', selector.label);
+                composerMenu.setAttribute('aria-labelledby', selector.trigger.id);
+                selector.trigger.setAttribute('aria-expanded', 'true');
+                composerMenu.hidden = false;
+                refreshComposerMenu(kind);
+                (composerMenu.querySelector('[aria-selected="true"]') || composerMenu.querySelector('[role="option"]'))?.focus();
             }
 
-            function closeInlinePreferences() {
-                for (const { menu, trigger } of Object.values(inlinePreferences)) {
-                    menu.hidden = true;
-                    trigger.setAttribute('aria-expanded', 'false');
-                }
+            function registerComposerSelector(kind, trigger, label, choices, value, choose) {
+                composerSelectors[kind] = { trigger, label, choices, value, choose };
+                trigger.addEventListener('click', () => toggleComposerMenu(kind));
             }
 
-            for (const { menu, trigger } of Object.values(inlinePreferences)) {
-                trigger.addEventListener('click', () => {
-                    const shouldOpen = menu.hidden;
-                    closeInlinePreferences();
-                    setModeMenuOpen(false);
-                    setModelMenuOpen(false);
-                    chatOptions.open = false;
-                    menu.hidden = !shouldOpen;
-                    trigger.setAttribute('aria-expanded', String(shouldOpen));
-                    if (shouldOpen) {
-                        positionComposerPopover(menu, trigger, 'start');
-                        focusSelectedChoice(menu);
-                    }
-                });
-            }
-
-            function renderPreferenceMenus(kind, options, choose) {
-                renderChoiceMenu(kind === 'runtime' ? chatRuntimeMenu : chatAutonomyMenu, options, choose);
-                renderChoiceMenu(inlinePreferences[kind].menu, options, choose);
-            }
-
-            function renderChoiceMenu(menu, options, choose) {
+            function renderChoiceMenu(menu, options, choose, selectedValue) {
                 menu.replaceChildren();
                 for (const choice of options) {
                     const button = document.createElement('button');
@@ -2487,6 +2351,7 @@ export function renderChatInputScript(): string {
                     button.className = 'chat-model-menu__option chat-choice-menu__option';
                     button.dataset.choiceValue = choice.value;
                     button.setAttribute('role', 'option');
+                    button.setAttribute('aria-selected', String(choice.value === selectedValue));
                     const icon = document.createElement('span');
                     icon.className = 'codicon ' + choice.icon;
                     const copy = document.createElement('span');
@@ -2503,10 +2368,7 @@ export function renderChatInputScript(): string {
                     button.append(icon, copy, check);
                     button.addEventListener('click', () => {
                         choose(choice.value);
-                        closeInlinePreferences();
-                        setModeMenuOpen(false);
-                        chatOptions.open = false;
-                        showOptionsPage();
+                        closeComposerMenu();
                         textarea.focus();
                     });
                     menu.append(button);
@@ -2514,12 +2376,18 @@ export function renderChatInputScript(): string {
             }
 
             function renderComposerChoiceMenus() {
-                renderChoiceMenu(chatModeMenu, [
+                registerComposerSelector('model', chatModelTrigger, 'Modelo da conversa', () => modelChoices, () => selectedChatModel, (value) => {
+                    selectedChatModel = value;
+                    selectedModelsByMode[chatMode] = value;
+                    vscode.setState({ ...(vscode.getState() || {}), selectedChatModel, selectedModelsByMode });
+                    renderChatModels(configuredChatModels);
+                });
+                registerComposerSelector('mode', chatModeToggle, 'Modo da conversa', () => [
                     { value: 'auto', label: 'Auto', icon: 'codicon-wand', description: 'A Nav escolhe como atender ao pedido.' },
                     { value: 'chat', label: 'Chat', icon: 'codicon-comment-discussion', description: 'Conversar e esclarecer dúvidas.' },
                     { value: 'agent', label: 'Agent', icon: 'codicon-tools', description: 'Executar tarefas no projeto.' },
                     { value: 'shadow', label: 'Shadow', icon: 'codicon-open-preview', description: 'Código comentado, sem alterar arquivos.' }
-                ], (value) => {
+                ], () => chatMode, (value) => {
                     selectedModelsByMode[chatMode] = selectedChatModel;
                     chatMode = value;
                     selectedChatModel = selectedModelsByMode[chatMode] || '';
@@ -2527,11 +2395,11 @@ export function renderChatInputScript(): string {
                     renderChatModels(configuredChatModels);
                     vscode.setState({ ...(vscode.getState() || {}), chatMode, selectedChatModel, selectedModelsByMode });
                 });
-                renderPreferenceMenus('runtime', [
+                registerComposerSelector('runtime', chatRuntimeToggle, 'Onde executar', () => [
                     { value: 'any', label: 'Todos', icon: 'codicon-layers', description: 'Usar os modelos locais ou da nuvem disponíveis.' },
                     { value: 'cloud', label: 'Nuvem', icon: 'codicon-cloud', description: 'Usar apenas os modelos da nuvem.' },
                     { value: 'local', label: 'Local', icon: 'codicon-device-desktop', description: 'Usar apenas os modelos locais.' }
-                ], (value) => {
+                ], () => runtimePreference, (value) => {
                     if (runtimePreference === value) {
                         return;
                     }
@@ -2542,11 +2410,11 @@ export function renderChatInputScript(): string {
                     renderChatModels(configuredChatModels);
                     vscode.setState({ ...(vscode.getState() || {}), runtimePreference, selectedChatModel, selectedModelsByMode });
                 });
-                renderPreferenceMenus('autonomy', [
+                registerComposerSelector('autonomy', chatAutonomyToggle, 'Permissões', () => [
                     { value: 'ask', label: 'Pedir aprovação', icon: 'codicon-shield', description: 'Pedir antes de editar arquivos ou executar comandos fora da lista permitida.' },
                     { value: 'autoEdit', label: 'Editar automaticamente', icon: 'codicon-edit', description: 'Edições seguras automáticas; comandos e ações destrutivas seguem a política de aprovação.' },
                     { value: 'planOnly', label: 'Somente planejar', icon: 'codicon-list-ordered', description: 'Planejar sem editar arquivos nem executar comandos.' }
-                ], (value) => {
+                ], () => autonomyPreset, (value) => {
                     autonomyPreset = value;
                     hasPersistedAutonomyPreset = true;
                     renderAutonomyPreset();
@@ -2554,72 +2422,10 @@ export function renderChatInputScript(): string {
                 });
             }
 
-            chatModeToggle.addEventListener('click', () => setModeMenuOpen(chatModeMenu.hidden));
-            chatRuntimeToggle.addEventListener('click', () => showOptionsPage('runtime'));
-            chatAutonomyToggle.addEventListener('click', () => showOptionsPage('autonomy'));
-            chatOptionsBack.addEventListener('click', () => {
-                const trigger = optionsPage === 'runtime' ? chatRuntimeToggle : chatAutonomyToggle;
-                showOptionsPage();
-                trigger.focus();
-            });
-
-            chatModelTrigger.addEventListener('click', () => {
-                chatOptions.open = false;
-                setModelMenuOpen(chatModelMenu.hidden);
-
-                if (!chatModelMenu.hidden) {
-                    chatModelMenu.querySelector('[aria-selected="true"]')?.focus();
-                }
-            });
-
-            chatModelMenu.addEventListener('click', (event) => {
-                const option = event.target instanceof Element
-                    ? event.target.closest('[data-model-value]')
-                    : undefined;
-
-                if (!option) {
-                    return;
-                }
-
-                selectedChatModel = option.dataset.modelValue || '';
-                selectedModelsByMode[chatMode] = selectedChatModel;
-                vscode.setState({
-                    ...(vscode.getState() || {}),
-                    selectedChatModel,
-                    selectedModelsByMode
-                });
-                chatModelLabel.textContent = option.querySelector(
-                    '.chat-model-menu__label'
-                )?.textContent || 'Auto';
-                chatModelTrigger.title = 'Escolher modelo: ' + chatModelLabel.textContent;
-                chatModelTrigger.setAttribute('aria-label', chatModelTrigger.title);
-
-                for (const item of chatModelMenu.querySelectorAll('[role="option"]')) {
-                    item.setAttribute(
-                        'aria-selected',
-                        String(item === option)
-                    );
-                }
-
-                setModelMenuOpen(false);
-                textarea.focus();
-            });
-
             document.addEventListener('click', (event) => {
-                for (const { menu, trigger } of Object.values(inlinePreferences)) {
-                    if (!trigger.contains(event.target) && !menu.contains(event.target)) {
-                        menu.hidden = true;
-                        trigger.setAttribute('aria-expanded', 'false');
-                    }
-                }
-                if (!chatModeToggle.contains(event.target) && !chatModeMenu.contains(event.target)) {
-                    setModeMenuOpen(false);
-                }
-                if (!chatOptions.contains(event.target)) {
-                    chatOptions.open = false;
-                }
-                if (!chatModelPicker.contains(event.target)) {
-                    setModelMenuOpen(false);
+                if (openComposerKind && !composerMenu.contains(event.target) &&
+                    !composerSelectors[openComposerKind].trigger.contains(event.target)) {
+                    closeComposerMenu();
                 }
 
                 if (
@@ -2644,27 +2450,7 @@ export function renderChatInputScript(): string {
                     }
                 }
                 if (event.key === 'Escape') {
-                    const inline = Object.values(inlinePreferences).find(({ menu }) => !menu.hidden);
-                    if (inline) {
-                        closeInlinePreferences();
-                        inline.trigger.focus();
-                    }
-                    if (!chatModeMenu.hidden) {
-                        setModeMenuOpen(false);
-                        chatModeToggle.focus();
-                    } else if (!chatModelMenu.hidden) {
-                        setModelMenuOpen(false);
-                        chatModelTrigger.focus();
-                    } else if (chatOptions.open) {
-                        if (optionsPage) {
-                            const trigger = optionsPage === 'runtime' ? chatRuntimeToggle : chatAutonomyToggle;
-                            showOptionsPage();
-                            trigger.focus();
-                        } else {
-                            chatOptions.open = false;
-                            chatOptionsTrigger.focus();
-                        }
-                    }
+                    closeComposerMenu(true);
                     closeSettingsSelects();
                 }
             });
@@ -2673,18 +2459,8 @@ export function renderChatInputScript(): string {
                 vscode.postMessage({ type: 'pickWorkspaceItems' });
             });
 
-            chatOptions.addEventListener('toggle', () => {
-                if (chatOptions.open) {
-                    closeInlinePreferences();
-                    setModelMenuOpen(false);
-                    setModeMenuOpen(false);
-                    showOptionsPage();
-                    positionComposerPopover(chatOptionsPanel, chatOptionsTrigger, 'end');
-                }
-            });
-
             navBrainIndexButton.addEventListener('click', () => {
-                chatOptions.open = false;
+                closeComposerMenu();
                 statusElement.hidden = false;
                 statusElement.textContent = 'Reindexing NavBrain...';
                 vscode.postMessage({
@@ -2694,7 +2470,7 @@ export function renderChatInputScript(): string {
             });
 
             navBrainEmbeddingsButton.addEventListener('click', () => {
-                chatOptions.open = false;
+                closeComposerMenu();
                 statusElement.hidden = false;
                 statusElement.textContent = 'Building NavBrain embeddings...';
                 vscode.postMessage({
@@ -3043,6 +2819,7 @@ export function renderChatInputScript(): string {
             updateEmptyState();
             renderAttachments();
             renderComposerChoiceMenus();
+            renderChatModels(configuredChatModels);
             renderChatMode();
             renderRuntimePreference();
             renderAutonomyPreset();

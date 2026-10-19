@@ -502,10 +502,12 @@ suite("Context condenser text", () => {
     assert.match(html, /id="navbrain-index-button"/);
     assert.match(html, /id="navbrain-embeddings-button"/);
     assert.match(html, /id="chat-mode-toggle"/);
-    assert.match(html, /data-mode="auto"/);
-    assert.match(html, /id="chat-mode-label">Auto</);
+    assert.match(html, /id="chat-mode-label"[^>]*>Auto</);
     assert.match(html, /id="chat-model-trigger"/);
-    assert.match(html, /id="chat-model-menu"/);
+    assert.strictEqual((html.match(/role="listbox"/g) || []).length, 1);
+    assert.strictEqual((html.match(/aria-controls="chat-composer-menu"/g) || []).length, 4);
+    assert.doesNotMatch(html, /chat-options|codicon-ellipsis/);
+    assert.match(html, /chat-input__actions[\s\S]*navbrain-index-button[\s\S]*navbrain-embeddings-button[\s\S]*send-message-button/);
   });
 
   test("renders agent plan activity support", () => {
@@ -543,7 +545,7 @@ suite("Context condenser text", () => {
     assert.match(styles, /chat-approval__meta/);
     assert.match(styles, /chat-approval__diff-truncated/);
     assert.match(styles, /@media \(max-width: 340px\)/);
-    assert.match(styles, /chat-input__model-current/);
+    assert.match(styles, /chat-input__select-label/);
   });
 
   test("routes to the exact explicitly selected response model", () => {
