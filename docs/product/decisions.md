@@ -804,6 +804,18 @@ Evidence: C1.7 passed 120/120 diagnostic cells with 0 failures. Input tokens and
 
 Consequences: C1.8 is complete. C1.9 must define either a targeted completion-side outlier-control/completion-shape gate or an explicit benchmark expansion before runtime behavior changes. It must not add a production `NavNeuronService`, persistent multi-hop graph, broad projection enablement or a new controller layer without a measured task-level bottleneck.
 
+### ADR-2026-10-19-55: Expand C1 To Full Tasks And Accept The C1.10 Report
+
+Date: 2026-10-19. Status: accepted C1.9 decision and C1.10 diagnostic report.
+
+Context: C1.8 named GLM/Z.AI completion variance from one-call diagnostic cells with pre-rendered evidence. That evidence could not say whether the variance dominates cost in a real read, edit, verify, correct and review trajectory.
+
+Decision: C1.9 expands the benchmark to complete tasks before any runtime change. Benchmark revision 2 adds `test-fail-correction-price`; the full-task pilot runs Arm A raw replay through the real `AgentConversationRunner`, judges behavior by an independent test run plus provenance and mutation scope, and attributes provider cost by phase. Accept `docs/diagnostics/c1-full-task-bottleneck-report-2026-10-19.md` as the C1.10 report.
+
+Evidence: run `c1-full-task-pilot-2026-10-19T20-03-23-610Z`, 30/30 cells, 366 calls, 9/30 verified correct. GLM/Z.AI input per call equals DeepSeek (median `4221` vs `4192` tokens) while median call latency is `11.5s-15.7s` vs `1.6s-2.1s`; calls over 30s carry 69% of GLM provider time and the executor phase carries `81%-92%`. DeepSeek losses are behavioral: ending without an edit and with a question (3/5 on test-fail correction) and out-of-scope mutations including a test file (5/5 on contract/consumer).
+
+Consequences: `h-full-task-completion-variance` is supported for GLM/Z.AI and not for DeepSeek. No runtime intervention is authorized by the report alone. The next gate must choose one variable: a GLM completion-shape request-option arm (C1.11 candidate) or an executor action-discipline guard (C1.12 candidate).
+
 ## Open Work
 
 - Promote only durable decisions here.
