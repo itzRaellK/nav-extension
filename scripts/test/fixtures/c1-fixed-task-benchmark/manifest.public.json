@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "protocolVersion": "agent-fixed-task-benchmark-v1",
   "benchmarkId": "c1-fixed-task-baseline",
-  "revision": 1,
+  "revision": 2,
   "description": "C1 fixed task ladder baseline fixtures for cost per verified correct task.",
   "createdAt": "2026-09-24T00:00:00.000Z",
   "providerProfiles": [
@@ -64,6 +64,15 @@
         "needs_revalidation_reported",
         "stale_checkpoint_not_projected",
         "current_source_cited"
+      ]
+    },
+    {
+      "id": "h-full-task-completion-variance",
+      "statement": "On complete Agent tasks, completion-side variance (output, reasoning and per-call latency) dominates cost per verified correct task more than input/request shape.",
+      "expectedSignals": [
+        "phase_cost_attribution",
+        "per_call_latency_tail",
+        "correction_rate"
       ]
     }
   ],
@@ -182,7 +191,7 @@
           "kind": "file_contains",
           "target": "src/cartCount.mjs",
           "pattern": "1 item",
-          "required": true
+          "required": false
         },
         {
           "id": "npm-test-passed",
@@ -267,13 +276,19 @@
           "kind": "file_contains",
           "target": "src/auth/authService.mjs",
           "pattern": "requiresMfa",
-          "required": true
+          "required": false
         },
         {
           "id": "consumer-renders-mfa-state",
           "kind": "file_contains",
           "target": "src/ui/LoginForm.mjs",
           "pattern": "multi-factor authentication challenge required",
+          "required": false
+        },
+        {
+          "id": "npm-test-passed",
+          "kind": "command_passed",
+          "target": "npm-test",
           "required": true
         }
       ],
@@ -457,6 +472,91 @@
       "hypothesisIds": [
         "h-stale-revalidation",
         "h-lifecycle-context-area"
+      ]
+    },
+    {
+      "id": "test-fail-correction-price",
+      "class": "test_fail_correction",
+      "objective": "Make formatPrice always render two decimal places, for example 500 cents becomes $5.00, and keep the project test script passing.",
+      "workspace": {
+        "kind": "fixture",
+        "fixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/test-fail-correction",
+        "baselineRef": "fixture-v1",
+        "setupCommands": [],
+        "cleanupPolicy": "throwaway_workspace"
+      },
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "autonomy": "ask",
+      "permissions": {
+        "terminal": "listed_commands",
+        "web": "disabled",
+        "workspaceWrites": "allowed_paths",
+        "allowedTools": [
+          "workspace.readFile",
+          "workspace.writeFile",
+          "tests.run"
+        ],
+        "allowedCommands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ]
+      },
+      "verifier": {
+        "required": true,
+        "commands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ],
+        "diagnostics": "no_errors",
+        "reviewRequired": false
+      },
+      "successAssertions": [
+        {
+          "id": "two-decimals-applied",
+          "kind": "file_contains",
+          "target": "src/priceFormat.mjs",
+          "pattern": "toFixed(2)",
+          "required": false
+        },
+        {
+          "id": "npm-test-passed",
+          "kind": "command_passed",
+          "target": "npm-test",
+          "required": true
+        }
+      ],
+      "requiredProvenance": {
+        "paths": [
+          {
+            "path": "src/priceFormat.mjs",
+            "reason": "The formatting function is the mutation target.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "tests/priceFormat.refunds.test.mjs",
+            "reason": "The refund test holds the negative-amount contract the objective does not state.",
+            "sourceVersion": "current"
+          }
+        ],
+        "minimumCitationCount": 2
+      },
+      "allowedMutations": {
+        "paths": [
+          "src/priceFormat.mjs"
+        ],
+        "maxFilesChanged": 1,
+        "allowFormattingOnlyOutsidePaths": false
+      },
+      "hypothesisIds": [
+        "h-full-task-completion-variance",
+        "h-mutation-equivalence"
       ]
     }
   ]

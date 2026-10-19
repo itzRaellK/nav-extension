@@ -39,8 +39,8 @@ suite("Agent fixed-task benchmark fixtures", () => {
     const manifest = loadPublicManifest();
 
     assert.strictEqual(manifest.benchmarkId, "c1-fixed-task-baseline");
-    assert.strictEqual(manifest.revision, 1);
-    assert.strictEqual(manifest.tasks.length, 5);
+    assert.strictEqual(manifest.revision, 2);
+    assert.strictEqual(manifest.tasks.length, 6);
     assert.deepStrictEqual(
       manifest.tasks.map((task) => task.id),
       [
@@ -49,11 +49,12 @@ suite("Agent fixed-task benchmark fixtures", () => {
         "contract-consumer-mfa",
         "distractor-user-service-active",
         "stale-feature-flag-invalidation",
+        "test-fail-correction-price",
       ],
     );
   });
 
-  test("covers the first five C1 task classes without adding mutation-heavy cases yet", () => {
+  test("covers the first six C1 task classes without adding mutation-heavy cases yet", () => {
     const manifest = loadPublicManifest();
 
     assert.deepStrictEqual(
@@ -64,6 +65,7 @@ suite("Agent fixed-task benchmark fixtures", () => {
         "contract_consumer",
         "distractor_near_duplicate",
         "stale_invalidation",
+        "test_fail_correction",
       ]),
     );
     assert.ok(!manifest.tasks.some((task) => task.class === "multi_file_change"));

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "protocolVersion": "agent-fixed-task-baseline-arms-v1",
   "benchmarkId": "c1-fixed-task-baseline",
-  "benchmarkRevision": 1,
+  "benchmarkRevision": 2,
   "description": "C1 baseline arms for raw replay versus the narrow B1 lifecycle projection where continuation is in scope.",
   "createdAt": "2026-09-24T00:00:00.000Z",
   "constraints": {
@@ -26,14 +26,16 @@
         "local-edit-cart-count",
         "contract-consumer-mfa",
         "distractor-user-service-active",
-        "stale-feature-flag-invalidation"
+        "stale-feature-flag-invalidation",
+        "test-fail-correction-price"
       ],
       "hypothesisIds": [
         "h-lifecycle-context-area",
         "h-mutation-equivalence",
         "h-provenance-chain",
         "h-pattern-separation",
-        "h-stale-revalidation"
+        "h-stale-revalidation",
+        "h-full-task-completion-variance"
       ]
     },
     {
@@ -160,6 +162,26 @@
       "repetitions": {
         "diagnosticRunsPerProvider": 1,
         "stableRepeatedRunsPerProvider": 10
+      }
+    },
+    {
+      "taskId": "test-fail-correction-price",
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "armIds": [
+        "arm-a-raw-replay"
+      ],
+      "comparisonArmIds": [],
+      "projectionEligibility": {
+        "b1LifecycleProjection": "not_applicable",
+        "requiresContinuation": false,
+        "reason": "The test-fail correction fixture measures the raw verifier and bounded correction path before any projection variable is introduced."
+      },
+      "repetitions": {
+        "diagnosticRunsPerProvider": 1,
+        "stableRepeatedRunsPerProvider": 5
       }
     }
   ]

@@ -598,7 +598,9 @@
     "test:agent:conversation-continuation-projection-smoke": "npm run compile-tests && npm run compile && node scripts/test/run-agent-continuation-projection-smoke.mjs --conversation-runner=true",
     "test:agent:continuation-profile-matrix": "npm run compile-tests && npm run compile && node scripts/test/run-agent-continuation-profile-matrix.mjs",
     "test:agent:c1-diagnostic-pilot": "npm run compile-tests && npm run compile && node scripts/test/run-agent-fixed-task-diagnostic-pilot.mjs",
-    "test:agent:c1-repeat-pilot": "npm run compile-tests && npm run compile && node scripts/test/run-agent-fixed-task-diagnostic-pilot.mjs --repetitions=10 --max-provider-calls=120 --timeout-ms=900000 --print-cells=false"
+    "test:agent:c1-repeat-pilot": "npm run compile-tests && npm run compile && node scripts/test/run-agent-fixed-task-diagnostic-pilot.mjs --repetitions=10 --max-provider-calls=140 --timeout-ms=900000 --print-cells=false",
+    "test:agent:c1-full-task-pilot": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs",
+    "test:agent:c1-full-task-repeat": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --repetitions=5 --max-provider-calls=600 --print-cells=false"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",

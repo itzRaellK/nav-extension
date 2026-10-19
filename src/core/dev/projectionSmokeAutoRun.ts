@@ -1,12 +1,18 @@
+import { execFile } from "child_process";
 import { createHash } from "crypto";
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as vscode from "vscode";
 
-import { AgentConversationRunner } from "../agent/agentConversationRunner";
+import {
+  AgentConversationRunFailedError,
+  AgentConversationRunner,
+  AgentConversationRunResult,
+} from "../agent/agentConversationRunner";
 import { AgentRuntime } from "../agent/agentRuntime";
 import { AgentToolRegistry } from "../agent/agentToolRegistry";
 import {
+  AgentAutonomyPreset,
   AgentRunResult,
   AgentRuntimeContextProjection,
   AgentTool,
@@ -20,6 +26,21 @@ import {
 } from "../agent/agentTaskController";
 import { buildAgentDecisionMessages } from "../agent/jsonAgentTurnDriver";
 import { createAgentTurnDriver } from "../agent/nativeAgentTurnDriver";
+import { createDiagnosticsTools } from "../agent/tools/diagnosticsTools";
+import { createGitTools } from "../agent/tools/gitTools";
+import { createTestTools } from "../agent/tools/testTools";
+import { createWorkspaceReadTools } from "../agent/tools/workspaceReadTools";
+import { createWorkspaceWriteTools } from "../agent/tools/workspaceWriteTools";
+import {
+  C1FullTaskCallSample,
+  C1FullTaskChecks,
+  C1FullTaskPhase,
+  C1FullTaskScore,
+  evaluateC1FullTaskOutcome,
+  normalizeC1WorkspacePath,
+  summarizeC1Calls,
+  summarizeC1FullTaskCells,
+} from "./c1FullTaskScoring";
 import { ConversationPerformanceTrace } from "../performance/conversationPerformance";
 import { ModelProfile } from "../modelRegistry";
 import { ModelLatencyPreference } from "../modelRequestPolicy";
@@ -48,8 +69,11 @@ interface ProjectionSmokeConfig {
     | "runtime-projection"
     | "continuation-projection"
     | "conversation-continuation-projection"
-    | "c1-fixed-task-diagnostic-pilot";
+    | "c1-fixed-task-diagnostic-pilot"
+    | "c1-full-task-pilot";
   runId?: string;
+  tasks?: string;
+  cellTimeoutMs?: number;
   targets?: string;
   maxProviderCalls?: number;
   timeoutMs?: number;
@@ -257,6 +281,7 @@ interface C1TaskManifest {
   id: string;
   class: string;
   objective: string;
+  autonomy?: AgentAutonomyPreset;
   workspace: {
     fixturePath?: string;
   };
@@ -386,7 +411,14 @@ async function runFromWorkspace(
 
   const checkedAt = new Date().toISOString();
   try {
-    const report = config.mode === "c1-fixed-task-diagnostic-pilot"
+    const report = config.mode === "c1-full-task-pilot"
+      ? await runC1FullTaskPilot(
+        context.extensionPath,
+        secretStorage,
+        config,
+        checkedAt,
+      )
+      : config.mode === "c1-fixed-task-diagnostic-pilot"
       ? await runC1FixedTaskDiagnosticPilot(
         context.extensionPath,
         secretStorage,
@@ -1043,6 +1075,570 @@ function c1Median(sortedValues: number[]): number {
   return sortedValues.length % 2
     ? sortedValues[middle]
     : Number(((sortedValues[middle - 1] + sortedValues[middle]) / 2).toFixed(3));
+}
+
+async function runC1FullTaskPilot(
+  extensionPath: string,
+  secretStorage: SecretStorage,
+  config: ProjectionSmokeConfig,
+  checkedAt: string,
+): Promise<Record<string, unknown>> {
+  const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!workspaceRoot) {
+    throw new Error("C1 full-task pilot requires an open workspace folder.");
+  }
+  const fixtureRoot = path.join(
+    extensionPath,
+    "scripts",
+    "test",
+    "fixtures",
+    "c1-fixed-task-benchmark",
+  );
+  const benchmarkManifest = JSON.parse(
+    await fs.readFile(path.join(fixtureRoot, "manifest.public.json"), "utf8"),
+  ) as C1BenchmarkManifest;
+  const baselineArms = JSON.parse(
+    await fs.readFile(
+      path.join(fixtureRoot, "baseline-arms.public.json"),
+      "utf8",
+    ),
+  ) as C1BaselineArmsManifest;
+  const taskIds = new Set(
+    (config.tasks ?? C1_FULL_TASK_DEFAULT_TASK_IDS.join(","))
+      .split(",")
+      .map((taskId) => taskId.trim())
+      .filter(Boolean),
+  );
+  const cells = expandC1PilotCells(
+    benchmarkManifest,
+    baselineArms,
+    parseTargets(
+      config.targets ?? "deepseek:deepseek-v4-flash,zai:glm-5.3-flash",
+    ),
+  ).filter((cell) =>
+    taskIds.has(cell.task.id) &&
+    cell.arm.branch.kind === "baseline_raw"
+  );
+  const unknownTaskIds = Array.from(taskIds).filter((taskId) =>
+    !cells.some((cell) => cell.task.id === taskId)
+  );
+  if (unknownTaskIds.length || !cells.length) {
+    throw new Error(
+      `C1 full-task pilot has no runnable raw cells for: ${unknownTaskIds.join(", ") || "all tasks"}.`,
+    );
+  }
+  const repetitions = normalizePositiveInteger(config.repetitions, 1);
+  const maxProviderCalls = normalizePositiveInteger(
+    config.maxProviderCalls,
+    cells.length * repetitions * 20,
+  );
+  const cellTimeoutMs = normalizePositiveInteger(config.cellTimeoutMs, 600_000);
+  const callBudget = { used: 0, max: maxProviderCalls, exceeded: false };
+
+  await initializeC1FullTaskRepository(workspaceRoot);
+  const reports: C1FullTaskCellReport[] = [];
+  for (let repetition = 1; repetition <= repetitions; repetition += 1) {
+    for (const cell of cells) {
+      const profile = constrainC1FullTaskProfile(
+        await resolveProfile(
+          secretStorage,
+          cell.target.provider,
+          cell.target.model,
+          Boolean(config.allowUnavailableProfile),
+        ),
+        config,
+      );
+      reports.push(await runC1FullTaskCell(secretStorage, {
+        workspaceRoot,
+        fixtureDirectory: path.resolve(
+          extensionPath,
+          cell.task.workspace.fixturePath ?? "",
+        ),
+        profile,
+        cell,
+        repetition,
+        callBudget,
+        cellTimeoutMs,
+      }));
+      if (callBudget.exceeded) {
+        break;
+      }
+    }
+    if (callBudget.exceeded) {
+      break;
+    }
+  }
+
+  const infrastructureFailures = reports.filter((cell) =>
+    cell.infrastructureError
+  ).length;
+  return {
+    event: "agent-c1-full-task-pilot",
+    status: callBudget.exceeded || infrastructureFailures
+      ? "failed"
+      : "passed",
+    checkedAt,
+    benchmarkId: benchmarkManifest.benchmarkId,
+    benchmarkRevision: benchmarkManifest.revision,
+    protocol: "agent-c1-full-task-pilot-v1",
+    hypothesisId: "h-full-task-completion-variance",
+    repetitions,
+    taskIds: Array.from(taskIds),
+    providerCalls: callBudget.used,
+    maxProviderCalls,
+    callCapExceeded: callBudget.exceeded,
+    cellTimeoutMs,
+    cellCount: reports.length,
+    plannedCellCount: cells.length * repetitions,
+    verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
+      .length,
+    infrastructureFailures,
+    totals: summarizeC1Calls(reports.flatMap((cell) => cell.calls)),
+    groups: summarizeC1FullTaskCells(reports),
+    cells: reports,
+  };
+}
+
+interface C1FullTaskCellReport {
+  repetition: number;
+  taskId: string;
+  taskClass: string;
+  providerProfileId: string;
+  requestedProvider: string;
+  provider: string;
+  model: string;
+  armId: string;
+  runStatus: string;
+  verificationStatus?: string;
+  reviewStatus?: string;
+  correctionTriggered: boolean;
+  approvals: number;
+  elapsedMs: number;
+  runtimeMetrics?: {
+    modelDecisions: number;
+    toolCalls: number;
+    failedToolCalls: number;
+    repeatedToolLoopStops: number;
+    repeatedToolRecoveries: number;
+    budgetExhaustions: number;
+    providerRetryCount?: number;
+  };
+  toolCalls: Record<string, number>;
+  finalResponse?: {
+    chars: number;
+    contentHash: string;
+    hasCodeFence: boolean;
+    endsWithQuestion: boolean;
+  };
+  readPaths: string[];
+  changedPaths: string[];
+  independentTest?: {
+    passed: boolean;
+    exitCode: number | null;
+    durationMs: number;
+  };
+  checks: C1FullTaskChecks;
+  score: C1FullTaskScore;
+  calls: C1FullTaskCallSample[];
+  failure?: {
+    source?: string;
+    providerCategory?: string;
+    errorName?: string;
+  };
+  infrastructureError?: Record<string, unknown>;
+}
+
+const C1_FULL_TASK_DEFAULT_TASK_IDS = [
+  "local-edit-cart-count",
+  "contract-consumer-mfa",
+  "test-fail-correction-price",
+];
+const C1_FULL_TASK_READ_TOOLS = new Set([
+  "workspace.readFile",
+  "workspace.readRange",
+]);
+
+async function runC1FullTaskCell(
+  secretStorage: SecretStorage,
+  options: {
+    workspaceRoot: string;
+    fixtureDirectory: string;
+    profile: ModelProfile;
+    cell: C1PilotCell;
+    repetition: number;
+    callBudget: { used: number; max: number; exceeded: boolean };
+    cellTimeoutMs: number;
+  },
+): Promise<C1FullTaskCellReport> {
+  const { cell } = options;
+  await resetC1FullTaskWorkspace(options.workspaceRoot, options.fixtureDirectory);
+
+  const collector = new AIProviderTelemetryCollector();
+  const baseProvider = await createSmokeProvider(secretStorage, options.profile);
+  const phase: { current: C1FullTaskPhase } = { current: "executor" };
+  const phased = (role: () => C1FullTaskPhase): AIProvider => ({
+    capabilities: baseProvider.capabilities,
+    supportsNativeTools: baseProvider.supportsNativeTools,
+    chat: async (request) => {
+      if (options.callBudget.used >= options.callBudget.max) {
+        options.callBudget.exceeded = true;
+        throw new Error("C1 full-task pilot provider call cap exceeded.");
+      }
+      options.callBudget.used += 1;
+      return createInstrumentedAIProvider(baseProvider, collector, role())
+        .chat(request);
+    },
+  });
+  const runId = [
+    "c1-full",
+    options.repetition,
+    cell.task.id,
+    cell.providerProfile.id,
+  ].join("-");
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.cellTimeoutMs);
+  const toolLog: Array<{ name: string; path?: string; failed: boolean }> = [];
+  let approvals = 0;
+  let correctionTriggered = false;
+  let runnerResult: AgentConversationRunResult | undefined;
+  let failedResult: AgentRunResult | undefined;
+  let infrastructureError: Record<string, unknown> | undefined;
+  let errorName: string | undefined;
+  const startedAt = Date.now();
+
+  try {
+    runnerResult = await new AgentConversationRunner().run({
+      runId,
+      goal: cell.task.objective,
+      provider: phased(() => phase.current),
+      plannerProvider: phased(() => "planner"),
+      reviewerProvider: phased(() => "reviewer"),
+      tools: new AgentToolRegistry([
+        ...createWorkspaceReadTools(),
+        ...createWorkspaceWriteTools(),
+        ...createGitTools(),
+        ...createDiagnosticsTools(),
+        ...createTestTools(),
+      ].map((tool) => recordC1ToolCalls(tool, toolLog))),
+      recentMessages: [{ role: "user", content: cell.task.objective }],
+      autonomy: cell.task.autonomy ?? "ask",
+      signal: controller.signal,
+      performanceTrace: new ConversationPerformanceTrace(runId),
+      promptBudget: {
+        contextWindow: options.profile.contextWindow,
+        maxOutputTokens: options.profile.maxTokens,
+      },
+      subtaskBudget: options.profile.agentSubtaskBudget,
+      verifierPolicy: {
+        includeGitDiff: true,
+        includeDiagnostics: true,
+        includePreview: false,
+        includeTests: true,
+        packagePath: "package.json",
+        testScript: "test",
+      },
+      onActivity: () => undefined,
+      startActivity: async (_kind, label) => {
+        if (/Corrigindo falhas de valida/i.test(label)) {
+          correctionTriggered = true;
+          phase.current = "correction";
+        }
+      },
+      finishActivity: async () => undefined,
+      requestApproval: async () => {
+        approvals += 1;
+        return "approved";
+      },
+    });
+  } catch (error) {
+    if (error instanceof AgentConversationRunFailedError) {
+      failedResult = error.result;
+    } else if (controller.signal.aborted) {
+      errorName = "cell_timeout";
+    } else if (options.callBudget.exceeded) {
+      errorName = "call_cap_exceeded";
+    } else {
+      errorName = (error as Error)?.name ?? "Error";
+      infrastructureError = sanitizeError(error);
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+  const elapsedMs = Date.now() - startedAt;
+
+  const result = runnerResult?.result ?? failedResult;
+  const runStatus = runnerResult?.status ??
+    failedResult?.status ??
+    (errorName === "cell_timeout" ? "timeout" : "error");
+  const readPaths = collectC1ReadPaths(runnerResult, toolLog);
+  const changedPaths = await listC1ChangedPaths(options.workspaceRoot);
+  const independentTest = cell.task.successAssertions.some((assertion) =>
+    assertion.kind === "command_passed"
+  )
+    ? await runC1IndependentTest(options.workspaceRoot)
+    : undefined;
+  const fileContents: Record<string, string | undefined> = {};
+  for (const target of new Set([
+    ...cell.task.successAssertions
+      .filter((assertion) => assertion.kind.startsWith("file_"))
+      .map((assertion) => assertion.target)
+      .filter((target): target is string => Boolean(target)),
+    ...cell.task.allowedMutations.paths,
+  ])) {
+    fileContents[normalizeC1WorkspacePath(target)] = await fs.readFile(
+      path.join(options.workspaceRoot, target),
+      "utf8",
+    ).catch(() => undefined);
+  }
+  const { checks, score } = evaluateC1FullTaskOutcome(cell.task, {
+    runStatus,
+    verificationStatus: runnerResult?.verification?.status,
+    independentTest,
+    fileContents,
+    changedPaths,
+    readPaths,
+  });
+  const metrics = runnerResult?.metrics ?? result?.metrics;
+
+  return {
+    repetition: options.repetition,
+    taskId: cell.task.id,
+    taskClass: cell.task.class,
+    providerProfileId: cell.providerProfile.id,
+    requestedProvider: cell.target.requestedProvider,
+    provider: cell.target.provider,
+    model: cell.target.model,
+    armId: cell.arm.id,
+    runStatus,
+    verificationStatus: runnerResult?.verification?.status,
+    reviewStatus: runnerResult?.review?.status,
+    correctionTriggered,
+    approvals,
+    elapsedMs,
+    runtimeMetrics: metrics
+      ? {
+        modelDecisions: metrics.modelDecisions,
+        toolCalls: metrics.toolCalls,
+        failedToolCalls: metrics.failedToolCalls,
+        repeatedToolLoopStops: metrics.repeatedToolLoopStops,
+        repeatedToolRecoveries: metrics.repeatedToolRecoveries,
+        budgetExhaustions: metrics.budgetExhaustions,
+        providerRetryCount: metrics.providerRetryCount,
+      }
+      : undefined,
+    toolCalls: countC1ToolCalls(toolLog),
+    finalResponse: runnerResult
+      ? describeC1FinalResponse(runnerResult.result.content)
+      : undefined,
+    readPaths,
+    changedPaths,
+    independentTest,
+    checks,
+    score,
+    calls: collector.snapshot().calls.map((call) => ({
+      phase: call.role as C1FullTaskPhase,
+      status: call.status,
+      durationMs: call.durationMs,
+      requestChars: call.requestChars,
+      inputTokens: call.usage?.inputTokens,
+      outputTokens: call.usage?.outputTokens,
+      reasoningTokens: call.usage?.reasoningTokens,
+      failureCategory: call.failureCategory,
+    })),
+    failure: result?.failure || errorName
+      ? {
+        source: result?.failure?.source,
+        providerCategory: result?.failure?.providerCategory,
+        errorName,
+      }
+      : undefined,
+    infrastructureError,
+  };
+}
+
+function constrainC1FullTaskProfile(
+  profile: ModelProfile,
+  config: ProjectionSmokeConfig,
+): ModelProfile {
+  return {
+    ...profile,
+    maxTokens: config.maxOutputTokens ?? profile.maxTokens,
+    requestOptions: config.requestOptionsOverride
+      ? {
+          ...(profile.requestOptions ?? {}),
+          ...config.requestOptionsOverride,
+        }
+      : profile.requestOptions,
+  };
+}
+
+function recordC1ToolCalls(
+  tool: AgentTool,
+  toolLog: Array<{ name: string; path?: string; failed: boolean }>,
+): AgentTool {
+  return {
+    ...tool,
+    execute: async (input, context) => {
+      const inputPath = (input as { path?: unknown } | undefined)?.path;
+      const entry = {
+        name: tool.name,
+        path: typeof inputPath === "string" ? inputPath : undefined,
+        failed: true,
+      };
+      toolLog.push(entry);
+      const output = await tool.execute(input, context);
+      entry.failed = Boolean(output.isError);
+      return output;
+    },
+  };
+}
+
+function collectC1ReadPaths(
+  runnerResult: AgentConversationRunResult | undefined,
+  toolLog: Array<{ name: string; path?: string; failed: boolean }>,
+): string[] {
+  const paths = new Set<string>();
+  for (const file of runnerResult?.history.files ?? []) {
+    if (file.operation === "read") {
+      paths.add(normalizeC1WorkspacePath(file.path));
+    }
+  }
+  for (const entry of toolLog) {
+    if (C1_FULL_TASK_READ_TOOLS.has(entry.name) && entry.path && !entry.failed) {
+      paths.add(normalizeC1WorkspacePath(entry.path));
+    }
+  }
+  return Array.from(paths).sort();
+}
+
+function countC1ToolCalls(
+  toolLog: Array<{ name: string }>,
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const entry of toolLog) {
+    counts[entry.name] = (counts[entry.name] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function describeC1FinalResponse(content: string) {
+  return {
+    chars: content.length,
+    contentHash: sha256(content),
+    hasCodeFence: content.includes("```"),
+    endsWithQuestion: content.trim().endsWith("?"),
+  };
+}
+
+async function initializeC1FullTaskRepository(
+  workspaceRoot: string,
+): Promise<void> {
+  await runC1Git(workspaceRoot, ["init", "--quiet"]);
+  await runC1Git(workspaceRoot, ["config", "user.email", "c1-pilot@nav.local"]);
+  await runC1Git(workspaceRoot, ["config", "user.name", "C1 Pilot"]);
+  await runC1Git(workspaceRoot, ["config", "core.autocrlf", "false"]);
+  await fs.writeFile(
+    path.join(workspaceRoot, ".git", "info", "exclude"),
+    `${CONFIG_FILE}\n`,
+  );
+}
+
+async function resetC1FullTaskWorkspace(
+  workspaceRoot: string,
+  fixtureDirectory: string,
+): Promise<void> {
+  for (const entry of await fs.readdir(workspaceRoot)) {
+    if (entry === ".git" || entry === CONFIG_FILE) {
+      continue;
+    }
+    await fs.rm(path.join(workspaceRoot, entry), {
+      recursive: true,
+      force: true,
+    });
+  }
+  await fs.cp(fixtureDirectory, workspaceRoot, { recursive: true });
+  await runC1Git(workspaceRoot, ["add", "-A"]);
+  await runC1Git(workspaceRoot, [
+    "commit",
+    "--quiet",
+    "--allow-empty",
+    "-m",
+    "c1 fixture baseline",
+  ]);
+}
+
+async function listC1ChangedPaths(workspaceRoot: string): Promise<string[]> {
+  const status = await runC1Git(workspaceRoot, [
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
+  ]);
+  return status.stdout.split(/\r?\n/)
+    .filter((line) => line.trim())
+    .flatMap((line) =>
+      line.slice(3).split(" -> ").map((entry) =>
+        normalizeC1WorkspacePath(entry.replace(/^"|"$/g, ""))
+      )
+    );
+}
+
+async function runC1Git(
+  cwd: string,
+  args: string[],
+): Promise<{ stdout: string }> {
+  const result = await runC1Process("git", args, cwd, 30_000, false);
+  if (result.exitCode !== 0) {
+    throw new Error(`git ${args[0]} failed with exit ${result.exitCode}.`);
+  }
+  return { stdout: result.stdout };
+}
+
+async function runC1IndependentTest(
+  workspaceRoot: string,
+): Promise<NonNullable<C1FullTaskCellReport["independentTest"]>> {
+  const startedAt = Date.now();
+  const result = await runC1Process(
+    process.platform === "win32" ? "npm.cmd" : "npm",
+    ["test", "--silent"],
+    workspaceRoot,
+    60_000,
+    process.platform === "win32",
+  );
+  return {
+    passed: result.exitCode === 0,
+    exitCode: result.exitCode,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+function runC1Process(
+  command: string,
+  args: string[],
+  cwd: string,
+  timeoutMs: number,
+  shell: boolean,
+): Promise<{ exitCode: number | null; stdout: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      args,
+      {
+        cwd,
+        timeout: timeoutMs,
+        windowsHide: true,
+        shell,
+        maxBuffer: 1024 * 1024,
+      },
+      (error, stdout) => {
+        const exitCode = error
+          ? typeof (error as { code?: unknown }).code === "number"
+            ? (error as { code: number }).code
+            : null
+          : 0;
+        resolve({ exitCode, stdout: String(stdout ?? "") });
+      },
+    );
+  });
 }
 
 async function runConversationContinuationProjectionSmoke(
@@ -2457,7 +3053,9 @@ function assertCompleteUsage(
 }
 
 function getSmokeEvent(config: ProjectionSmokeConfig): string {
-  return config.mode === "c1-fixed-task-diagnostic-pilot"
+  return config.mode === "c1-full-task-pilot"
+    ? "agent-c1-full-task-pilot"
+    : config.mode === "c1-fixed-task-diagnostic-pilot"
     ? "agent-fixed-task-diagnostic-pilot"
     : config.mode === "conversation-continuation-projection"
     ? "agent-conversation-continuation-projection-smoke"

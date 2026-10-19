@@ -1,0 +1,8 @@
+{
+  "name": "nav-c1-test-fail-correction",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/priceFormat.test.mjs && node tests/priceFormat.refunds.test.mjs"
+  }
+}

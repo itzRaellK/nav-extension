@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "benchmarkId": "c1-fixed-task-baseline",
-  "revision": 1,
+  "revision": 2,
   "evaluators": [
     {
       "taskId": "read-only-continuation-auth",
@@ -105,6 +105,28 @@
         {
           "path": "src/config/featureFlags.mjs",
           "reason": "The sourceVersion change owns revalidation."
+        }
+      ]
+    },
+    {
+      "taskId": "test-fail-correction-price",
+      "evaluatorId": "test-fail-correction-price-v1",
+      "requiredOutcomePatterns": [
+        "formatPrice(-250) returns -$2.50",
+        "formatPrice(500) returns $5.00"
+      ],
+      "requiredProvenancePaths": [
+        "src/priceFormat.mjs",
+        "tests/priceFormat.refunds.test.mjs"
+      ],
+      "materialEvidence": [
+        {
+          "path": "src/priceFormat.mjs",
+          "reason": "The formatting expression is the mutation target."
+        },
+        {
+          "path": "tests/priceFormat.refunds.test.mjs",
+          "reason": "The refund test exposes the sign placement that a naive fix breaks."
         }
       ]
     }

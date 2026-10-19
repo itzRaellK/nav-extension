@@ -18,7 +18,7 @@ const targets = stringOption(
   "deepseek:deepseek-v4-flash,zai:glm-5.3-flash",
 );
 const repetitions = integerOption("--repetitions", 1);
-const maxProviderCalls = integerOption("--max-provider-calls", 12 * repetitions);
+const maxProviderCalls = integerOption("--max-provider-calls", 14 * repetitions);
 const timeoutMs = integerOption(
   "--timeout-ms",
   Math.max(180_000, repetitions * 90_000),

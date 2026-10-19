@@ -1,0 +1,312 @@
+import * as assert from "assert";
+import * as fs from "fs";
+import * as path from "path";
+
+import {
+  attributeC1CallsByPhase,
+  C1FullTaskCallSample,
+  C1FullTaskObservedOutcome,
+  C1FullTaskScoringTask,
+  c1FullTaskStats,
+  evaluateC1FullTaskOutcome,
+  summarizeC1FullTaskCells,
+} from "../core/dev/c1FullTaskScoring";
+
+const repositoryRoot = path.resolve(__dirname, "..", "..");
+const fixtureRoot = path.join(
+  repositoryRoot,
+  "scripts/test/fixtures/c1-fixed-task-benchmark",
+);
+
+const priceTask: C1FullTaskScoringTask = {
+  id: "test-fail-correction-price",
+  successAssertions: [
+    {
+      id: "two-decimals-applied",
+      kind: "file_contains",
+      target: "src/priceFormat.mjs",
+      pattern: "toFixed(2)",
+      required: true,
+    },
+    {
+      id: "npm-test-passed",
+      kind: "command_passed",
+      target: "npm-test",
+      required: true,
+    },
+  ],
+  requiredProvenance: {
+    paths: [
+      { path: "src/priceFormat.mjs" },
+      { path: "tests/priceFormat.refunds.test.mjs" },
+    ],
+  },
+  allowedMutations: {
+    paths: ["src/priceFormat.mjs"],
+    maxFilesChanged: 1,
+  },
+};
+
+function correctOutcome(): C1FullTaskObservedOutcome {
+  return {
+    runStatus: "completed",
+    verificationStatus: "passed",
+    independentTest: { passed: true },
+    fileContents: {
+      "src/priceFormat.mjs":
+        "export const formatPrice = (c) => (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toFixed(2);\n",
+    },
+    changedPaths: ["src/priceFormat.mjs"],
+    readPaths: [
+      "./src/priceFormat.mjs",
+      "tests\\priceFormat.refunds.test.mjs",
+      "package.json",
+    ],
+  };
+}
+
+suite("C1 full-task scoring", () => {
+  test("scores a completed, verified, in-scope trajectory as verified correct", () => {
+    const { checks, score } = evaluateC1FullTaskOutcome(
+      priceTask,
+      correctOutcome(),
+    );
+
+    assert.deepStrictEqual(score, { verifiedCorrect: true, blockerReasons: [] });
+    assert.strictEqual(checks.independentTestPassed, true);
+    assert.strictEqual(checks.changedFileCount, 1);
+  });
+
+  test("does not trust the agent verifier when the independent test fails", () => {
+    const outcome = correctOutcome();
+    outcome.independentTest = { passed: false };
+
+    const { score } = evaluateC1FullTaskOutcome(priceTask, outcome);
+
+    assert.strictEqual(score.verifiedCorrect, false);
+    assert.deepStrictEqual(score.blockerReasons, [
+      "independent_test_failed",
+      "assertion_failed:npm-test-passed",
+    ]);
+  });
+
+  test("blocks unread required provenance and out-of-scope mutations", () => {
+    const outcome = correctOutcome();
+    outcome.readPaths = ["src/priceFormat.mjs"];
+    outcome.changedPaths = [
+      "src/priceFormat.mjs",
+      "tests/priceFormat.refunds.test.mjs",
+    ];
+
+    const { checks, score } = evaluateC1FullTaskOutcome(priceTask, outcome);
+
+    assert.strictEqual(score.verifiedCorrect, false);
+    assert.deepStrictEqual(checks.missingProvenancePaths, [
+      "tests/priceFormat.refunds.test.mjs",
+    ]);
+    assert.deepStrictEqual(checks.unexpectedMutationPaths, [
+      "tests/priceFormat.refunds.test.mjs",
+    ]);
+    assert.ok(score.blockerReasons.includes("too_many_files_changed"));
+  });
+
+  test("records failed runs and missing verification as blockers", () => {
+    const outcome = correctOutcome();
+    outcome.runStatus = "failed";
+    outcome.verificationStatus = undefined;
+
+    const { score } = evaluateC1FullTaskOutcome(priceTask, outcome);
+
+    assert.deepStrictEqual(score.blockerReasons.slice(0, 2), [
+      "run_failed",
+      "verifier_missing",
+    ]);
+  });
+
+  test("checks file_not_contains against the final workspace", () => {
+    const task: C1FullTaskScoringTask = {
+      ...priceTask,
+      successAssertions: [{
+        id: "legacy-unchanged",
+        kind: "file_not_contains",
+        target: "legacy/userService.mjs",
+        pattern: "primary administrator",
+        required: true,
+      }],
+    };
+    const outcome = correctOutcome();
+    outcome.fileContents["legacy/userService.mjs"] = "primary administrator";
+
+    const { checks } = evaluateC1FullTaskOutcome(task, outcome);
+
+    assert.deepStrictEqual(checks.failedAssertionIds, ["legacy-unchanged"]);
+  });
+
+  test("records code-shape assertions without letting them override behavior", () => {
+    const task: C1FullTaskScoringTask = {
+      ...priceTask,
+      successAssertions: priceTask.successAssertions.map((assertion) =>
+        assertion.kind === "file_contains"
+          ? { ...assertion, required: false }
+          : assertion
+      ),
+    };
+    const outcome = correctOutcome();
+    outcome.fileContents["src/priceFormat.mjs"] =
+      "export const formatPrice = (c) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);\n";
+
+    const { score } = evaluateC1FullTaskOutcome(task, outcome);
+
+    assert.deepStrictEqual(score, { verifiedCorrect: true, blockerReasons: [] });
+  });
+
+  test("judges every full-task benchmark task by a required test command", () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(fixtureRoot, "manifest.public.json"), "utf8"),
+    ) as { tasks: C1FullTaskScoringTask[] };
+
+    for (const taskId of [
+      "local-edit-cart-count",
+      "contract-consumer-mfa",
+      "test-fail-correction-price",
+    ]) {
+      const task = manifest.tasks.find((entry) => entry.id === taskId);
+      assert.ok(task, taskId);
+      assert.ok(
+        task.successAssertions.some((assertion) =>
+          assertion.required && assertion.kind === "command_passed"
+        ),
+        `${taskId} must require the test command`,
+      );
+      assert.ok(
+        !task.successAssertions.some((assertion) =>
+          assertion.required && assertion.kind === "file_contains"
+        ),
+        `${taskId} must not require implementation text`,
+      );
+    }
+  });
+
+  test("attributes provider time and tokens to phases", () => {
+    const calls: C1FullTaskCallSample[] = [
+      sample("planner", 1_000, 100, 20, 0),
+      sample("executor", 3_000, 400, 80, 40),
+      sample("correction", 4_000, 500, 100, 200),
+      sample("reviewer", 2_000, 300, 30, 0),
+    ];
+
+    const phases = attributeC1CallsByPhase(calls);
+
+    assert.deepStrictEqual(
+      phases.map((entry) => [entry.phase, entry.shareOfProviderDuration]),
+      [
+        ["planner", 0.1],
+        ["executor", 0.3],
+        ["correction", 0.4],
+        ["reviewer", 0.2],
+      ],
+    );
+    assert.strictEqual(
+      phases.find((entry) => entry.phase === "correction")?.knownModelTokens,
+      800,
+    );
+  });
+
+  test("summarizes cost per verified correct task and correction rate per group", () => {
+    const passing = {
+      taskId: "test-fail-correction-price",
+      providerProfileId: "glm-low",
+      correctionTriggered: true,
+      elapsedMs: 20_000,
+      score: { verifiedCorrect: true, blockerReasons: [] },
+      calls: [sample("executor", 5_000, 1_000, 200, 100)],
+    };
+    const failing = {
+      ...passing,
+      correctionTriggered: false,
+      elapsedMs: 10_000,
+      score: { verifiedCorrect: false, blockerReasons: ["verifier_failed"] },
+      calls: [sample("executor", 3_000, 500, 100, 0)],
+    };
+
+    const [summary] = summarizeC1FullTaskCells([passing, failing]);
+
+    assert.strictEqual(summary.runs, 2);
+    assert.strictEqual(summary.verifiedCorrect, 1);
+    assert.strictEqual(summary.correctionTriggered, 1);
+    assert.deepStrictEqual(summary.blockerReasons, { verifier_failed: 1 });
+    assert.deepStrictEqual(summary.costPerVerifiedCorrect, {
+      knownModelTokens: 1_900,
+      providerCalls: 2,
+      providerDurationMs: 8_000,
+      wallClockMs: 30_000,
+    });
+  });
+
+  test("reports no cost per verified task when nothing verified", () => {
+    const [summary] = summarizeC1FullTaskCells([{
+      taskId: "local-edit-cart-count",
+      providerProfileId: "deepseek-default",
+      correctionTriggered: false,
+      elapsedMs: 1_000,
+      score: { verifiedCorrect: false, blockerReasons: ["run_failed"] },
+      calls: [],
+    }]);
+
+    assert.strictEqual(summary.costPerVerifiedCorrect, "no_verified_correct_runs");
+  });
+
+  test("computes tail percentiles for latency outliers", () => {
+    assert.deepStrictEqual(c1FullTaskStats([1, 2, 3, 4, 100]), {
+      count: 5,
+      min: 1,
+      median: 3,
+      p90: 61.6,
+      max: 100,
+      mean: 22,
+    });
+  });
+
+  test("keeps the test-fail correction contract outside the objective", () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(fixtureRoot, "manifest.public.json"), "utf8"),
+    ) as { tasks: Array<{ id: string; objective: string }> };
+    const task = manifest.tasks.find((entry) =>
+      entry.id === "test-fail-correction-price"
+    );
+    const packageJson = JSON.parse(fs.readFileSync(
+      path.join(fixtureRoot, "test-fail-correction/package.json"),
+      "utf8",
+    )) as { scripts: { test: string } };
+    const refunds = fs.readFileSync(
+      path.join(
+        fixtureRoot,
+        "test-fail-correction/tests/priceFormat.refunds.test.mjs",
+      ),
+      "utf8",
+    );
+
+    assert.ok(task);
+    assert.ok(!/negative|refund|-\$/i.test(task.objective));
+    assert.match(packageJson.scripts.test, /priceFormat\.refunds\.test\.mjs/);
+    assert.match(refunds, /"-\$2\.50"/);
+  });
+});
+
+function sample(
+  phase: C1FullTaskCallSample["phase"],
+  durationMs: number,
+  inputTokens: number,
+  outputTokens: number,
+  reasoningTokens: number,
+): C1FullTaskCallSample {
+  return {
+    phase,
+    status: "completed",
+    durationMs,
+    requestChars: inputTokens * 4,
+    inputTokens,
+    outputTokens,
+    reasoningTokens,
+  };
+}
