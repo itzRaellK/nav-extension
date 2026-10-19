@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.9 - 2026-10-19
+
+- Teach Shadow code through adjacent comments/docstrings explaining responsibilities, inputs/outputs, decisions and connections across technologies.
+- Remove automatic study-guide documents, mandatory lesson sections and coverage worksheets. Keep only necessary artifacts and brief integration notes in chat, including configuration snippets.
+- Limit structural correction to malformed delivery or missing requested code, retaining companion files, bounded retries, cancellation and explicit partial drafts.
+- Preserve explicitly requested Markdown artifacts and valid syntax for formats that do not support comments.
+
+## 0.1.8 - 2026-10-19
+
+- Separate Shadow behavior coverage from manual setup and explicitly unrequested extensions, avoiding correction calls caused only by auxiliary checklist items.
+- Show correction progress and classified failure reasons while preserving usable drafts and ordinary cancellation.
+- Require tutorial explanations and validation expectations to agree with delivered code rather than inventing logs, cameras, editor settings or native guarantees.
+- Expose safe context-condenser fallback categories in activity and context diagnostics. Local Gemma and Nomic probes passed; the original fallback exception remains unconfirmed.
+
+## 0.1.7 - 2026-10-19
+
+- Deliver coherent Shadow study units with up to eight necessary companion files and a separate read-only Markdown guide.
+- Add essential/guided/deep tutoring contracts covering concepts, walkthrough, integration, validation, pitfalls, coverage and optional exercises.
+- Preserve full explanations and multiline guidance; reject oversized, duplicate, unsafe or unfinished output without silent clipping.
+- Add structural completeness assessment, one bounded correction and explicit partial delivery; retain usable work if correction fails and propagate cancellation.
+- Expand version-aware documentation discovery and fetch candidate pages through existing network approvals and host policy.
+- Keep generated code visibly uncompiled/unexecuted; structural tests do not establish API compatibility or teaching quality.
+
 ## 0.1.6 - 2026-09-20
 
 - Expose versioned NavBrain source-change events only after a reconciliation is successfully committed for the observed workspace revision.

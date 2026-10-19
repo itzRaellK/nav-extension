@@ -29,6 +29,7 @@ export interface ContextCompositionDiagnostic {
   recentMessageCount: number;
   strategy: ContextPreparationResult["strategy"];
   reason?: ContextPreparationResult["reason"];
+  failure?: ContextPreparationResult["failure"];
   cacheHit: boolean;
   condensed: boolean;
   condenser?: string;
@@ -86,6 +87,7 @@ export function buildContextCompositionDiagnostic(input: {
     recentMessageCount: input.preparation.recentMessages.length,
     strategy: input.preparation.strategy,
     reason: input.preparation.reason,
+    ...(input.preparation.failure ? { failure: input.preparation.failure } : {}),
     cacheHit: Boolean(input.preparation.cacheHit),
     condensed: Boolean(input.preparation.preparedContext),
     condenser: input.preparation.preparedContext?.condenserProfile.id,
@@ -104,6 +106,7 @@ export function formatContextCompositionDiagnostic(
   return [
     `strategy=${diagnostic.strategy}`,
     diagnostic.reason ? `reason=${diagnostic.reason}` : undefined,
+    diagnostic.failure ? `failure=${diagnostic.failure}` : undefined,
     `repositoryChars=${diagnostic.repositoryReferenceChars}`,
     `modelContextChars=${diagnostic.modelContextChars}`,
     `recentMessages=${diagnostic.recentMessageCount}`,

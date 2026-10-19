@@ -219,15 +219,22 @@ These presets are policy inputs. They do not bypass workspace boundaries, destru
 
 Shadow Mode is a read-only draft workflow, not browser Shadow DOM. It uses the same model routing and context preparation as other response modes, but it never receives workspace write tools and never claims that files were applied to the workspace.
 
-The current Shadow delivery contract is intentionally narrow:
+The current tutor contract (private version 0.1.9, superseding the separate-guide design in 0.1.7/0.1.8) teaches through comments in the actual artifacts:
 
-- generate one focused file per run;
-- open the result in a stable `nav-shadow://draft/current/01-shadow-draft` virtual document so repeated Shadow runs update the same draft tab;
-- keep additional companion files out of the draft unless the user explicitly asks for them;
-- use explanatory comments for study only where they clarify intent, tradeoffs or non-obvious code;
-- avoid comments that merely restate imports, props, JSX returns or other obvious code.
+- up to eight necessary artifacts; explicit single-file requests still govern scope;
+- explanations beside modules, types, functions and important statements: purpose, inputs/outputs, decisions, connections, lifecycle and failures, using valid language comment/docstring syntax;
+- essential/guided/deep selects comment detail, with guided as default; no mandatory conceptual sections, exercises, coverage worksheet or automatically generated Markdown guide;
+- short integration/configuration notes in chat, retaining scoped snippets when existing dependency files cannot be read; formats without comments remain valid and receive necessary chat notes;
+- named `nav-shadow://draft/current/<index>-<basename>` virtual documents for supplied artifacts only. Reruns update matching documents and invalidate obsolete content; requested Markdown artifacts remain supported;
+- unsafe/duplicate paths, unfinished fences, more than eight files, code over 120,000 characters per file or 360,000 combined, and notes over 80,000 characters are rejected explicitly rather than clipped.
 
-If a Shadow response cannot be parsed, Nav asks the same provider for a Markdown envelope repair and then extracts only fenced file blocks with explicit `file=relative/path.ext` metadata.
+The local assessment checks optional self-reported missing code (`Pending`) and a conservative C++ declaration-only case. Manual external setup belongs in Guidance and does not itself trigger correction. Missing tutorial prose never triggers correction. `study_draft` means these limited structural checks passed; it does not verify semantic completeness, APIs, compilation, execution or comment quality. Explicit header-only requests remain legitimate. Chat discloses that Shadow did not compile or execute the drafts.
+
+Correction progress and safe failure explanations distinguish provider errors, malformed delivery and omitted/renamed companions. Context-condenser fallback also carries a sanitized category. The earlier guide/coverage-tag contract is historical and no longer used.
+
+Malformed or structurally partial responses receive at most one correction with the same provider and original scope. A usable original draft is kept and labeled partial if correction fails or drops an existing artifact. A still-partial correction is delivered as partial without further retries. Cancellation propagates. Markdown uses file fences with `file=relative/path.ext`; legacy JSON drafts remain readable.
+
+Version-sensitive requests and explicit source URLs can trigger documentation retrieval when web access is enabled and approved. Known source targets and bounded discovery support more technologies; search candidates are fetched before their details count as page evidence. Requested and documented versions must remain distinct. Failed/disabled sources are surfaced, and existing web host restrictions and approvals still apply. See the [Shadow plan](../product/post-foundation-attack-plan.md#9-shadow-tutor-recovery-plan--2026-10-19) and [evaluation rubric](../diagnostics/performance-quality.md#shadow-tutor-evaluation--2026-10-19).
 
 Settings Hub exposes default autonomy, terminal/package allowlists, unlisted command behavior and verifier policy. The same values are backed by `nav.agent.*` settings, so the visual controls and VS Code settings remain one source of truth.
 

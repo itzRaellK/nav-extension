@@ -1,7 +1,7 @@
 # Post-Foundation Attack Plan
 
 Status: active
-Updated: 2026-09-24
+Updated: 2026-10-19
 
 ## Purpose
 
@@ -398,6 +398,52 @@ Completed:
 Done when:
 
 - A fresh user can install, configure one provider, run a simple agent task, inspect the run and undo it.
+
+## 9. Shadow Tutor Recovery Plan — 2026-10-19
+
+Status: implementation and deterministic/private-packaging gates complete; live/operator teaching-quality gate pending.
+
+Observed failure: a complete movement-system request produced only a header and shallow, visibly cut-off guidance. Reproduction confirmed that both Markdown and JSON parsing retained only one file and guidance was silently cut to three items of 240 characters. This maintenance track does not close or replace C1.9.
+
+Historical 0.1.7 execution order and acceptance (items 2 and 4 superseded by the 0.1.9 operator correction below):
+
+1. [x] Preserve the complete study unit: accept necessary companion files, reject duplicate/unsafe paths and oversized or unfinished responses explicitly, and never silently discard code or explanations. Explicit requests for a single artifact still govern scope.
+2. [x] Introduce essential/guided/deep teaching depth, selected from the request, with guided as default. Require objective, conceptual relationships, implementation walkthrough, integration/dependencies, expected validation results, pitfalls and coverage; exercises are optional. Comments explain decisions and first-use concepts without repeating a glossary at every line.
+3. [x] Assess structural completeness and self-reported pending work before delivery. Permit at most one repair call; keep usable partial work with an explicit warning when repair cannot finish. Never label a generated draft compiled, executed, compatible or pedagogically proven by the structural checks.
+4. [x] Present a full Markdown study guide beside named read-only code tabs, preserving ordinary copy/selection. A new run updates the current virtual documents and invalidates obsolete content. No workspace write/apply actions are introduced.
+5. [x] Expand documentation retrieval beyond React-specific shortcuts: detect version-sensitive requests and explicit sources, fetch bounded search results before treating them as evidence, and retain existing web opt-in, approvals, cancellation and host restrictions. Documentation failure must remain visible.
+6. [x] Validate parsing, multi-file delivery, long/multiline teaching text, incomplete output, bounded repair/cancellation, virtual documents and documentation retrieval. Add technology-diverse cases (C++ declaration/implementation, component, HTTP endpoint and SQL transaction) with separate structural checks and a manual teaching-quality rubric.
+7. [x] Pass full deterministic tests, types, lint and production packaging; publish the result and remaining live/manual checks in the handoff. Build a fresh private VSIX for operator evaluation.
+
+Implementation evidence (2026-10-19): full suite **661 passing**, including 21 new tests, using `npm test -- --code-version 1.139.0` and a final fresh compile/test run. Type checks, lint and production VSIX packaging passed. Private artifact: `artifacts/vsix/nav-0.1.7.vsix`. Model calls were mocked in the new tests; no new live provider teaching-quality result is claimed.
+
+Manual gate: rerun RogueCharacter and the other reference tasks with the selected local/cloud profiles. Check behavioral completeness, technical accuracy, clarity, appropriate depth, grounded API/version statements, integration instructions and explanations beside the code. Exercises are outside the current default contract. Deterministic fixtures do not substitute for these model-response evaluations. No automatic new paid batch is part of this implementation.
+
+### Operator feedback follow-up — 0.1.8
+
+The operator reran RogueCharacter on 0.1.7. Both code companions and the separate guide were delivered, but the teaching-quality gate did not pass: the guide promised a camera and a missing-IMC warning absent from the code, and described inversion in both asset configuration and code. Engine/editor claims remain unverified, not accepted as Unreal 5.6 documentation evidence. The response was also labeled partial because all unchecked Coverage entries were treated as missing implementation, including editor assets/manual setup and explicitly unrequested animation; one correction failed without a useful category.
+
+The follow-up distinguishes explicit `[behavior]`, `[setup]` and `[out_of_scope]` coverage items. Unchecked behavior and unknown untagged legacy items remain pending; tagged setup/extensions do not initiate a repair by themselves. Tags are declarations, not semantic proof. The prompt requires guide/code cross-checking and avoids invented settings, warnings, cameras and native guarantees. Repair progress is visible and failures distinguish provider categories, malformed output and omitted/renamed companions. Context fallback now exposes a sanitized failure category in activity/context diagnostics and propagates cancellation.
+
+Local evidence: the Ollama server logged Gemma loading at 10:11:58 and an HTTP-200 chat completion at 10:12:01 (America/Sao_Paulo). Configured condenser/semantic-query keep-alive is zero, so a later empty `ollama ps` is expected and does not establish a load failure. A fresh synthetic Gemma condenser probe parsed successfully (321 input / 136 output tokens); a synthetic Nomic request returned one finite 768-dimensional vector. These checks do not reproduce or explain the original condenser fallback. Its exact historical exception and the original repair failure cause were not retained in the available logs and remain unknown. No user model settings were changed and no new cloud generation was made.
+
+References: [Ollama residency semantics](https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately). A new installed Shadow run is still required to judge technical and teaching quality after 0.1.8; the failed 0.1.7 output must not be reclassified as a quality pass.
+
+Follow-up deterministic validation: **665 passing** on VS Code 1.139.0, with type checks and lint passing. Regression coverage includes tagged setup versus genuinely pending behavior, one-call delivery without auxiliary-work repair, progress phases, repair-failure explanations and condenser-failure diagnostic categories. The original historical condenser exception remains an open diagnostic, not a fixed or reproduced defect.
+
+Private packaging passed for `artifacts/vsix/nav-0.1.8.vsix`; the packaged runtime bundle matches the production build. This is the operator-test artifact for the follow-up, not new Unreal compilation or model teaching-quality evidence.
+
+### Inline teaching correction - 0.1.9
+
+The operator clarified that the requested tutor experience is complete, commented code across any technology. The separate Markdown guide and exercise/coverage structure were an implementation detour, not the desired product format. The following contract supersedes those parts of 0.1.7/0.1.8:
+
+- [x] Remove automatically synthesized guide documents; open only supplied, necessary artifacts. Keep explicitly requested Markdown artifacts supported.
+- [x] Teach beside the relevant code using comments/docstrings: module/function purpose, types, inputs/outputs, decisions, connections, lifecycle and failures. Depth adjusts comment detail without creating more tutorial artifacts.
+- [x] Keep only brief integration/configuration notes in chat, including scoped snippets. Preserve valid syntax for formats without comments, such as strict JSON.
+- [x] Remove mandatory lesson sections and coverage worksheets from generation and structural assessment. Missing lesson prose must never cause a repair. Optional Pending reports genuinely missing requested code; manual setup remains a note.
+- [x] Preserve companion files, safe paths, bounded repair, partial delivery, cancellation and existing documentation-retrieval controls.
+
+Deterministic validation: **667 passing** using `npm test -- --code-version 1.139.0`, with type checks and lint passing. Regression cases cover no auxiliary guide, commented companions across technologies, explicit Markdown artifacts, fenced integration snippets in chat and bounded correction of missing code. A fresh installed run remains necessary to evaluate generated code and the depth/accuracy of its comments; fixture tests do not establish teaching quality. Private packaging passed for `artifacts/vsix/nav-0.1.9.vsix`, with the packaged runtime verified against the production bundle. C1.9 and the historical condenser exception remain open.
 
 ## Decisions
 

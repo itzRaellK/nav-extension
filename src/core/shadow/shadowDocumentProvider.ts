@@ -21,10 +21,22 @@ export class ShadowDocumentProvider implements vscode.TextDocumentContentProvide
       "Shadow draft is no longer available.";
   }
 
-  async openDraft(draft: ShadowCodeDraft, _runId: string): Promise<vscode.Uri[]> {
-    const uris = draft.files.map((file, index) =>
+  updateDraft(draft: ShadowCodeDraft): Array<{ file: ShadowCodeFile; uri: vscode.Uri }> {
+    const files = draft.files;
+    const previousUris = [...this.documents.keys()].map((key) => vscode.Uri.parse(key));
+    this.documents.clear();
+    const uris = files.map((file, index) =>
       this.prepareDocument(file, index)
     );
+    for (const uri of previousUris) {
+      this.emitter.fire(uri);
+    }
+    return uris.map((uri, index) => ({ uri, file: files[index]! }));
+  }
+
+  async openDraft(draft: ShadowCodeDraft, _runId: string): Promise<vscode.Uri[]> {
+    const documents = this.updateDraft(draft);
+    const uris = documents.map((document) => document.uri);
     const existingShadowColumn = getExistingShadowViewColumn(uris);
     const anchor = getShadowAnchorEditor();
     let targetColumn: vscode.ViewColumn | undefined = existingShadowColumn;
@@ -39,7 +51,7 @@ export class ShadowDocumentProvider implements vscode.TextDocumentContentProvide
 
     for (const [index, uri] of uris.entries()) {
       const document = await vscode.workspace.openTextDocument(uri);
-      await setShadowDocumentLanguage(document, draft.files[index]);
+      await setShadowDocumentLanguage(document, documents[index]!.file);
       const editor = await vscode.window.showTextDocument(document, {
         viewColumn: targetColumn ?? vscode.ViewColumn.Beside,
         preview: false,
@@ -63,7 +75,7 @@ export class ShadowDocumentProvider implements vscode.TextDocumentContentProvide
     const uri = vscode.Uri.from({
       scheme: SHADOW_SCHEME,
       authority: "draft",
-      path: `/current/${String(index + 1).padStart(2, "0")}-shadow-draft`,
+      path: `/current/${String(index + 1).padStart(2, "0")}-${path.posix.basename(file.path)}`,
     });
     const content = `${file.content.trimEnd()}\n`;
 
@@ -116,6 +128,25 @@ function getLanguageId(file: ShadowCodeFile): string | undefined {
       return "html";
     case ".md":
       return "markdown";
+    case ".h":
+    case ".hpp":
+    case ".hxx":
+    case ".cpp":
+    case ".cc":
+    case ".cxx":
+      return "cpp";
+    case ".c":
+      return "c";
+    case ".py":
+      return "python";
+    case ".sql":
+      return "sql";
+    case ".cs":
+      return "csharp";
+    case ".rs":
+      return "rust";
+    case ".go":
+      return "go";
     default:
       return undefined;
   }
@@ -137,6 +168,15 @@ function normalizeLanguageId(language: string): string {
     case "jsx":
     case "javascriptreact":
       return "javascriptreact";
+    case "c++":
+    case "h":
+    case "hpp":
+      return "cpp";
+    case "py":
+      return "python";
+    case "cs":
+    case "c#":
+      return "csharp";
     default:
       return normalized;
   }
@@ -158,7 +198,7 @@ function getExistingShadowViewColumn(
   uris: readonly vscode.Uri[],
 ): vscode.ViewColumn | undefined {
   const visibleShadowEditor = vscode.window.visibleTextEditors.find((editor) =>
-    isCurrentShadowUri(editor.document.uri, uris)
+    editor.document.uri.scheme === SHADOW_SCHEME
   );
 
   if (visibleShadowEditor?.viewColumn) {

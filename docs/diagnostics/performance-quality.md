@@ -137,6 +137,27 @@ Minimum scenarios:
 - AgentVerifier stage after edits.
 - Transient activity/status UI outside the main chat history.
 
+## Shadow Tutor Evaluation — 2026-10-19
+
+The Shadow recovery work has deterministic transport/structure fixtures across C++ companions, a component, an HTTP-oriented example and SQL. These fixtures check preservation and delivery only. They are not live model responses, Unreal build evidence, pedagogical scores or a replacement for the following operator evaluation.
+
+Fixed manual reference requests:
+
+| Case | Request and expected scope | Important rejection |
+| --- | --- | --- |
+| C++/Unreal | Repeat the reported RogueCharacter request for Unreal 5.6: WASD, mouse, Shift, Space and Ctrl. Ask for guided/deep explanation. Expect declaration plus implementation, explicit view/Ctrl assumptions and required project/editor configuration or scoped integration snippets. | A header alone must not be advertised as a complete movement system. No version compatibility claim without version-matched evidence. |
+| Component | Request only one typed reusable button component, with disabled behavior and an accessible label, no CSS framework or demo page. | Do not expand explicit single-file scope or merely name a state without implementing it. |
+| HTTP API | Request an endpoint in the learner's chosen stack, with input validation, missing-resource behavior and examples of successful/failed requests. | Do not treat unexecuted examples as successful tests or teach unsafe hardcoded credentials. |
+| Database | Request a two-account transfer transaction for an explicitly chosen database/version, explaining atomicity, rollback, concurrency and failure verification. | Do not claim multi-statement code is atomic without a transaction or imply a generic SQL dialect is version-verified. |
+
+For each response, record model/profile, depth, request, number of calls (including repair), duration, delivered files, warnings, sources actually fetched and any output-budget limitation. Do not copy credentials, raw reasoning or private workspace content into committed reports. Choose enabled provider profiles explicitly before running a paid comparison. Keep original and revised prompts/output conditions comparable.
+
+Score each dimension 0 (absent/wrong), 1 (partial) or 2 (satisfactory): behavioral completeness, technical correctness, conceptual explanation and connections, integration/validation usability, evidence/assumption honesty. Record concrete examples for each score rather than inferring quality from response length or comment count. Review the explanations in the code itself: responsibilities, input/output contracts, important types and parameters, rationale, connections and failure handling. Comment density is not a score. Necessary setup notes should stay concise in chat; unsolicited study guides, exercises and auxiliary Markdown artifacts violate the current delivery contract.
+
+Hard failures: workspace writes, silently lost/truncated companion code or teaching text, false claims of executed verification, invented source citations, or presenting a known partial system as complete. An accurate partial delivery is distinguishable from a complete study and must list remaining work. A structural `study_draft` label is never a semantic pass.
+
+Current boundary: deterministic checks and private packaging can close the implementation gate. The operator's new RogueCharacter run and a cross-technology live evaluation remain separate, pending evidence; no new success-rate or learning-quality claim follows from fixture tests.
+
 ## Open Diagnostic Work
 
 - p50/p95 aggregation.

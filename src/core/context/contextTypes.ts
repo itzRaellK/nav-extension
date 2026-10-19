@@ -1,5 +1,6 @@
 import { AIMessage } from "../../providers/aiProvider";
 import { ModelProfile } from "../modelRegistry";
+import type { ContextCondenserFailure } from "./contextCondenserFailure";
 
 export interface TranslatedContextReference {
   sourceId: string;
@@ -35,6 +36,7 @@ export interface PreparedContext {
 }
 
 export interface ContextPreparationResult {
+  failure?: ContextCondenserFailure;
   preparedContext?: PreparedContext;
   recentMessages: AIMessage[];
   strategy: "condensed" | "literal";

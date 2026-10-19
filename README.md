@@ -42,6 +42,14 @@ profile: context window, output tokens, steps and artifacts grouped into one
 subtask. Leave them blank to keep Nav's adaptive defaults. Explicit child limits
 are always capped by the executor model's own context and output limits.
 
+## Shadow Tutor
+
+Shadow is the read-only tutor workflow: it opens only the necessary artifacts, with explanations beside the code they teach. Comments explain module and function responsibilities, inputs/outputs, important types and parameters, decisions, lifecycle, failure cases and how the pieces connect. This applies across languages, APIs, frameworks and databases. No study guide, exercise sheet or additional Markdown file is generated automatically.
+
+Ask for **"essencial"**, **"guiado"** or **"aprofundado / a fundo"** to adjust comment detail; guided is the default. Brief setup, dependency and integration notes stay in chat. Formats without comment syntax, such as strict JSON, remain valid; necessary explanations go in chat. Explicitly requested documentation artifacts are still supported.
+
+Shadow does not write project files, compile or execute the drafts. Version-sensitive documentation lookup uses the existing `nav.agent.web.enabled` opt-in and network approvals; unavailable evidence is not treated as verified compatibility.
+
 ## Useful Commands
 
 - `Nav: Open Chat`

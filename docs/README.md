@@ -1,13 +1,19 @@
 # Nav Documentation
 
 Status: active
-Updated: 2026-09-24
+Updated: 2026-10-19
 
 ## Purpose
 
 This folder is the project memory for Nav. It must explain the current system, record important decisions, preserve diagnostic evidence, and keep a closed plan for the Codex-like agent foundation.
 
 ## Current Handoff
+
+The current Shadow contract (0.1.9) teaches directly in commented code across technologies. It opens only necessary artifacts; brief integration notes stay in chat. Automatically synthesized study guides, mandatory lesson sections, coverage worksheets and default exercises have been removed after the operator clarified the intended experience. See the [inline teaching correction](product/post-foundation-attack-plan.md#inline-teaching-correction---019), [runtime contract](architecture/agent-runtime.md#shadow-mode) and [manual evaluation](diagnostics/performance-quality.md#shadow-tutor-evaluation--2026-10-19).
+
+Current deterministic validation: **667 passing** on VS Code 1.139.0, with types and lint passing. Private VSIX packaging passed: `artifacts/vsix/nav-0.1.9.vsix`; its runtime bundle matches the production build. The older 0.1.7 guide design and 0.1.8 coverage tags are historical, superseded contracts. Their 661/665-test results remain recorded in the attack plan. New live model teaching quality and installed-package behavior still require operator evidence.
+
+The context-fallback diagnostics from 0.1.8 remain. Synthetic local Gemma/Nomic probes passed; the original historical condenser exception remains unreproduced. This maintenance track does not close C1.9 or change the experimental runtime research handoff below.
 
 Historical code baseline: `b7b3873` (2026-08-27), with subsequent local changes used in the September diagnostics. That commit alone does not reproduce the latest tested code. The foundation checklist and private installed-VSIX smoke are complete. Broader reliability across task shapes remains ongoing; no public release is planned.
 

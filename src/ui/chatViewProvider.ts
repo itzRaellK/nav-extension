@@ -47,6 +47,7 @@ import {
   formatContextCompositionDiagnostic,
 } from "../core/context/contextSources";
 import { ContextOrchestrator } from "../core/context/contextOrchestrator";
+import { classifyContextCondenserFailure, formatContextCondenserFailure } from "../core/context/contextCondenserFailure";
 import {
   resolveWorkspaceAttachments,
   WorkspaceAttachment,
@@ -123,6 +124,7 @@ import {
   createShadowCodeDraft,
   ShadowCodeDraft,
 } from "../core/shadow/shadowRunner";
+import { formatShadowResponse } from "../core/shadow/shadowTutor";
 import {
   createShadowWebContext,
   shouldRequestExternalDocumentation,
@@ -736,7 +738,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         "completed",
         preparedContext
           ? `Contexto condensado com ${preparedContext.condenserProfile.label}`
-          : getLiteralContextDetail(contextPreparation.reason),
+          : getLiteralContextDetail(contextPreparation.reason, contextPreparation.failure),
       );
       const recentMessages = contextPreparation.recentMessages
         .map(({ role, content }) => ({ role, content }));
@@ -903,6 +905,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 modelContext,
                 recentMessages,
                 signal: abortController.signal,
+                onProgress: async (stage) => {
+                  if (stage === "repairing") {
+                    await finishActivity("completed", "Rascunho inicial recebido; revisando pendências");
+                    await startActivity("inference", "Complementando o rascunho Shadow...");
+                  }
+                },
               }),
             );
             shadowDurationMs = Date.now() - shadowStartedAt;
@@ -1562,7 +1570,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error.";
 
-      if (message === "Request canceled.") {
+      if (signal.aborted || message === "Request canceled.") {
         throw error;
       }
 
@@ -1574,6 +1582,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           : this.messages,
         strategy: "literal",
         reason: "fallback-error",
+        failure: classifyContextCondenserFailure(error),
       };
     }
   }
@@ -2003,6 +2012,7 @@ function isSameModelProfile(left: ModelProfile, right: ModelProfile): boolean {
 
 function getLiteralContextDetail(
   reason: ContextPreparationResult["reason"],
+  failure?: ContextPreparationResult["failure"],
 ): string {
   switch (reason) {
     case "literal-history-sufficient":
@@ -2012,7 +2022,7 @@ function getLiteralContextDetail(
     case "model-unavailable":
       return "Sem condensador disponível; usando contexto literal";
     case "fallback-error":
-      return "Falha no condensador; usando fallback literal";
+      return formatContextCondenserFailure(failure);
     default:
       return "Usando mensagens recentes e referências diretas";
   }
@@ -2073,24 +2083,4 @@ function hasAgentRunSideEffects(result: AgentRunResult): boolean {
     result.workingSet.commands.length > 0 ||
     result.undoPlan.length > 0
   );
-}
-
-function formatShadowResponse(
-  draft: ShadowCodeDraft,
-  durationMs: number,
-): string {
-  const files = draft.files
-    .map((file) => `- ${file.path}`)
-    .join("\n");
-  const guidance = draft.guidance.length
-    ? `Guia rapido:\n${draft.guidance.map((item) => `- ${item}`).join("\n")}`
-    : undefined;
-
-  return [
-    `Shadow pronto em ${formatDurationMs(durationMs)}.`,
-    draft.summary,
-    guidance,
-    "Abri o codigo em aba Shadow read-only. Nada foi aplicado no workspace.",
-    files ? `Arquivos shadow:\n${files}` : undefined,
-  ].filter((value): value is string => Boolean(value)).join("\n\n");
 }

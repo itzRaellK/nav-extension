@@ -21,35 +21,37 @@ suite("Shadow runner", () => {
     assert.match(messages[0].content, /evidence-grounded study companion/);
     assert.match(messages[0].content, /Always write the requested code/);
     assert.match(messages[0].content, /Use explanatory comments for study/);
-    assert.match(messages[0].content, /Avoid comments that merely restate obvious code/);
+    assert.match(messages[0].content, /avoid comments that merely restate obvious code/);
     assert.match(messages[0].content, /mirror the existing stack/);
-    assert.match(messages[0].content, /state the assumption in Guidance/);
-    assert.match(messages[0].content, /Guidance claim about framework, library, runtime, or API behavior/);
+    assert.match(messages[0].content, /assumptions/);
+    assert.match(messages[0].content, /claim about framework, library, runtime, API behavior or version compatibility/);
     assert.match(messages[0].content, /clearly labeled as an assumption/);
-    assert.match(messages[0].content, /at most 3 bullets/);
+    assert.match(messages[0].content, /Teaching depth: guided/);
     assert.match(messages[0].content, /production-grade code/);
     assert.match(messages[0].content, /Preserve native platform affordances/);
-    assert.match(messages[0].content, /natural extension points/);
-    assert.match(messages[0].content, /children\/content slots/);
-    assert.match(messages[0].content, /no fake variants/);
-    assert.match(messages[0].content, /no inline styles/);
-    assert.match(messages[0].content, /hooks\/services\/utilities/);
-    assert.match(messages[0].content, /no placeholder-only output/);
+    assert.match(messages[0].content, /composition points/);
+    assert.match(messages[0].content, /composition points/);
+    assert.match(messages[0].content, /fake variants/);
+    assert.match(messages[0].content, /inline styles/);
+    assert.match(messages[0].content, /lifecycle\/cleanup/);
+    assert.match(messages[0].content, /placeholder-only output/);
     assert.match(messages[0].content, /smallest coherent artifact/);
-    assert.match(messages[0].content, /Focus on one file per Shadow run/);
-    assert.match(messages[0].content, /Do not add companion files/);
-    assert.match(messages[0].content, /Add extra files only when/);
-    assert.match(messages[0].content, /Do not interpret shadow mode/);
+    assert.match(messages[0].content, /necessary companion files/);
+    assert.match(messages[0].content, /single artifact stays single/);
+    assert.match(messages[0].content, /Cover ALL requested behaviors/);
+    assert.match(messages[0].content, /not browser Shadow DOM/);
     assert.match(messages[0].content, /Request Contract/);
-    assert.match(messages[0].content, /least surprising canonical form/);
-    assert.match(messages[0].content, /read-only study draft/);
+    assert.match(messages[0].content, /technically sound and idiomatic/);
+    assert.match(messages[0].content, /read-only code drafts/);
     assert.match(messages[0].content, /Never claim files were edited/);
-    assert.match(messages[0].content, /copy code manually/);
-    assert.match(messages[0].content, /guidance/i);
+    assert.match(messages[0].content, /copies code manually/);
+    assert.match(messages[0].content, /The code itself is the teaching material/);
+    assert.match(messages[0].content, /Do not generate a separate study guide/);
+    assert.match(messages[0].content, /language's valid comment/);
     assert.match(messages[0].content, /Return Markdown only/);
-    assert.match(messages[0].content, /file=relative\/file\.ext/);
-    assert.match(messages[0].content, /normal fenced code blocks/);
-    assert.match(messages[0].content, /Return at most 1 file\(s\)/);
+    assert.match(messages[0].content, /file=relative\/path\.ext/);
+    assert.match(messages[0].content, /opening fence/);
+    assert.match(messages[0].content, /Return at most 8 file\(s\)/);
     assert.match(messages[1].content, /Crie um componente de botão/);
     assert.match(messages[1].content, /src\/Button\.tsx exists/);
   });
@@ -171,7 +173,7 @@ suite("Shadow runner", () => {
       export function Button({ children, type = "button", ...props }: ButtonProps) {
         return <button type={type} {...props}>{children}</button>;
       }
-      `,
+      `.trimEnd() + "\n",
     }]);
   });
 
