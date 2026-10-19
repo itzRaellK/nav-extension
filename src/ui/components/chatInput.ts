@@ -74,6 +74,16 @@ export function renderChatInput(): string {
                             hidden
                         ></div>
                     </div>
+                    <button id="chat-runtime-trigger" class="chat-input__select-trigger chat-input__preference-trigger" type="button" title="Escolher onde executar: Todos" aria-label="Escolher onde executar: Todos" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-runtime-inline-menu">
+                        <span class="codicon codicon-layers" aria-hidden="true"></span>
+                        <span id="chat-runtime-inline-label" class="chat-input__preference-label">Todos</span>
+                    </button>
+                    <div id="chat-runtime-inline-menu" class="chat-composer-menu chat-choice-menu" role="listbox" aria-label="Onde executar" hidden></div>
+                    <button id="chat-autonomy-trigger" class="chat-input__select-trigger chat-input__preference-trigger" type="button" title="Permissões: Pedir aprovação" aria-label="Permissões: Pedir aprovação" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-autonomy-inline-menu">
+                        <span class="codicon codicon-shield" aria-hidden="true"></span>
+                        <span id="chat-autonomy-inline-label" class="chat-input__preference-label">Aprovar</span>
+                    </button>
+                    <div id="chat-autonomy-inline-menu" class="chat-composer-menu chat-choice-menu" role="listbox" aria-label="Permissões" hidden></div>
                 </div>
 
                 <details id="chat-options" class="chat-input__options">

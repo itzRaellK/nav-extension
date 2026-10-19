@@ -1313,8 +1313,33 @@ export function renderChatStyles(): string {
                 flex-shrink: 0;
             }
 
+            .chat-input__preference-trigger {
+                flex: none;
+                min-width: 28px;
+                justify-content: center;
+                padding-right: 5px;
+                padding-left: 5px;
+            }
+
+            .chat-input__preference-label {
+                max-width: 100px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            #chat-autonomy-trigger[data-autonomy="autoEdit"] {
+                color: var(--vscode-textLink-foreground);
+            }
+
+            @media (max-width: 520px) {
+                .chat-input__preference-label {
+                    display: none;
+                }
+            }
+
             .chat-input__model-picker {
-                min-width: 0;
+                min-width: 28px;
                 max-width: min(180px, 35vw);
                 flex: 0 1 auto;
                 margin-left: 2px;
@@ -1456,6 +1481,18 @@ export function renderChatStyles(): string {
             }
 
             @media (max-width: 340px) {
+                .chat-input__footer {
+                    gap: 3px;
+                }
+                .chat-input__actions {
+                    gap: 1px;
+                }
+                .chat-input__model-picker {
+                    margin-left: 0;
+                }
+                .chat-input__mode-toggle > .codicon:first-child {
+                    display: none;
+                }
                 .chat-input {
                     margin: 0 8px 8px;
                     padding: 8px;

@@ -54,3 +54,13 @@ Local Chrome renderer checks cover uniform control dimensions/corners and non-ov
 The full deterministic suite passed **681 tests** with the cached VS Code 1.139.0 host; types and lint passed. Coverage includes unchanged values when opening selectors, explicit selection, single-panel secondary navigation, per-mode selection and preservation of explicit permissions during model refresh.
 
 Production packaging passed for `artifacts/vsix/nav-0.1.12.vsix`; its runtime matches the production bundle. Operator input acceptance remains open.
+
+## Follow-up — footer shortcuts, private version 0.1.13
+
+The operator requested runtime and permissions in the composer footer as well as in the options menu. Both now have inline selectors beside mode/model, sharing choice definitions, persistence and selection state with the existing options pages. Opening a control does not change its value. Inline menus anchor to their own buttons, close on outside click or Escape, and support the existing keyboard navigation. Only one popup remains open at a time.
+
+The shared 28px control height and corner radius remain. Narrow sidebars show runtime/permission icons with descriptive current-value tooltips; wider panels include short labels. The conversation and collapsed activity presentation are retained.
+
+Local Chrome checks use actual compiled webview modules with fixture data: nineteen anchor assertions, synchronized selection, keyboard focus, outside dismissal, consistent dimensions and non-overlap across 280/320/420/720px. Light/dark captures and measurements: `artifacts/ui-preview/inline-controls/`. Installed visual acceptance remains with the operator.
+
+The full suite passed **683 tests** using VS Code 1.139.0; types/lint passed. Regression checks verify that either entry point updates both menus and the request sent to the host, opening a popup preserves preferences, and only one popup remains open. Production packaging passed for `artifacts/vsix/nav-0.1.13.vsix`, with the packaged runtime matching the build.

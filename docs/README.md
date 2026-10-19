@@ -9,6 +9,10 @@ This folder is the project memory for Nav. It must explain the current system, r
 
 ## Current Handoff
 
+Latest UI follow-up: **0.1.13** adds runtime and permission shortcuts beside the mode/model controls, retaining access through `…`. Both entry points share selection state; inline popups open at their own buttons. Narrow sidebars use icons with current-value tooltips; wider layouts show short labels. See the [footer shortcut follow-up](product/ui-experiments.md#follow-up--footer-shortcuts-private-version-0113).
+
+Validation: **683 passing**, types/lint and production packaging passed. Local renderer checks cover nineteen anchors, synchronized selection, keyboard/outside dismissal and non-overlapping controls at four sidebar widths. Private artifact: `artifacts/vsix/nav-0.1.13.vsix`; its runtime matches the production build. Installed visual acceptance remains open.
+
 Current UI experiment: **0.1.12**, focused on consistent composer shapes and explicit selectors. The operator preferred the collapsed activity in the conversation; that presentation is retained. See the [input follow-up](product/ui-experiments.md#follow-up--consistent-input-private-version-0112). Footer controls share dimensions/corners, mode/model open consistent menus, and runtime/permissions use choice lists with back navigation inside the options panel.
 
 Validation: **681 passing**, types/lint passed, and local renderer checks cover choice behavior, keyboard/back navigation, control-shape consistency and non-overlap at four sidebar widths. Installed input acceptance remains open.

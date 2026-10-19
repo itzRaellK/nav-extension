@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.13 - 2026-10-19 (UI experiment)
+
+- Add runtime and permission shortcuts to the composer footer while retaining access through the options menu.
+- Keep both entry points synchronized, anchor each popup to its trigger and preserve keyboard navigation and explicit selection.
+- Use compact icon controls with descriptive tooltips in narrow sidebars and show short labels when space permits.
+
 ## 0.1.12 - 2026-10-19 (UI experiment)
 
 - Unify composer control heights, corner radii, focus states and dropdown surfaces; replace the circular send button with the shared rounded rectangle.

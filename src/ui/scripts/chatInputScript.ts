@@ -26,6 +26,18 @@ export function renderChatInputScript(): string {
             const chatModeMenu = document.getElementById('chat-mode-menu');
             const chatRuntimeMenu = document.getElementById('chat-runtime-menu');
             const chatAutonomyMenu = document.getElementById('chat-autonomy-menu');
+            const inlinePreferences = {
+                runtime: {
+                    trigger: document.getElementById('chat-runtime-trigger'),
+                    menu: document.getElementById('chat-runtime-inline-menu'),
+                    label: document.getElementById('chat-runtime-inline-label')
+                },
+                autonomy: {
+                    trigger: document.getElementById('chat-autonomy-trigger'),
+                    menu: document.getElementById('chat-autonomy-inline-menu'),
+                    label: document.getElementById('chat-autonomy-inline-label')
+                }
+            };
             const chatOptionsRoot = document.getElementById('chat-options-root');
             const chatOptionsBack = document.getElementById('chat-options-back');
             const chatOptionsPageTitle = document.getElementById('chat-options-page-title');
@@ -2290,6 +2302,13 @@ export function renderChatInputScript(): string {
                     'codicon ' + icons[runtimePreference];
                 chatRuntimeLabel.textContent = labels[runtimePreference];
                 updateChoiceSelection(chatRuntimeMenu, runtimePreference);
+                const inline = inlinePreferences.runtime;
+                inline.trigger.dataset.runtime = runtimePreference;
+                inline.trigger.title = chatRuntimeToggle.title;
+                inline.trigger.setAttribute('aria-label', inline.trigger.title);
+                inline.trigger.querySelector('.codicon').className = 'codicon ' + icons[runtimePreference];
+                inline.label.textContent = labels[runtimePreference];
+                updateChoiceSelection(inline.menu, runtimePreference);
             }
 
             function renderAutonomyPreset() {
@@ -2321,6 +2340,13 @@ export function renderChatInputScript(): string {
                     'codicon ' + icons[autonomyPreset];
                 chatAutonomyLabel.textContent = labels[autonomyPreset];
                 updateChoiceSelection(chatAutonomyMenu, autonomyPreset);
+                const inline = inlinePreferences.autonomy;
+                inline.trigger.dataset.autonomy = autonomyPreset;
+                inline.trigger.title = 'Permissões: ' + labels[autonomyPreset];
+                inline.trigger.setAttribute('aria-label', inline.trigger.title);
+                inline.trigger.querySelector('.codicon').className = 'codicon ' + icons[autonomyPreset];
+                inline.label.textContent = { ask: 'Aprovar', autoEdit: 'Autoeditar', planOnly: 'Planejar' }[autonomyPreset];
+                updateChoiceSelection(inline.menu, autonomyPreset);
                 chatOptionsTrigger.title = 'Opções da conversa: ' + labels[autonomyPreset];
                 chatOptionsTrigger.setAttribute('aria-label', chatOptionsTrigger.title);
                 chatOptionsTrigger.dataset.autonomy = autonomyPreset;
@@ -2328,6 +2354,7 @@ export function renderChatInputScript(): string {
 
             function setModelMenuOpen(isOpen) {
                 if (isOpen) {
+                    closeInlinePreferences();
                     setModeMenuOpen(false);
                     chatOptions.open = false;
                 }
@@ -2362,6 +2389,9 @@ export function renderChatInputScript(): string {
             }
 
             function repositionComposerPopovers() {
+                for (const { menu, trigger } of Object.values(inlinePreferences)) {
+                    if (!menu.hidden) { positionComposerPopover(menu, trigger, 'start'); }
+                }
                 if (!chatModeMenu.hidden) {
                     positionComposerPopover(chatModeMenu, chatModeToggle, 'start');
                 }
@@ -2398,6 +2428,7 @@ export function renderChatInputScript(): string {
                 chatModeMenu.hidden = !isOpen;
                 chatModeToggle.setAttribute('aria-expanded', String(isOpen));
                 if (isOpen) {
+                    closeInlinePreferences();
                     setModelMenuOpen(false);
                     chatOptions.open = false;
                     positionComposerPopover(chatModeMenu, chatModeToggle, 'start');
@@ -2418,6 +2449,34 @@ export function renderChatInputScript(): string {
                     positionComposerPopover(chatOptionsPanel, chatOptionsTrigger, 'end');
                     if (page) { focusSelectedChoice(page === 'runtime' ? chatRuntimeMenu : chatAutonomyMenu); }
                 }
+            }
+
+            function closeInlinePreferences() {
+                for (const { menu, trigger } of Object.values(inlinePreferences)) {
+                    menu.hidden = true;
+                    trigger.setAttribute('aria-expanded', 'false');
+                }
+            }
+
+            for (const { menu, trigger } of Object.values(inlinePreferences)) {
+                trigger.addEventListener('click', () => {
+                    const shouldOpen = menu.hidden;
+                    closeInlinePreferences();
+                    setModeMenuOpen(false);
+                    setModelMenuOpen(false);
+                    chatOptions.open = false;
+                    menu.hidden = !shouldOpen;
+                    trigger.setAttribute('aria-expanded', String(shouldOpen));
+                    if (shouldOpen) {
+                        positionComposerPopover(menu, trigger, 'start');
+                        focusSelectedChoice(menu);
+                    }
+                });
+            }
+
+            function renderPreferenceMenus(kind, options, choose) {
+                renderChoiceMenu(kind === 'runtime' ? chatRuntimeMenu : chatAutonomyMenu, options, choose);
+                renderChoiceMenu(inlinePreferences[kind].menu, options, choose);
             }
 
             function renderChoiceMenu(menu, options, choose) {
@@ -2444,6 +2503,7 @@ export function renderChatInputScript(): string {
                     button.append(icon, copy, check);
                     button.addEventListener('click', () => {
                         choose(choice.value);
+                        closeInlinePreferences();
                         setModeMenuOpen(false);
                         chatOptions.open = false;
                         showOptionsPage();
@@ -2467,7 +2527,7 @@ export function renderChatInputScript(): string {
                     renderChatModels(configuredChatModels);
                     vscode.setState({ ...(vscode.getState() || {}), chatMode, selectedChatModel, selectedModelsByMode });
                 });
-                renderChoiceMenu(chatRuntimeMenu, [
+                renderPreferenceMenus('runtime', [
                     { value: 'any', label: 'Todos', icon: 'codicon-layers', description: 'Usar os modelos locais ou da nuvem disponíveis.' },
                     { value: 'cloud', label: 'Nuvem', icon: 'codicon-cloud', description: 'Usar apenas os modelos da nuvem.' },
                     { value: 'local', label: 'Local', icon: 'codicon-device-desktop', description: 'Usar apenas os modelos locais.' }
@@ -2482,7 +2542,7 @@ export function renderChatInputScript(): string {
                     renderChatModels(configuredChatModels);
                     vscode.setState({ ...(vscode.getState() || {}), runtimePreference, selectedChatModel, selectedModelsByMode });
                 });
-                renderChoiceMenu(chatAutonomyMenu, [
+                renderPreferenceMenus('autonomy', [
                     { value: 'ask', label: 'Pedir aprovação', icon: 'codicon-shield', description: 'Pedir antes de editar arquivos ou executar comandos fora da lista permitida.' },
                     { value: 'autoEdit', label: 'Editar automaticamente', icon: 'codicon-edit', description: 'Edições seguras automáticas; comandos e ações destrutivas seguem a política de aprovação.' },
                     { value: 'planOnly', label: 'Somente planejar', icon: 'codicon-list-ordered', description: 'Planejar sem editar arquivos nem executar comandos.' }
@@ -2546,6 +2606,12 @@ export function renderChatInputScript(): string {
             });
 
             document.addEventListener('click', (event) => {
+                for (const { menu, trigger } of Object.values(inlinePreferences)) {
+                    if (!trigger.contains(event.target) && !menu.contains(event.target)) {
+                        menu.hidden = true;
+                        trigger.setAttribute('aria-expanded', 'false');
+                    }
+                }
                 if (!chatModeToggle.contains(event.target) && !chatModeMenu.contains(event.target)) {
                     setModeMenuOpen(false);
                 }
@@ -2578,6 +2644,11 @@ export function renderChatInputScript(): string {
                     }
                 }
                 if (event.key === 'Escape') {
+                    const inline = Object.values(inlinePreferences).find(({ menu }) => !menu.hidden);
+                    if (inline) {
+                        closeInlinePreferences();
+                        inline.trigger.focus();
+                    }
                     if (!chatModeMenu.hidden) {
                         setModeMenuOpen(false);
                         chatModeToggle.focus();
@@ -2604,6 +2675,7 @@ export function renderChatInputScript(): string {
 
             chatOptions.addEventListener('toggle', () => {
                 if (chatOptions.open) {
+                    closeInlinePreferences();
                     setModelMenuOpen(false);
                     setModeMenuOpen(false);
                     showOptionsPage();
