@@ -816,6 +816,18 @@ Evidence: run `c1-full-task-pilot-2026-10-19T20-03-23-610Z`, 30/30 cells, 366 ca
 
 Consequences: `h-full-task-completion-variance` is supported for GLM/Z.AI and not for DeepSeek. No runtime intervention is authorized by the report alone. The next gate must choose one variable: a GLM completion-shape request-option arm (C1.11 candidate) or an executor action-discipline guard (C1.12 candidate).
 
+### ADR-2026-10-20-56: Reject Reasoning Effort As A GLM Cost Lever
+
+Date: 2026-10-20. Status: accepted C1.11 result.
+
+Context: C1.10 found GLM/Z.AI cost dominated by executor completion latency with input equal to DeepSeek. The configured GLM profile ran with provider-default reasoning. Disabling thinking is rejected by Z.AI for `glm-5.3-flash`, so C1.11 compared default reasoning with `reasoning_effort: "low"`, interleaved per cell over 5 repetitions.
+
+Decision: keep the GLM profile at provider-default reasoning. Do not use reasoning effort to reduce GLM cost on agent tasks.
+
+Evidence: run `c1-full-task-pilot-2026-10-20T13-10-09-523Z`, 30/30 cells. Default verified 11/15, low verified 1/15. Low cut reasoning by 95% but provider time per verified task rose from 514s to 2,875s and tokens per verified task from 150k to 1.16M. Low skipped required evidence (refund and cart tests) and hit the step limit on contract/consumer. See `docs/diagnostics/c1-11-glm-reasoning-effort-report-2026-10-20.md`.
+
+Consequences: C1.12 (executor action discipline) proceeds next. Provider network resilience becomes a tracked candidate after C1.12, because network-failed runs, not reasoning, explained most of the gap between C1.10 and C1.11 GLM correctness.
+
 ## Open Work
 
 - Promote only durable decisions here.
