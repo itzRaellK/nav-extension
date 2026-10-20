@@ -828,6 +828,18 @@ Evidence: run `c1-full-task-pilot-2026-10-20T13-10-09-523Z`, 30/30 cells. Defaul
 
 Consequences: C1.12 (executor action discipline) proceeds next. Provider network resilience becomes a tracked candidate after C1.12, because network-failed runs, not reasoning, explained most of the gap between C1.10 and C1.11 GLM correctness.
 
+### ADR-2026-10-20-57: Keep Executor Action Discipline Guards On
+
+Date: 2026-10-20. Status: accepted C1.12 result.
+
+Context: C1.10 showed DeepSeek losing correctness to stopping without editing and to editing test files the goal did not mention.
+
+Decision: keep both guards in `src/core/agent/agentActionDiscipline.ts` enabled by default through `enableActionDiscipline`. The unrequested-test-edit guard rejects a change set that edits tests once and accepts an insisted resubmission. The premature-confirmation guard rejects once a final answer that asks permission on an explicit change goal before any mutation attempt.
+
+Evidence: run `c1-full-task-pilot-2026-10-20T15-48-49-671Z`, DeepSeek, guards off and on interleaved over 5 repetitions. Test edits fell from 2/5 to 0/5 on contract/consumer with every guarded run then passing the verifier and the independent test; local-edit cost unchanged. The premature-confirmation guard fired once; the stop-without-editing mode also occurs without a question, which it does not catch. See `docs/diagnostics/c1-12-action-discipline-report-2026-10-20.md`.
+
+Consequences: C1.12b broadens the premature-stop trigger and revises the contract/consumer benchmark scope. Provider network resilience follows.
+
 ## Open Work
 
 - Promote only durable decisions here.
