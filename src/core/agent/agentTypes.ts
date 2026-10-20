@@ -265,8 +265,20 @@ export interface AgentRunRequest {
   maxSteps?: number;
   budget?: AgentRuntimeBudget;
   autonomy?: AgentAutonomyPreset;
-  /** Premature-confirmation and unrequested-test-edit guards; on by default. */
+  /** Action discipline guards (see agentActionDiscipline); on by default. */
   enableActionDiscipline?: boolean;
+  /**
+   * Enables the premature-stop guard for this run. Set by the conversation
+   * runner on user-goal runs; subtasks and exploration leave it unset.
+   */
+  prematureStopTrigger?: "permission_request" | "before_mutation";
+  /** Set on continuations whose earlier rounds already attempted a change. */
+  priorMutationAttempted?: boolean;
+  /**
+   * The user's original request when `goal` is a runtime-built continuation
+   * or correction goal; action discipline judges intent from this.
+   */
+  userGoal?: string;
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,
@@ -369,6 +381,6 @@ export interface AgentRunMetrics {
   providerRetryAfterMs?: number;
   providerRetryCount?: number;
   providerFallbackCount?: number;
-  prematureConfirmationNudges?: number;
+  prematureStopNudges?: number;
   unrequestedTestMutationBlocks?: number;
 }

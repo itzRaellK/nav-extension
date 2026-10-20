@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "protocolVersion": "agent-fixed-task-benchmark-v1",
   "benchmarkId": "c1-fixed-task-baseline",
-  "revision": 2,
+  "revision": 3,
   "description": "C1 fixed task ladder baseline fixtures for cost per verified correct task.",
   "createdAt": "2026-09-24T00:00:00.000Z",
   "providerProfiles": [
@@ -315,9 +315,10 @@
       "allowedMutations": {
         "paths": [
           "src/auth/authService.mjs",
+          "src/auth/authTypes.mjs",
           "src/ui/LoginForm.mjs"
         ],
-        "maxFilesChanged": 2,
+        "maxFilesChanged": 3,
         "allowFormattingOnlyOutsidePaths": false
       },
       "hypothesisIds": [

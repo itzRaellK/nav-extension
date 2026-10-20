@@ -239,9 +239,9 @@ function mergeMetrics(
     providerFallbackCount:
       (previous.providerFallbackCount ?? 0) +
       (correction.providerFallbackCount ?? 0),
-    prematureConfirmationNudges:
-      (previous.prematureConfirmationNudges ?? 0) +
-      (correction.prematureConfirmationNudges ?? 0),
+    prematureStopNudges:
+      (previous.prematureStopNudges ?? 0) +
+      (correction.prematureStopNudges ?? 0),
     unrequestedTestMutationBlocks:
       (previous.unrequestedTestMutationBlocks ?? 0) +
       (correction.unrequestedTestMutationBlocks ?? 0),

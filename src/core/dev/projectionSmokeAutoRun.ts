@@ -83,6 +83,7 @@ interface ProjectionSmokeConfig {
     id: string;
     requestOptions?: Record<string, unknown>;
     enableActionDiscipline?: boolean;
+    prematureStopTrigger?: "permission_request" | "before_mutation";
   }>;
   partialReportPath?: string;
   resumeFromReportPath?: string;
@@ -1208,6 +1209,7 @@ async function runC1FullTaskPilot(
         requestOptionKeys: Object.keys(arm.requestOptions ?? {}).sort(),
         requestOptionsHash: sha256(JSON.stringify(arm.requestOptions ?? {})),
         enableActionDiscipline: arm.enableActionDiscipline ?? "default",
+        prematureStopTrigger: arm.prematureStopTrigger ?? "default",
       })),
       verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
         .length,
@@ -1258,6 +1260,7 @@ async function runC1FullTaskPilot(
           cell,
           armId,
           enableActionDiscipline: optionArm?.enableActionDiscipline,
+          prematureStopTrigger: optionArm?.prematureStopTrigger,
           repetition,
           callBudget,
           cellTimeoutMs,
@@ -1310,7 +1313,7 @@ interface C1FullTaskCellReport {
     repeatedToolRecoveries: number;
     budgetExhaustions: number;
     providerRetryCount?: number;
-    prematureConfirmationNudges?: number;
+    prematureStopNudges?: number;
     unrequestedTestMutationBlocks?: number;
   };
   toolCalls: Record<string, number>;
@@ -1360,6 +1363,7 @@ async function runC1FullTaskCell(
     cell: C1PilotCell;
     armId: string;
     enableActionDiscipline?: boolean;
+    prematureStopTrigger?: "permission_request" | "before_mutation";
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
     cellTimeoutMs: number;
@@ -1432,6 +1436,7 @@ async function runC1FullTaskCell(
       ].map((tool) => recordC1ToolCalls(tool, toolLog))),
       recentMessages: [{ role: "user", content: cell.task.objective }],
       enableActionDiscipline: options.enableActionDiscipline,
+      prematureStopTrigger: options.prematureStopTrigger,
       autonomy: cell.task.autonomy ?? "ask",
       signal: controller.signal,
       performanceTrace: new ConversationPerformanceTrace(runId),
@@ -1537,7 +1542,7 @@ async function runC1FullTaskCell(
         repeatedToolRecoveries: metrics.repeatedToolRecoveries,
         budgetExhaustions: metrics.budgetExhaustions,
         providerRetryCount: metrics.providerRetryCount,
-        prematureConfirmationNudges: metrics.prematureConfirmationNudges,
+        prematureStopNudges: metrics.prematureStopNudges,
         unrequestedTestMutationBlocks: metrics.unrequestedTestMutationBlocks,
       }
       : undefined,

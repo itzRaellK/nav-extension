@@ -3,7 +3,7 @@ import * as assert from "assert";
 import {
   asksForPermission,
   ERR_UNREQUESTED_TEST_MUTATION,
-  getPrematureConfirmationGuidance,
+  getPrematureStopGuidance,
   getUnrequestedTestMutationObservation,
   goalRequestsTestChanges,
   isExplicitMutationGoal,
@@ -103,29 +103,22 @@ suite("Agent action discipline", () => {
     };
 
     assert.match(
-      getPrematureConfirmationGuidance(base) ?? "",
+      getPrematureStopGuidance(base) ?? "",
       /already asked for this change/,
     );
     assert.strictEqual(
-      getPrematureConfirmationGuidance({ ...base, autonomy: "planOnly" }),
+      getPrematureStopGuidance({ ...base, autonomy: "planOnly" }),
       undefined,
     );
     assert.strictEqual(
-      getPrematureConfirmationGuidance({
+      getPrematureStopGuidance({
         ...base,
         goal: "What does formatPrice do?",
       }),
       undefined,
     );
     assert.strictEqual(
-      getPrematureConfirmationGuidance({
-        ...base,
-        finalContent: "Updated formatPrice and the tests pass.",
-      }),
-      undefined,
-    );
-    assert.strictEqual(
-      getPrematureConfirmationGuidance({
+      getPrematureStopGuidance({
         ...base,
         steps: [{
           index: 0,
@@ -134,6 +127,32 @@ suite("Agent action discipline", () => {
           startedAt: "",
           completedAt: "",
         }],
+      }),
+      undefined,
+    );
+  });
+
+  test("catches a stop that explains the fix without applying it", () => {
+    const explained = {
+      goal: PRICE_GOAL,
+      autonomy: "ask" as const,
+      steps: [] as AgentStep[],
+      finalContent:
+        "formatPrice should use Math.abs and prefix the sign, then toFixed(2).",
+    };
+
+    assert.match(
+      getPrematureStopGuidance(explained) ?? "",
+      /describing a fix does not apply it/,
+    );
+    assert.match(
+      getPrematureStopGuidance(explained) ?? "",
+      /no change is needed/,
+    );
+    assert.strictEqual(
+      getPrematureStopGuidance({
+        ...explained,
+        trigger: "permission_request",
       }),
       undefined,
     );
@@ -234,6 +253,7 @@ suite("Agent action discipline", () => {
     const result = await runtime.run({
       goal: PRICE_GOAL,
       autonomy: "ask",
+      prematureStopTrigger: "before_mutation",
       maxSteps: 5,
     });
 
@@ -244,7 +264,7 @@ suite("Agent action discipline", () => {
       driver.requests[1].context ?? "",
       /stopped to ask for permission/,
     );
-    assert.strictEqual(result.metrics?.prematureConfirmationNudges, 1);
+    assert.strictEqual(result.metrics?.prematureStopNudges, 1);
   });
 
   test("runtime keeps the baseline behavior when action discipline is disabled", async () => {
@@ -268,7 +288,86 @@ suite("Agent action discipline", () => {
     assert.strictEqual(executions.length, 1);
     assert.strictEqual(result.content, "Should I also update the docs?");
     assert.strictEqual(result.metrics?.unrequestedTestMutationBlocks, 0);
-    assert.strictEqual(result.metrics?.prematureConfirmationNudges, 0);
+    assert.strictEqual(result.metrics?.prematureStopNudges, 0);
+  });
+
+  test("runtime nudges an explained-but-unapplied fix by default", async () => {
+    const driver = new ScriptedDriver([
+      { type: "final", content: "Use Math.abs and prefix the sign." },
+      { type: "final", content: "No change is needed: formatPrice already handles it." },
+    ]);
+    const runtime = new AgentRuntime(driver, new AgentToolRegistry([]));
+
+    const result = await runtime.run({
+      goal: PRICE_GOAL,
+      autonomy: "ask",
+      prematureStopTrigger: "before_mutation",
+      maxSteps: 4,
+    });
+
+    assert.strictEqual(
+      result.content,
+      "No change is needed: formatPrice already handles it.",
+    );
+    assert.match(
+      driver.requests[1].context ?? "",
+      /describing a fix does not apply it/,
+    );
+    assert.strictEqual(result.metrics?.prematureStopNudges, 1);
+  });
+
+  test("runtime does not nudge continuations, subtasks or custom write tools wrongly", async () => {
+    const continuation = await new AgentRuntime(
+      new ScriptedDriver([{ type: "final", content: "Finished the remaining checks." }]),
+      new AgentToolRegistry([]),
+    ).run({
+      goal: "Continue the original task and update anything still pending.",
+      userGoal: "Explain how formatPrice handles refunds.",
+      autonomy: "ask",
+      maxSteps: 3,
+      prematureStopTrigger: "before_mutation",
+    });
+    assert.strictEqual(continuation.metrics?.prematureStopNudges, 0);
+
+    const afterEarlierEdit = await new AgentRuntime(
+      new ScriptedDriver([{ type: "final", content: "All pending work is done." }]),
+      new AgentToolRegistry([]),
+    ).run({
+      goal: PRICE_GOAL,
+      autonomy: "ask",
+      maxSteps: 3,
+      prematureStopTrigger: "before_mutation",
+      priorMutationAttempted: true,
+    });
+    assert.strictEqual(afterEarlierEdit.metrics?.prematureStopNudges, 0);
+
+    const subtask = await new AgentRuntime(
+      new ScriptedDriver([{ type: "final", content: "Verified." }]),
+      new AgentToolRegistry([]),
+    ).run({ goal: PRICE_GOAL, autonomy: "ask", maxSteps: 3 });
+    assert.strictEqual(subtask.metrics?.prematureStopNudges, 0);
+
+    const customWrite: AgentTool = {
+      name: "project.writeConfig",
+      description: "Write config.",
+      risk: "write",
+      inputSchema: { type: "object" },
+      execute: async () => ({ content: "Written." }),
+    };
+    const withCustomWrite = await new AgentRuntime(
+      new ScriptedDriver([
+        { type: "tool", name: "project.writeConfig", input: {} },
+        { type: "final", content: "Updated the config." },
+      ]),
+      new AgentToolRegistry([customWrite]),
+    ).run({
+      goal: "Update the config to enable refunds.",
+      autonomy: "autoEdit",
+      maxSteps: 4,
+      prematureStopTrigger: "before_mutation",
+    });
+    assert.strictEqual(withCustomWrite.metrics?.prematureStopNudges, 0);
+    assert.strictEqual(withCustomWrite.content, "Updated the config.");
   });
 
   test("runtime blocks an unrequested test edit before executing the plan", async () => {

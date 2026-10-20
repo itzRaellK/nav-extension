@@ -76,30 +76,46 @@ export function asksForPermission(content: string): boolean {
 }
 
 /**
- * A final answer that asks permission to edit, on a goal that already asked
- * for the edit and before any mutation, is a premature stop: tool approvals
- * are handled by the runtime, not by prose.
+ * Which final answers count as a premature stop on an explicit change goal
+ * before any mutation attempt: only permission requests (C1.12), or any
+ * final answer, including one that explains the fix without applying it.
  */
-export function getPrematureConfirmationGuidance(options: {
+export type PrematureStopTrigger = "permission_request" | "before_mutation";
+
+export const DEFAULT_PREMATURE_STOP_TRIGGER: PrematureStopTrigger =
+  "before_mutation";
+
+/**
+ * Ending before any mutation attempt on a goal that already asked for a
+ * change is a premature stop: tool approvals are handled by the runtime, not
+ * by prose, and describing a fix does not apply it.
+ */
+export function getPrematureStopGuidance(options: {
   goal: string;
   autonomy: AgentAutonomyPreset;
   steps: AgentStep[];
   finalContent: string;
+  trigger?: PrematureStopTrigger;
+  isMutatingTool?: (name: string) => boolean;
 }): string | undefined {
+  const trigger = options.trigger ?? DEFAULT_PREMATURE_STOP_TRIGGER;
+  const asked = asksForPermission(options.finalContent);
   if (
     options.autonomy === "planOnly" ||
     !isExplicitMutationGoal(options.goal) ||
-    !asksForPermission(options.finalContent) ||
-    hasAttemptedMutation(options.steps)
+    (trigger === "permission_request" && !asked) ||
+    hasAttemptedMutation(options.steps, options.isMutatingTool)
   ) {
     return undefined;
   }
 
   return [
-    "You stopped to ask for permission, but the user already asked for this change and no file has been modified yet.",
+    asked
+      ? "You stopped to ask for permission, but the user already asked for this change and no file has been modified yet."
+      : "You are finishing without modifying any file, but the user asked for a change; describing a fix does not apply it.",
     "Edit approval is handled by the tool flow; do not ask for it in prose.",
     "Plan the change with workspace.planChanges, apply it with the write tools, then verify.",
-    "Only stop without editing if the goal is genuinely ambiguous, and then name the specific ambiguity instead of asking for permission.",
+    "If after inspecting the code no change is needed, finish by stating explicitly that no change is needed and why. If the goal is genuinely ambiguous, name the specific ambiguity.",
   ].join(" ");
 }
 
@@ -180,15 +196,24 @@ function getPlannedTestMutationPaths(input: unknown): string[] {
   return Array.from(paths).sort();
 }
 
-function hasAttemptedMutation(steps: AgentStep[]): boolean {
+const DEFAULT_MUTATING_TOOL_NAMES = new Set([
+  "workspace.planChanges",
+  "workspace.applyPatch",
+  "workspace.createFile",
+  "workspace.renameFile",
+  "workspace.deleteFile",
+]);
+
+export function hasAttemptedMutation(
+  steps: AgentStep[],
+  isMutatingTool: (name: string) => boolean = (name) =>
+    DEFAULT_MUTATING_TOOL_NAMES.has(name),
+): boolean {
   return steps.some((step) =>
     step.decision.type === "tool" &&
     (
       step.decision.name === "workspace.planChanges" ||
-      step.decision.name === "workspace.applyPatch" ||
-      step.decision.name === "workspace.createFile" ||
-      step.decision.name === "workspace.renameFile" ||
-      step.decision.name === "workspace.deleteFile"
+      isMutatingTool(step.decision.name)
     )
   );
 }

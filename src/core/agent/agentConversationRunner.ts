@@ -1,3 +1,4 @@
+import { DEFAULT_PREMATURE_STOP_TRIGGER } from "./agentActionDiscipline";
 import { AIMessage, AIProvider } from "../../providers/aiProvider";
 import { ConversationPerformanceTrace } from "../performance/conversationPerformance";
 import {
@@ -111,6 +112,7 @@ export interface AgentConversationRunRequest {
   publishPlan?(plan: AgentPlan): void | Promise<void>;
   enableReadOnlyExploration?: boolean;
   enableActionDiscipline?: boolean;
+  prematureStopTrigger?: "permission_request" | "before_mutation";
   enableContinuationContextProjection?: boolean;
   enableContinuationDecisionLifecycleProjection?: boolean;
   continuationProjectionEconomicPolicy?:
@@ -231,6 +233,8 @@ export class AgentConversationRunner {
               signal: effectiveRequest.signal,
               autonomy: effectiveRequest.autonomy,
               enableActionDiscipline: effectiveRequest.enableActionDiscipline,
+              prematureStopTrigger: effectiveRequest.prematureStopTrigger ??
+                DEFAULT_PREMATURE_STOP_TRIGGER,
               maxSteps: runtimeStepBudget,
               budget: runtimeBudget,
               onActivity: effectiveRequest.onActivity,
@@ -516,10 +520,13 @@ export class AgentConversationRunner {
           const correctionRunRequest = {
             runId: `${result.runId}-correction-${attempt}`,
             goal: correctionGoal,
+            userGoal: request.goal,
             context: correctionContext,
             signal: request.signal,
             autonomy: request.autonomy,
             enableActionDiscipline: request.enableActionDiscipline,
+            prematureStopTrigger: request.prematureStopTrigger ??
+              DEFAULT_PREMATURE_STOP_TRIGGER,
             maxSteps: correctionStepBudget,
             budget: {
               ...buildConversationRuntimeBudget(correctionStepBudget),

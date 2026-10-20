@@ -1,3 +1,4 @@
+import { hasAttemptedMutation } from "./agentActionDiscipline";
 import { mergeAgentRunResults } from "./agentCorrection";
 import {
   addAgentRuntimeDecisionObservation,
@@ -190,6 +191,11 @@ export async function runAgentTaskWithContinuations(
         contextProjection,
       }),
       contextProjection,
+      userGoal: options.runRequest.userGoal ?? options.runRequest.goal,
+      priorMutationAttempted: options.runRequest.priorMutationAttempted ||
+        hasAttemptedMutation(result.steps, (name) =>
+          options.runtime.isMutatingTool(name)
+        ),
     });
 
     result = mergeAgentRunResults(result, continuation);

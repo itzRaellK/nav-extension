@@ -4,7 +4,7 @@ import {
 } from "../../providers/aiProvider";
 import {
   ERR_UNREQUESTED_TEST_MUTATION,
-  getPrematureConfirmationGuidance,
+  getPrematureStopGuidance,
   getUnrequestedTestMutationObservation,
 } from "./agentActionDiscipline";
 import {
@@ -76,7 +76,7 @@ export class AgentRuntime {
       repeatedToolRecoveries: 0,
       budgetExhaustions: 0,
       providerRetryCount: 0,
-      prematureConfirmationNudges: 0,
+      prematureStopNudges: 0,
       unrequestedTestMutationBlocks: 0,
     };
     const autonomy = request.autonomy ?? "ask";
@@ -176,22 +176,26 @@ export class AgentRuntime {
             completedAt: new Date().toISOString(),
           });
 
-          const prematureConfirmationGuidance =
+          const prematureStopGuidance =
             actionDiscipline &&
-              metrics.prematureConfirmationNudges === 0 &&
+              request.prematureStopTrigger !== undefined &&
+              !request.priorMutationAttempted &&
+              metrics.prematureStopNudges === 0 &&
               index < maxSteps - 1
-              ? getPrematureConfirmationGuidance({
-                goal: request.goal,
+              ? getPrematureStopGuidance({
+                goal: request.userGoal ?? request.goal,
                 autonomy,
                 steps: steps.slice(0, -1),
                 finalContent: decision.content,
+                trigger: request.prematureStopTrigger,
+                isMutatingTool: (name) => this.isMutatingTool(name),
               })
               : undefined;
 
-          if (prematureConfirmationGuidance) {
-            metrics.prematureConfirmationNudges =
-              (metrics.prematureConfirmationNudges ?? 0) + 1;
-            runtimeGuidance = prematureConfirmationGuidance;
+          if (prematureStopGuidance) {
+            metrics.prematureStopNudges =
+              (metrics.prematureStopNudges ?? 0) + 1;
+            runtimeGuidance = prematureStopGuidance;
             continue;
           }
 
@@ -289,7 +293,7 @@ export class AgentRuntime {
           ? getUnrequestedTestMutationObservation(
             decision,
             steps,
-            request.goal,
+            request.userGoal ?? request.goal,
           )
           : undefined);
         if (
@@ -911,6 +915,12 @@ export class AgentRuntime {
     }
 
     return errors >= MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS;
+  }
+
+  /** Whether a tool can change the workspace, directly or through a command. */
+  isMutatingTool(name: string): boolean {
+    const risk = this.tools.get(name)?.risk;
+    return risk === "write" || risk === "destructive" || risk === "execute";
   }
 
   private throwIfCanceled(signal: AbortSignal | undefined): void {

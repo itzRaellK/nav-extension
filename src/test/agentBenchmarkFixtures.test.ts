@@ -39,7 +39,7 @@ suite("Agent fixed-task benchmark fixtures", () => {
     const manifest = loadPublicManifest();
 
     assert.strictEqual(manifest.benchmarkId, "c1-fixed-task-baseline");
-    assert.strictEqual(manifest.revision, 2);
+    assert.strictEqual(manifest.revision, 3);
     assert.strictEqual(manifest.tasks.length, 6);
     assert.deepStrictEqual(
       manifest.tasks.map((task) => task.id),

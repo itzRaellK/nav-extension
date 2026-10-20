@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "protocolVersion": "agent-fixed-task-baseline-arms-v1",
   "benchmarkId": "c1-fixed-task-baseline",
-  "benchmarkRevision": 2,
+  "benchmarkRevision": 3,
   "description": "C1 baseline arms for raw replay versus the narrow B1 lifecycle projection where continuation is in scope.",
   "createdAt": "2026-09-24T00:00:00.000Z",
   "constraints": {

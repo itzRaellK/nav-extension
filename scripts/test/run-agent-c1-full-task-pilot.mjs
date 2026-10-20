@@ -18,6 +18,18 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-a-no-discipline", enableActionDiscipline: false },
     { id: "arm-b-action-discipline", enableActionDiscipline: true },
   ],
+  "premature-stop-trigger": [
+    {
+      id: "arm-a-permission-request",
+      enableActionDiscipline: true,
+      prematureStopTrigger: "permission_request",
+    },
+    {
+      id: "arm-b-before-mutation",
+      enableActionDiscipline: true,
+      prematureStopTrigger: "before_mutation",
+    },
+  ],
 };
 
 const configFileName = ".nav-projection-smoke.json";

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "benchmarkId": "c1-fixed-task-baseline",
-  "revision": 2,
+  "revision": 3,
   "evaluators": [
     {
       "taskId": "read-only-continuation-auth",
