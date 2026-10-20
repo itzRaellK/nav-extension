@@ -6,6 +6,16 @@ import { fileURLToPath } from "node:url";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, "..", "..");
+const REQUEST_OPTION_ARM_PRESETS = {
+  "glm-reasoning-effort": [
+    { id: "arm-a-default-reasoning" },
+    {
+      id: "arm-b-reasoning-low",
+      requestOptions: { reasoning_effort: "low" },
+    },
+  ],
+};
+
 const configFileName = ".nav-projection-smoke.json";
 const smokeEvent = "agent-c1-full-task-pilot";
 const artifactRoot = path.join(
@@ -23,6 +33,8 @@ const tasks = stringOption(
 );
 const taskCount = tasks.split(",").filter((task) => task.trim()).length;
 const targetCount = targets.split(",").filter((target) => target.trim()).length;
+const requestOptionArms = parseRequestOptionArms();
+const armCount = requestOptionArms?.length ?? 1;
 const repetitions = integerOption("--repetitions", 1);
 const cellTimeoutMs = integerOption("--cell-timeout-ms", 600_000);
 const maxProviderCalls = integerOption(
@@ -43,8 +55,6 @@ const allowUnavailableProfile = booleanOption(
   true,
 );
 const requestOptionsOverride = buildRequestOptionsOverride();
-const requestOptionArms = parseRequestOptionArms();
-const armCount = requestOptionArms?.length ?? 1;
 const runId = `c1-full-task-pilot-${timestamp()}`;
 const workspace = path.join(artifactRoot, runId, "workspace");
 const configPath = path.join(workspace, configFileName);
@@ -218,16 +228,6 @@ function buildRequestOptionsOverride() {
   };
   return Object.keys(merged).length ? merged : undefined;
 }
-
-const REQUEST_OPTION_ARM_PRESETS = {
-  "glm-reasoning-effort": [
-    { id: "arm-a-default-reasoning" },
-    {
-      id: "arm-b-reasoning-low",
-      requestOptions: { reasoning_effort: "low" },
-    },
-  ],
-};
 
 function parseRequestOptionArms() {
   const preset = optionalStringOption("--request-option-arms");
