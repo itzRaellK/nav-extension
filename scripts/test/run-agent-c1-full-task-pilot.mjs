@@ -18,6 +18,10 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-a-no-discipline", enableActionDiscipline: false },
     { id: "arm-b-action-discipline", enableActionDiscipline: true },
   ],
+  "network-retry": [
+    { id: "arm-a-single-retry", providerNetworkRetry: "single" },
+    { id: "arm-b-backoff-retry", providerNetworkRetry: "backoff" },
+  ],
   "premature-stop-trigger": [
     {
       id: "arm-a-permission-request",
@@ -50,6 +54,7 @@ const tasks = stringOption(
 const taskCount = tasks.split(",").filter((task) => task.trim()).length;
 const targetCount = targets.split(",").filter((target) => target.trim()).length;
 const requestOptionArms = parseRequestOptionArms();
+const networkOutage = parseNetworkOutage(optionalStringOption("--network-outage"));
 const armCount = requestOptionArms?.length ?? 1;
 const repetitions = integerOption("--repetitions", 1);
 const cellTimeoutMs = integerOption("--cell-timeout-ms", 600_000);
@@ -97,6 +102,7 @@ await writeFile(
     allowUnavailableProfile,
     ...(requestOptionsOverride ? { requestOptionsOverride } : {}),
     ...(requestOptionArms ? { requestOptionArms } : {}),
+    ...(networkOutage ? { networkOutage } : {}),
     reportPath,
     partialReportPath,
     ...(resumeFromReportPath ? { resumeFromReportPath } : {}),
@@ -269,6 +275,20 @@ function resolveResumeReport(resumeRunId) {
     );
   }
   return found;
+}
+
+function parseNetworkOutage(raw) {
+  if (!raw) {
+    return undefined;
+  }
+  const match = /^every:(\d+),ms:(\d+)$/.exec(raw);
+  if (!match || Number(match[1]) < 1 || Number(match[2]) < 1) {
+    throw new Error("--network-outage must look like every:6,ms:3000.");
+  }
+  return {
+    everyDecisionCalls: Number(match[1]),
+    outageMs: Number(match[2]),
+  };
 }
 
 function parseRequestOptionArms() {

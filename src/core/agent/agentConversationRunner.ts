@@ -113,6 +113,7 @@ export interface AgentConversationRunRequest {
   enableReadOnlyExploration?: boolean;
   enableActionDiscipline?: boolean;
   prematureStopTrigger?: "permission_request" | "before_mutation";
+  providerNetworkRetry?: "single" | "backoff";
   enableContinuationContextProjection?: boolean;
   enableContinuationDecisionLifecycleProjection?: boolean;
   continuationProjectionEconomicPolicy?:
@@ -233,6 +234,7 @@ export class AgentConversationRunner {
               signal: effectiveRequest.signal,
               autonomy: effectiveRequest.autonomy,
               enableActionDiscipline: effectiveRequest.enableActionDiscipline,
+              providerNetworkRetry: effectiveRequest.providerNetworkRetry,
               prematureStopTrigger: effectiveRequest.prematureStopTrigger ??
                 DEFAULT_PREMATURE_STOP_TRIGGER,
               maxSteps: runtimeStepBudget,
@@ -525,6 +527,7 @@ export class AgentConversationRunner {
             signal: request.signal,
             autonomy: request.autonomy,
             enableActionDiscipline: request.enableActionDiscipline,
+            providerNetworkRetry: request.providerNetworkRetry,
             prematureStopTrigger: request.prematureStopTrigger ??
               DEFAULT_PREMATURE_STOP_TRIGGER,
             maxSteps: correctionStepBudget,

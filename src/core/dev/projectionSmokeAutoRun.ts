@@ -58,6 +58,7 @@ import {
   AIChatResponse,
   AIChatUsage,
   AIProvider,
+  createAIProviderError,
 } from "../../providers/aiProvider";
 import { OpenAICompatibleProvider } from "../../providers/openaiCompatible/openaiCompatibleProvider";
 import {
@@ -84,7 +85,9 @@ interface ProjectionSmokeConfig {
     requestOptions?: Record<string, unknown>;
     enableActionDiscipline?: boolean;
     prematureStopTrigger?: "permission_request" | "before_mutation";
+    providerNetworkRetry?: "single" | "backoff";
   }>;
+  networkOutage?: { everyDecisionCalls: number; outageMs: number };
   partialReportPath?: string;
   resumeFromReportPath?: string;
   targets?: string;
@@ -1204,12 +1207,14 @@ async function runC1FullTaskPilot(
         ? path.basename(config.resumeFromReportPath)
         : undefined,
       resumedCellCount: resumedCells.length,
+      networkOutage: config.networkOutage,
       requestOptionArms: config.requestOptionArms?.map((arm) => ({
         id: arm.id,
         requestOptionKeys: Object.keys(arm.requestOptions ?? {}).sort(),
         requestOptionsHash: sha256(JSON.stringify(arm.requestOptions ?? {})),
         enableActionDiscipline: arm.enableActionDiscipline ?? "default",
         prematureStopTrigger: arm.prematureStopTrigger ?? "default",
+        providerNetworkRetry: arm.providerNetworkRetry ?? "default",
       })),
       verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
         .length,
@@ -1261,6 +1266,8 @@ async function runC1FullTaskPilot(
           armId,
           enableActionDiscipline: optionArm?.enableActionDiscipline,
           prematureStopTrigger: optionArm?.prematureStopTrigger,
+          providerNetworkRetry: optionArm?.providerNetworkRetry,
+          networkOutage: config.networkOutage,
           repetition,
           callBudget,
           cellTimeoutMs,
@@ -1328,6 +1335,7 @@ interface C1FullTaskCellReport {
   fileDeltas: C1FileDelta[];
   activityAtEnd?: { kind: string; label: string };
   providerErrors: Array<{ phase: C1FullTaskPhase; message: string }>;
+  injectedNetworkFailures: number;
   independentTest?: {
     passed: boolean;
     exitCode: number | null;
@@ -1364,6 +1372,8 @@ async function runC1FullTaskCell(
     armId: string;
     enableActionDiscipline?: boolean;
     prematureStopTrigger?: "permission_request" | "before_mutation";
+    providerNetworkRetry?: "single" | "backoff";
+    networkOutage?: { everyDecisionCalls: number; outageMs: number };
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
     cellTimeoutMs: number;
@@ -1376,16 +1386,43 @@ async function runC1FullTaskCell(
   const baseProvider = await createSmokeProvider(secretStorage, options.profile);
   const phase: { current: C1FullTaskPhase } = { current: "executor" };
   const providerErrors: Array<{ phase: C1FullTaskPhase; message: string }> = [];
+  const outage = { decisionCalls: 0, until: 0, injectedFailures: 0 };
   const phased = (role: () => C1FullTaskPhase): AIProvider => ({
     capabilities: baseProvider.capabilities,
     supportsNativeTools: baseProvider.supportsNativeTools,
     chat: async (request) => {
+      const callRole = role();
+      if (
+        options.networkOutage &&
+        (callRole === "executor" || callRole === "correction")
+      ) {
+        // Deterministic fault injection: every Nth decision call opens a
+        // connectivity outage window in which decision calls fail fast with
+        // a network error, without reaching the provider.
+        if (Date.now() >= outage.until) {
+          outage.decisionCalls += 1;
+          if (
+            outage.decisionCalls % options.networkOutage.everyDecisionCalls ===
+              0
+          ) {
+            outage.until = Date.now() + options.networkOutage.outageMs;
+          }
+        }
+        if (Date.now() < outage.until) {
+          outage.injectedFailures += 1;
+          throw createAIProviderError({
+            category: "network",
+            message: "Injected C1 network outage.",
+            provider: options.profile.provider,
+            model: options.profile.id,
+          });
+        }
+      }
       if (options.callBudget.used >= options.callBudget.max) {
         options.callBudget.exceeded = true;
         throw new Error("C1 full-task pilot provider call cap exceeded.");
       }
       options.callBudget.used += 1;
-      const callRole = role();
       try {
         return await createInstrumentedAIProvider(
           baseProvider,
@@ -1437,6 +1474,7 @@ async function runC1FullTaskCell(
       recentMessages: [{ role: "user", content: cell.task.objective }],
       enableActionDiscipline: options.enableActionDiscipline,
       prematureStopTrigger: options.prematureStopTrigger,
+      providerNetworkRetry: options.providerNetworkRetry,
       autonomy: cell.task.autonomy ?? "ask",
       signal: controller.signal,
       performanceTrace: new ConversationPerformanceTrace(runId),
@@ -1555,6 +1593,7 @@ async function runC1FullTaskCell(
     fileDeltas,
     activityAtEnd,
     providerErrors,
+    injectedNetworkFailures: outage.injectedFailures,
     independentTest,
     checks,
     score,

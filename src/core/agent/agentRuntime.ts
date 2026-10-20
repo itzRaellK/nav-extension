@@ -42,6 +42,14 @@ const MAX_IDENTICAL_CONSECUTIVE_CALLS = 2;
 const MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS = 3;
 const MAX_PROVIDER_DECISION_RETRIES = 1;
 const MAX_EMPTY_RESPONSE_DECISION_RETRIES = 2;
+const MAX_NETWORK_DECISION_RETRIES = 4;
+const NETWORK_RETRY_BASE_DELAY_MS = 1_000;
+const NETWORK_RETRY_MAX_DELAY_MS = 8_000;
+const DEFAULT_PROVIDER_NETWORK_RETRY: ProviderNetworkRetryPolicy = "backoff";
+
+export type ProviderNetworkRetryPolicy = NonNullable<
+  AgentRunRequest["providerNetworkRetry"]
+>;
 const DEFAULT_PROVIDER_RETRY_DELAY_MS = 250;
 const MAX_PROVIDER_RETRY_DELAY_MS = 1_500;
 
@@ -943,7 +951,9 @@ export class AgentRuntime {
         metrics.modelDecisions += 1;
         return await this.driver.decide(turnRequest);
       } catch (error) {
-        const maxRetries = getMaxProviderDecisionRetries(error);
+        const networkRetry = runRequest.providerNetworkRetry ??
+          DEFAULT_PROVIDER_NETWORK_RETRY;
+        const maxRetries = getMaxProviderDecisionRetries(error, networkRetry);
 
         if (!isRetryableProviderDecisionError(error) || retryAttempt >= maxRetries) {
           throw error;
@@ -961,7 +971,11 @@ export class AgentRuntime {
           };
         }
         metrics.providerRetryCount = (metrics.providerRetryCount ?? 0) + 1;
-        const retryDelayMs = getProviderRetryDelayMs(error);
+        const retryDelayMs = getProviderRetryDelayMs(
+          error,
+          retryAttempt,
+          networkRetry,
+        );
         const retryDetail = formatProviderRetryDetail(
           error,
           retryAttempt,
@@ -1040,10 +1054,20 @@ export function selectAgentTurnTools(
   );
 }
 
-function getMaxProviderDecisionRetries(error: unknown): number {
-  return isAIProviderError(error) && error.category === "empty_response"
-    ? MAX_EMPTY_RESPONSE_DECISION_RETRIES
-    : MAX_PROVIDER_DECISION_RETRIES;
+export function getMaxProviderDecisionRetries(
+  error: unknown,
+  networkRetry: ProviderNetworkRetryPolicy,
+): number {
+  if (!isAIProviderError(error)) {
+    return MAX_PROVIDER_DECISION_RETRIES;
+  }
+  if (error.category === "empty_response") {
+    return MAX_EMPTY_RESPONSE_DECISION_RETRIES;
+  }
+  if (error.category === "network" && networkRetry === "backoff") {
+    return MAX_NETWORK_DECISION_RETRIES;
+  }
+  return MAX_PROVIDER_DECISION_RETRIES;
 }
 
 function buildRunResult(
@@ -1146,9 +1170,23 @@ function isRetryableProviderDecisionError(error: unknown): boolean {
   );
 }
 
-function getProviderRetryDelayMs(error: unknown): number {
+export function getProviderRetryDelayMs(
+  error: unknown,
+  retryAttempt: number,
+  networkRetry: ProviderNetworkRetryPolicy,
+): number {
   if (!isAIProviderError(error)) {
     return DEFAULT_PROVIDER_RETRY_DELAY_MS;
+  }
+
+  if (error.category === "network" && networkRetry === "backoff") {
+    // Connectivity drops last seconds, not milliseconds: back off
+    // exponentially, honoring a longer server-provided Retry-After.
+    const backoffMs = Math.min(
+      NETWORK_RETRY_BASE_DELAY_MS * 2 ** Math.max(retryAttempt - 1, 0),
+      NETWORK_RETRY_MAX_DELAY_MS,
+    );
+    return Math.max(backoffMs, error.retryAfterMs ?? 0);
   }
 
   return Math.min(

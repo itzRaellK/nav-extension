@@ -279,6 +279,12 @@ export interface AgentRunRequest {
    * or correction goal; action discipline judges intent from this.
    */
   userGoal?: string;
+  /**
+   * Retry policy for `network` provider errors on model decisions: one quick
+   * retry (`single`, the pre-C1.13 behavior) or exponential backoff
+   * (`backoff`, default).
+   */
+  providerNetworkRetry?: "single" | "backoff";
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,
