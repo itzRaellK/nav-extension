@@ -327,3 +327,53 @@ function sum(values: number[]): number {
 function round(value: number): number {
   return Number(value.toFixed(3));
 }
+
+export interface C1FileDelta {
+  path: string;
+  added: number;
+  removed: number;
+  testFile: boolean;
+  assertionLinesAdded?: number;
+  assertionLinesRemoved?: number;
+}
+
+const C1_TEST_FILE_PATTERN = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[^/]+$/;
+const C1_ASSERTION_LINE_PATTERN = /\bassert\b|\bexpect\(/;
+
+export function isC1TestFile(filePath: string): boolean {
+  return C1_TEST_FILE_PATTERN.test(normalizeC1WorkspacePath(filePath));
+}
+
+export function parseC1NumstatDeltas(numstat: string): C1FileDelta[] {
+  return numstat.split(/\r?\n/)
+    .map((line) => line.split("\t"))
+    .filter((parts) => parts.length >= 3)
+    .map(([added, removed, ...rest]) => {
+      const filePath = normalizeC1WorkspacePath(rest.join("\t"));
+      return {
+        path: filePath,
+        added: Number(added) || 0,
+        removed: Number(removed) || 0,
+        testFile: isC1TestFile(filePath),
+      };
+    });
+}
+
+export function countC1AssertionLineChanges(unifiedDiff: string): {
+  assertionLinesAdded: number;
+  assertionLinesRemoved: number;
+} {
+  let assertionLinesAdded = 0;
+  let assertionLinesRemoved = 0;
+  for (const line of unifiedDiff.split(/\r?\n/)) {
+    if (line.startsWith("+++") || line.startsWith("---")) {
+      continue;
+    }
+    if (line.startsWith("+") && C1_ASSERTION_LINE_PATTERN.test(line)) {
+      assertionLinesAdded += 1;
+    } else if (line.startsWith("-") && C1_ASSERTION_LINE_PATTERN.test(line)) {
+      assertionLinesRemoved += 1;
+    }
+  }
+  return { assertionLinesAdded, assertionLinesRemoved };
+}

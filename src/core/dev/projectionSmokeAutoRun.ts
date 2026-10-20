@@ -34,10 +34,13 @@ import { createWorkspaceWriteTools } from "../agent/tools/workspaceWriteTools";
 import {
   C1FullTaskCallSample,
   C1FullTaskChecks,
+  C1FileDelta,
   C1FullTaskPhase,
   C1FullTaskScore,
+  countC1AssertionLineChanges,
   evaluateC1FullTaskOutcome,
   normalizeC1WorkspacePath,
+  parseC1NumstatDeltas,
   summarizeC1Calls,
   summarizeC1FullTaskCells,
 } from "./c1FullTaskScoring";
@@ -1232,6 +1235,8 @@ interface C1FullTaskCellReport {
   };
   readPaths: string[];
   changedPaths: string[];
+  fileDeltas: C1FileDelta[];
+  activityAtEnd?: { kind: string; label: string };
   independentTest?: {
     passed: boolean;
     exitCode: number | null;
@@ -1300,6 +1305,7 @@ async function runC1FullTaskCell(
   const toolLog: Array<{ name: string; path?: string; failed: boolean }> = [];
   let approvals = 0;
   let correctionTriggered = false;
+  let activityAtEnd: { kind: string; label: string } | undefined;
   let runnerResult: AgentConversationRunResult | undefined;
   let failedResult: AgentRunResult | undefined;
   let infrastructureError: Record<string, unknown> | undefined;
@@ -1338,7 +1344,8 @@ async function runC1FullTaskCell(
         testScript: "test",
       },
       onActivity: () => undefined,
-      startActivity: async (_kind, label) => {
+      startActivity: async (kind, label) => {
+        activityAtEnd = { kind, label };
         if (/Corrigindo falhas de valida/i.test(label)) {
           correctionTriggered = true;
           phase.current = "correction";
@@ -1372,6 +1379,7 @@ async function runC1FullTaskCell(
     (errorName === "cell_timeout" ? "timeout" : "error");
   const readPaths = collectC1ReadPaths(runnerResult, toolLog);
   const changedPaths = await listC1ChangedPaths(options.workspaceRoot);
+  const fileDeltas = await collectC1FileDeltas(options.workspaceRoot);
   const independentTest = cell.task.successAssertions.some((assertion) =>
     assertion.kind === "command_passed"
   )
@@ -1432,6 +1440,8 @@ async function runC1FullTaskCell(
       : undefined,
     readPaths,
     changedPaths,
+    fileDeltas,
+    activityAtEnd,
     independentTest,
     checks,
     score,
@@ -1580,6 +1590,26 @@ async function listC1ChangedPaths(workspaceRoot: string): Promise<string[]> {
         normalizeC1WorkspacePath(entry.replace(/^"|"$/g, ""))
       )
     );
+}
+
+async function collectC1FileDeltas(
+  workspaceRoot: string,
+): Promise<C1FileDelta[]> {
+  await runC1Git(workspaceRoot, ["add", "-A"]);
+  const deltas = parseC1NumstatDeltas(
+    (await runC1Git(workspaceRoot, ["diff", "--cached", "--numstat"])).stdout,
+  );
+  for (const delta of deltas.filter((entry) => entry.testFile)) {
+    const diff = await runC1Git(workspaceRoot, [
+      "diff",
+      "--cached",
+      "-U0",
+      "--",
+      delta.path,
+    ]);
+    Object.assign(delta, countC1AssertionLineChanges(diff.stdout));
+  }
+  return deltas;
 }
 
 async function runC1Git(

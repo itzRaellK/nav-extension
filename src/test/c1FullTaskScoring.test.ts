@@ -8,7 +8,10 @@ import {
   C1FullTaskObservedOutcome,
   C1FullTaskScoringTask,
   c1FullTaskStats,
+  countC1AssertionLineChanges,
   evaluateC1FullTaskOutcome,
+  isC1TestFile,
+  parseC1NumstatDeltas,
   summarizeC1FullTaskCells,
 } from "../core/dev/c1FullTaskScoring";
 
@@ -264,6 +267,44 @@ suite("C1 full-task scoring", () => {
       p90: 61.6,
       max: 100,
       mean: 22,
+    });
+  });
+
+  test("parses numstat deltas and flags test files", () => {
+    assert.deepStrictEqual(
+      parseC1NumstatDeltas(
+        "3\t1\tsrc/priceFormat.mjs\n2\t4\ttests/priceFormat.test.mjs\n-\t-\tlogo.png\n",
+      ),
+      [
+        { path: "src/priceFormat.mjs", added: 3, removed: 1, testFile: false },
+        {
+          path: "tests/priceFormat.test.mjs",
+          added: 2,
+          removed: 4,
+          testFile: true,
+        },
+        { path: "logo.png", added: 0, removed: 0, testFile: false },
+      ],
+    );
+    assert.ok(isC1TestFile("src/auth/userService.test.mjs"));
+    assert.ok(isC1TestFile("__tests__/login.js"));
+    assert.ok(!isC1TestFile("src/testing/helpers.mjs"));
+  });
+
+  test("counts assertion lines removed from a weakened test", () => {
+    const diff = [
+      "diff --git a/tests/priceFormat.refunds.test.mjs b/tests/priceFormat.refunds.test.mjs",
+      "--- a/tests/priceFormat.refunds.test.mjs",
+      "+++ b/tests/priceFormat.refunds.test.mjs",
+      "@@ -4 +3,0 @@",
+      "-assert.equal(formatPrice(-250), \"-$2.50\");",
+      "+// refunds are not supported yet",
+      "+expect(formatPrice(0)).toBe(\"$0.00\");",
+    ].join("\n");
+
+    assert.deepStrictEqual(countC1AssertionLineChanges(diff), {
+      assertionLinesAdded: 1,
+      assertionLinesRemoved: 1,
     });
   });
 
