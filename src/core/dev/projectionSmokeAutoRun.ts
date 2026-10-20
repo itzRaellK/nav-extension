@@ -82,6 +82,7 @@ interface ProjectionSmokeConfig {
   requestOptionArms?: Array<{
     id: string;
     requestOptions?: Record<string, unknown>;
+    enableActionDiscipline?: boolean;
   }>;
   partialReportPath?: string;
   resumeFromReportPath?: string;
@@ -1206,6 +1207,7 @@ async function runC1FullTaskPilot(
         id: arm.id,
         requestOptionKeys: Object.keys(arm.requestOptions ?? {}).sort(),
         requestOptionsHash: sha256(JSON.stringify(arm.requestOptions ?? {})),
+        enableActionDiscipline: arm.enableActionDiscipline ?? "default",
       })),
       verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
         .length,
@@ -1255,6 +1257,7 @@ async function runC1FullTaskPilot(
           profile,
           cell,
           armId,
+          enableActionDiscipline: optionArm?.enableActionDiscipline,
           repetition,
           callBudget,
           cellTimeoutMs,
@@ -1307,6 +1310,8 @@ interface C1FullTaskCellReport {
     repeatedToolRecoveries: number;
     budgetExhaustions: number;
     providerRetryCount?: number;
+    prematureConfirmationNudges?: number;
+    unrequestedTestMutationBlocks?: number;
   };
   toolCalls: Record<string, number>;
   finalResponse?: {
@@ -1354,6 +1359,7 @@ async function runC1FullTaskCell(
     profile: ModelProfile;
     cell: C1PilotCell;
     armId: string;
+    enableActionDiscipline?: boolean;
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
     cellTimeoutMs: number;
@@ -1425,6 +1431,7 @@ async function runC1FullTaskCell(
         ...createTestTools(),
       ].map((tool) => recordC1ToolCalls(tool, toolLog))),
       recentMessages: [{ role: "user", content: cell.task.objective }],
+      enableActionDiscipline: options.enableActionDiscipline,
       autonomy: cell.task.autonomy ?? "ask",
       signal: controller.signal,
       performanceTrace: new ConversationPerformanceTrace(runId),
@@ -1530,6 +1537,8 @@ async function runC1FullTaskCell(
         repeatedToolRecoveries: metrics.repeatedToolRecoveries,
         budgetExhaustions: metrics.budgetExhaustions,
         providerRetryCount: metrics.providerRetryCount,
+        prematureConfirmationNudges: metrics.prematureConfirmationNudges,
+        unrequestedTestMutationBlocks: metrics.unrequestedTestMutationBlocks,
       }
       : undefined,
     toolCalls: countC1ToolCalls(toolLog),

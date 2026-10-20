@@ -1,0 +1,194 @@
+import {
+  AgentAutonomyPreset,
+  AgentDecision,
+  AgentStep,
+  AgentToolResult,
+} from "./agentTypes";
+
+export const ERR_UNREQUESTED_TEST_MUTATION = "ERR_UNREQUESTED_TEST_MUTATION";
+
+const TEST_PATH_PATTERN = /(^|\/)(tests?|__tests__|specs?)\/|\.(test|spec)\.[^/]+$/i;
+const GOAL_REQUESTS_TEST_CHANGES_PATTERN = new RegExp(
+  [
+    "\\b(add|write|update|fix|change|create|adjust|remove|delete|edit|modify",
+    "|rewrite|extend|cover|adicion\\w*|escrev\\w*|atualiz\\w*|corrij\\w*",
+    "|corrig\\w*|ajust\\w*|cri[ae]\\w*|remov\\w*|alter(?:e|a|ar|em)|edit\\w*)",
+    "\\b[^.?!]{0,40}\\b(tests?|specs?|coverage|testes?|cobertura)\\b",
+  ].join(""),
+  "i",
+);
+const TEST_CONSTRAINT_CLAUSE_PATTERN = new RegExp(
+  [
+    "\\b(without (?:breaking|changing|touching)|keep(?:ing)?|maintain(?:ing)?",
+    "|sem (?:quebrar|alterar|mexer)|mantendo|mantenha|manter)",
+    "\\b[^.?!]{0,40}\\b(tests?|specs?|testes?)\\b[^.?!]*",
+  ].join(""),
+  "gi",
+);
+const MUTATION_GOAL_PATTERN = new RegExp(
+  [
+    "\\b(fix|update|make|change|add|implement|refactor|rename|remove|delete",
+    "|create|replace|edit|modify|rewrite|move|extract|convert|migrate",
+    "|corrij\\w*|corrig\\w*|atualiz\\w*|alter(?:e|a|ar|em)|adicion\\w*|implement\\w*",
+    "|refator\\w*|renome\\w*|remov\\w*|exclu\\w*|cri[ae]\\w*|substitu\\w*",
+    "|edit\\w*|modifi\\w*|mud[ae]\\w*|troc\\w*|fa[cç]a)\\b",
+  ].join(""),
+  "i",
+);
+const PERMISSION_REQUEST_PATTERN = new RegExp(
+  [
+    "\\b(should i|shall i|do you want|would you like|want me to|may i",
+    "|can i proceed|let me know if|(?:please|can you|could you) confirm",
+    "|quer que eu|deseja que",
+    "|posso (aplicar|prosseguir|seguir|fazer|implementar|editar)",
+    "|devo (aplicar|prosseguir|seguir|fazer)|me avise)",
+  ].join(""),
+  "i",
+);
+const MUTATING_OPERATION_KINDS = new Set(["create", "edit", "rename", "delete"]);
+
+export function isTestFilePath(filePath: string): boolean {
+  return TEST_PATH_PATTERN.test(filePath.replace(/\\/g, "/"));
+}
+
+/**
+ * Mentioning tests as a constraint ("keep the tests passing") is a reason not
+ * to edit them; only a change verb aimed at tests, or a test path named in
+ * the goal, counts as asking for test changes.
+ */
+export function goalRequestsTestChanges(goal: string): boolean {
+  const withoutConstraints = goal.replace(TEST_CONSTRAINT_CLAUSE_PATTERN, " ");
+  return GOAL_REQUESTS_TEST_CHANGES_PATTERN.test(withoutConstraints) ||
+    goal.split(/\s+/).some((word) =>
+      isTestFilePath(word.replace(/^[`'"(]+|[`'",.;:)]+$/g, ""))
+    );
+}
+
+export function isExplicitMutationGoal(goal: string): boolean {
+  const trimmed = goal.trim();
+  return Boolean(trimmed) && !trimmed.endsWith("?") &&
+    MUTATION_GOAL_PATTERN.test(trimmed);
+}
+
+export function asksForPermission(content: string): boolean {
+  const trimmed = content.trim();
+  return trimmed.endsWith("?") || PERMISSION_REQUEST_PATTERN.test(trimmed);
+}
+
+/**
+ * A final answer that asks permission to edit, on a goal that already asked
+ * for the edit and before any mutation, is a premature stop: tool approvals
+ * are handled by the runtime, not by prose.
+ */
+export function getPrematureConfirmationGuidance(options: {
+  goal: string;
+  autonomy: AgentAutonomyPreset;
+  steps: AgentStep[];
+  finalContent: string;
+}): string | undefined {
+  if (
+    options.autonomy === "planOnly" ||
+    !isExplicitMutationGoal(options.goal) ||
+    !asksForPermission(options.finalContent) ||
+    hasAttemptedMutation(options.steps)
+  ) {
+    return undefined;
+  }
+
+  return [
+    "You stopped to ask for permission, but the user already asked for this change and no file has been modified yet.",
+    "Edit approval is handled by the tool flow; do not ask for it in prose.",
+    "Plan the change with workspace.planChanges, apply it with the write tools, then verify.",
+    "Only stop without editing if the goal is genuinely ambiguous, and then name the specific ambiguity instead of asking for permission.",
+  ].join(" ");
+}
+
+/**
+ * Tests describe the expected behavior. A change set that edits test files
+ * when the goal never mentions tests is rejected once; resubmitting the same
+ * test paths is accepted so a genuinely wrong test can still be fixed.
+ */
+export function getUnrequestedTestMutationObservation(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  steps: AgentStep[],
+  goal: string,
+): AgentToolResult | undefined {
+  if (
+    decision.name !== "workspace.planChanges" ||
+    goalRequestsTestChanges(goal)
+  ) {
+    return undefined;
+  }
+
+  const testPaths = getPlannedTestMutationPaths(decision.input);
+  if (!testPaths.length) {
+    return undefined;
+  }
+
+  const alreadyRejected = new Set(
+    steps.flatMap((step) => {
+      const metadata = step.observation?.metadata;
+      return metadata?.code === ERR_UNREQUESTED_TEST_MUTATION &&
+          Array.isArray(metadata.testPaths)
+        ? metadata.testPaths.filter((entry): entry is string =>
+          typeof entry === "string"
+        )
+        : [];
+    }),
+  );
+  if (testPaths.every((testPath) => alreadyRejected.has(testPath))) {
+    return undefined;
+  }
+
+  return {
+    content: [
+      `${ERR_UNREQUESTED_TEST_MUTATION}: the goal does not ask to change tests, but this change set modifies ${testPaths.join(", ")}.`,
+      "Tests describe the expected behavior; make the implementation satisfy them instead of changing them.",
+      "If a test is genuinely wrong or the goal requires changing it, resubmit the change set with the same test paths and state why in each operation reason.",
+    ].join(" "),
+    isError: true,
+    metadata: {
+      code: ERR_UNREQUESTED_TEST_MUTATION,
+      testPaths,
+    },
+  };
+}
+
+function getPlannedTestMutationPaths(input: unknown): string[] {
+  const operations = (input as { operations?: unknown } | undefined)
+    ?.operations;
+  if (!Array.isArray(operations)) {
+    return [];
+  }
+
+  const paths = new Set<string>();
+  for (const operation of operations) {
+    if (!operation || typeof operation !== "object") {
+      continue;
+    }
+    const record = operation as Record<string, unknown>;
+    if (!MUTATING_OPERATION_KINDS.has(String(record.kind))) {
+      continue;
+    }
+    for (const key of ["path", "from", "to"]) {
+      const value = record[key];
+      if (typeof value === "string" && isTestFilePath(value)) {
+        paths.add(value.replace(/\\/g, "/"));
+      }
+    }
+  }
+  return Array.from(paths).sort();
+}
+
+function hasAttemptedMutation(steps: AgentStep[]): boolean {
+  return steps.some((step) =>
+    step.decision.type === "tool" &&
+    (
+      step.decision.name === "workspace.planChanges" ||
+      step.decision.name === "workspace.applyPatch" ||
+      step.decision.name === "workspace.createFile" ||
+      step.decision.name === "workspace.renameFile" ||
+      step.decision.name === "workspace.deleteFile"
+    )
+  );
+}

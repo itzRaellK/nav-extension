@@ -3,6 +3,11 @@ import {
   type AIProviderError,
 } from "../../providers/aiProvider";
 import {
+  ERR_UNREQUESTED_TEST_MUTATION,
+  getPrematureConfirmationGuidance,
+  getUnrequestedTestMutationObservation,
+} from "./agentActionDiscipline";
+import {
   AgentActivity,
   AgentActivityKind,
   AgentApprovalPrompt,
@@ -71,8 +76,11 @@ export class AgentRuntime {
       repeatedToolRecoveries: 0,
       budgetExhaustions: 0,
       providerRetryCount: 0,
+      prematureConfirmationNudges: 0,
+      unrequestedTestMutationBlocks: 0,
     };
     const autonomy = request.autonomy ?? "ask";
+    const actionDiscipline = request.enableActionDiscipline !== false;
     let runtimeGuidance: string | undefined;
     const maxSteps = Math.min(
       50,
@@ -168,6 +176,25 @@ export class AgentRuntime {
             completedAt: new Date().toISOString(),
           });
 
+          const prematureConfirmationGuidance =
+            actionDiscipline &&
+              metrics.prematureConfirmationNudges === 0 &&
+              index < maxSteps - 1
+              ? getPrematureConfirmationGuidance({
+                goal: request.goal,
+                autonomy,
+                steps: steps.slice(0, -1),
+                finalContent: decision.content,
+              })
+              : undefined;
+
+          if (prematureConfirmationGuidance) {
+            metrics.prematureConfirmationNudges =
+              (metrics.prematureConfirmationNudges ?? 0) + 1;
+            runtimeGuidance = prematureConfirmationGuidance;
+            continue;
+          }
+
           if (unappliedChangeSet) {
             const message = [
               "Agent stopped after planning changes without applying them.",
@@ -258,7 +285,20 @@ export class AgentRuntime {
         const knownMissingFileObservation = getKnownMissingFileObservation(
           decision,
           steps,
-        );
+        ) ?? (actionDiscipline
+          ? getUnrequestedTestMutationObservation(
+            decision,
+            steps,
+            request.goal,
+          )
+          : undefined);
+        if (
+          knownMissingFileObservation?.metadata?.code ===
+            ERR_UNREQUESTED_TEST_MUTATION
+        ) {
+          metrics.unrequestedTestMutationBlocks =
+            (metrics.unrequestedTestMutationBlocks ?? 0) + 1;
+        }
 
         if (knownMissingFileObservation) {
           metrics.failedToolCalls += 1;
@@ -281,7 +321,10 @@ export class AgentRuntime {
             runId,
             kind: "tool",
             status: "failed",
-            label: `Evitando caminho inexistente em ${decision.name}`,
+            label: knownMissingFileObservation.metadata?.code ===
+                ERR_UNREQUESTED_TEST_MUTATION
+              ? "Preservando testes que o pedido não mencionou"
+              : `Evitando caminho inexistente em ${decision.name}`,
             detail: this.getObservationDetail(knownMissingFileObservation.content),
             startedAt,
             completedAt,

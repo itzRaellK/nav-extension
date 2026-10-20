@@ -110,6 +110,7 @@ export interface AgentConversationRunRequest {
   ): Promise<AgentApprovalDecision>;
   publishPlan?(plan: AgentPlan): void | Promise<void>;
   enableReadOnlyExploration?: boolean;
+  enableActionDiscipline?: boolean;
   enableContinuationContextProjection?: boolean;
   enableContinuationDecisionLifecycleProjection?: boolean;
   continuationProjectionEconomicPolicy?:
@@ -229,6 +230,7 @@ export class AgentConversationRunner {
               context: agentContext,
               signal: effectiveRequest.signal,
               autonomy: effectiveRequest.autonomy,
+              enableActionDiscipline: effectiveRequest.enableActionDiscipline,
               maxSteps: runtimeStepBudget,
               budget: runtimeBudget,
               onActivity: effectiveRequest.onActivity,
@@ -517,6 +519,7 @@ export class AgentConversationRunner {
             context: correctionContext,
             signal: request.signal,
             autonomy: request.autonomy,
+            enableActionDiscipline: request.enableActionDiscipline,
             maxSteps: correctionStepBudget,
             budget: {
               ...buildConversationRuntimeBudget(correctionStepBudget),

@@ -14,6 +14,10 @@ const REQUEST_OPTION_ARM_PRESETS = {
       requestOptions: { reasoning_effort: "low" },
     },
   ],
+  "action-discipline": [
+    { id: "arm-a-no-discipline", enableActionDiscipline: false },
+    { id: "arm-b-action-discipline", enableActionDiscipline: true },
+  ],
 };
 
 const configFileName = ".nav-projection-smoke.json";

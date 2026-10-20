@@ -265,6 +265,8 @@ export interface AgentRunRequest {
   maxSteps?: number;
   budget?: AgentRuntimeBudget;
   autonomy?: AgentAutonomyPreset;
+  /** Premature-confirmation and unrequested-test-edit guards; on by default. */
+  enableActionDiscipline?: boolean;
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,
@@ -367,4 +369,6 @@ export interface AgentRunMetrics {
   providerRetryAfterMs?: number;
   providerRetryCount?: number;
   providerFallbackCount?: number;
+  prematureConfirmationNudges?: number;
+  unrequestedTestMutationBlocks?: number;
 }
