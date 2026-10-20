@@ -77,6 +77,10 @@ interface ProjectionSmokeConfig {
   runId?: string;
   tasks?: string;
   cellTimeoutMs?: number;
+  requestOptionArms?: Array<{
+    id: string;
+    requestOptions?: Record<string, unknown>;
+  }>;
   targets?: string;
   maxProviderCalls?: number;
   timeoutMs?: number;
@@ -1131,9 +1135,12 @@ async function runC1FullTaskPilot(
     );
   }
   const repetitions = normalizePositiveInteger(config.repetitions, 1);
+  const optionArms = config.requestOptionArms?.length
+    ? config.requestOptionArms
+    : [undefined];
   const maxProviderCalls = normalizePositiveInteger(
     config.maxProviderCalls,
-    cells.length * repetitions * 20,
+    cells.length * optionArms.length * repetitions * 20,
   );
   const cellTimeoutMs = normalizePositiveInteger(config.cellTimeoutMs, 600_000);
   const callBudget = { used: 0, max: maxProviderCalls, exceeded: false };
@@ -1142,27 +1149,41 @@ async function runC1FullTaskPilot(
   const reports: C1FullTaskCellReport[] = [];
   for (let repetition = 1; repetition <= repetitions; repetition += 1) {
     for (const cell of cells) {
-      const profile = constrainC1FullTaskProfile(
-        await resolveProfile(
-          secretStorage,
-          cell.target.provider,
-          cell.target.model,
-          Boolean(config.allowUnavailableProfile),
-        ),
-        config,
-      );
-      reports.push(await runC1FullTaskCell(secretStorage, {
-        workspaceRoot,
-        fixtureDirectory: path.resolve(
-          extensionPath,
-          cell.task.workspace.fixturePath ?? "",
-        ),
-        profile,
-        cell,
-        repetition,
-        callBudget,
-        cellTimeoutMs,
-      }));
+      for (const optionArm of optionArms) {
+        const profile = constrainC1FullTaskProfile(
+          await resolveProfile(
+            secretStorage,
+            cell.target.provider,
+            cell.target.model,
+            Boolean(config.allowUnavailableProfile),
+          ),
+          {
+            ...config,
+            requestOptionsOverride: optionArm?.requestOptions
+              ? {
+                ...(config.requestOptionsOverride ?? {}),
+                ...optionArm.requestOptions,
+              }
+              : config.requestOptionsOverride,
+          },
+        );
+        reports.push(await runC1FullTaskCell(secretStorage, {
+          workspaceRoot,
+          fixtureDirectory: path.resolve(
+            extensionPath,
+            cell.task.workspace.fixturePath ?? "",
+          ),
+          profile,
+          cell,
+          armId: optionArm?.id ?? cell.arm.id,
+          repetition,
+          callBudget,
+          cellTimeoutMs,
+        }));
+        if (callBudget.exceeded) {
+          break;
+        }
+      }
       if (callBudget.exceeded) {
         break;
       }
@@ -1192,7 +1213,12 @@ async function runC1FullTaskPilot(
     callCapExceeded: callBudget.exceeded,
     cellTimeoutMs,
     cellCount: reports.length,
-    plannedCellCount: cells.length * repetitions,
+    plannedCellCount: cells.length * optionArms.length * repetitions,
+    requestOptionArms: config.requestOptionArms?.map((arm) => ({
+      id: arm.id,
+      requestOptionKeys: Object.keys(arm.requestOptions ?? {}).sort(),
+      requestOptionsHash: sha256(JSON.stringify(arm.requestOptions ?? {})),
+    })),
     verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
       .length,
     infrastructureFailures,
@@ -1237,6 +1263,7 @@ interface C1FullTaskCellReport {
   changedPaths: string[];
   fileDeltas: C1FileDelta[];
   activityAtEnd?: { kind: string; label: string };
+  providerErrors: Array<{ phase: C1FullTaskPhase; message: string }>;
   independentTest?: {
     passed: boolean;
     exitCode: number | null;
@@ -1270,6 +1297,7 @@ async function runC1FullTaskCell(
     fixtureDirectory: string;
     profile: ModelProfile;
     cell: C1PilotCell;
+    armId: string;
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
     cellTimeoutMs: number;
@@ -1281,6 +1309,7 @@ async function runC1FullTaskCell(
   const collector = new AIProviderTelemetryCollector();
   const baseProvider = await createSmokeProvider(secretStorage, options.profile);
   const phase: { current: C1FullTaskPhase } = { current: "executor" };
+  const providerErrors: Array<{ phase: C1FullTaskPhase; message: string }> = [];
   const phased = (role: () => C1FullTaskPhase): AIProvider => ({
     capabilities: baseProvider.capabilities,
     supportsNativeTools: baseProvider.supportsNativeTools,
@@ -1290,8 +1319,20 @@ async function runC1FullTaskCell(
         throw new Error("C1 full-task pilot provider call cap exceeded.");
       }
       options.callBudget.used += 1;
-      return createInstrumentedAIProvider(baseProvider, collector, role())
-        .chat(request);
+      const callRole = role();
+      try {
+        return await createInstrumentedAIProvider(
+          baseProvider,
+          collector,
+          callRole,
+        ).chat(request);
+      } catch (error) {
+        providerErrors.push({
+          phase: callRole,
+          message: String((error as Error)?.message ?? error).slice(0, 200),
+        });
+        throw error;
+      }
     },
   });
   const runId = [
@@ -1299,6 +1340,7 @@ async function runC1FullTaskCell(
     options.repetition,
     cell.task.id,
     cell.providerProfile.id,
+    options.armId,
   ].join("-");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.cellTimeoutMs);
@@ -1416,7 +1458,7 @@ async function runC1FullTaskCell(
     requestedProvider: cell.target.requestedProvider,
     provider: cell.target.provider,
     model: cell.target.model,
-    armId: cell.arm.id,
+    armId: options.armId,
     runStatus,
     verificationStatus: runnerResult?.verification?.status,
     reviewStatus: runnerResult?.review?.status,
@@ -1442,6 +1484,7 @@ async function runC1FullTaskCell(
     changedPaths,
     fileDeltas,
     activityAtEnd,
+    providerErrors,
     independentTest,
     checks,
     score,

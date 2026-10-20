@@ -70,6 +70,7 @@ export interface C1FullTaskCallSample {
 export interface C1FullTaskCellSummaryInput {
   taskId: string;
   providerProfileId: string;
+  armId?: string;
   correctionTriggered: boolean;
   elapsedMs: number;
   score: C1FullTaskScore;
@@ -176,7 +177,7 @@ function assertionHolds(
 export function summarizeC1FullTaskCells(cells: C1FullTaskCellSummaryInput[]) {
   const groups = new Map<string, C1FullTaskCellSummaryInput[]>();
   for (const cell of cells) {
-    const key = `${cell.providerProfileId}::${cell.taskId}`;
+    const key = `${cell.providerProfileId}::${cell.taskId}::${cell.armId ?? ""}`;
     const group = groups.get(key) ?? [];
     group.push(cell);
     groups.set(key, group);
@@ -191,6 +192,7 @@ export function summarizeC1FullTaskCells(cells: C1FullTaskCellSummaryInput[]) {
     return {
       taskId: first.taskId,
       providerProfileId: first.providerProfileId,
+      armId: first.armId,
       runs: group.length,
       verifiedCorrect,
       correctionTriggered: group.filter((cell) => cell.correctionTriggered)
@@ -218,7 +220,8 @@ export function summarizeC1FullTaskCells(cells: C1FullTaskCellSummaryInput[]) {
     };
   }).sort((left, right) =>
     left.providerProfileId.localeCompare(right.providerProfileId) ||
-    left.taskId.localeCompare(right.taskId)
+    left.taskId.localeCompare(right.taskId) ||
+    (left.armId ?? "").localeCompare(right.armId ?? "")
   );
 }
 

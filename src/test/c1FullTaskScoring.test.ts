@@ -246,6 +246,31 @@ suite("C1 full-task scoring", () => {
     });
   });
 
+  test("keeps interleaved request-option arms in separate groups", () => {
+    const base = {
+      taskId: "local-edit-cart-count",
+      providerProfileId: "glm-low",
+      correctionTriggered: false,
+      elapsedMs: 1_000,
+      score: { verifiedCorrect: true, blockerReasons: [] },
+      calls: [sample("executor", 1_000, 100, 10, 0)],
+    };
+
+    const groups = summarizeC1FullTaskCells([
+      { ...base, armId: "arm-b-reasoning-low" },
+      { ...base, armId: "arm-a-default-reasoning" },
+      { ...base, armId: "arm-b-reasoning-low" },
+    ]);
+
+    assert.deepStrictEqual(
+      groups.map((group) => [group.armId, group.runs]),
+      [
+        ["arm-a-default-reasoning", 1],
+        ["arm-b-reasoning-low", 2],
+      ],
+    );
+  });
+
   test("reports no cost per verified task when nothing verified", () => {
     const [summary] = summarizeC1FullTaskCells([{
       taskId: "local-edit-cart-count",

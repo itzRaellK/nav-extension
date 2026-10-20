@@ -600,7 +600,8 @@
     "test:agent:c1-diagnostic-pilot": "npm run compile-tests && npm run compile && node scripts/test/run-agent-fixed-task-diagnostic-pilot.mjs",
     "test:agent:c1-repeat-pilot": "npm run compile-tests && npm run compile && node scripts/test/run-agent-fixed-task-diagnostic-pilot.mjs --repetitions=10 --max-provider-calls=140 --timeout-ms=900000 --print-cells=false",
     "test:agent:c1-full-task-pilot": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs",
-    "test:agent:c1-full-task-repeat": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --repetitions=5 --max-provider-calls=600 --print-cells=false"
+    "test:agent:c1-full-task-repeat": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --repetitions=5 --max-provider-calls=600 --print-cells=false",
+    "test:agent:c1-11-glm-reasoning": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --request-option-arms=glm-reasoning-effort --repetitions=5 --max-provider-calls=700 --print-cells=false"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",

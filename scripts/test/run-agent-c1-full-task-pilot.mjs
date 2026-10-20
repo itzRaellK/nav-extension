@@ -27,11 +27,11 @@ const repetitions = integerOption("--repetitions", 1);
 const cellTimeoutMs = integerOption("--cell-timeout-ms", 600_000);
 const maxProviderCalls = integerOption(
   "--max-provider-calls",
-  taskCount * targetCount * repetitions * 20,
+  taskCount * targetCount * armCount * repetitions * 20,
 );
 const timeoutMs = integerOption(
   "--timeout-ms",
-  taskCount * targetCount * repetitions * cellTimeoutMs,
+  taskCount * targetCount * armCount * repetitions * cellTimeoutMs,
 );
 const maxOutputTokensOption = optionalStringOption("--max-output-tokens");
 const maxOutputTokens = maxOutputTokensOption === undefined
@@ -43,6 +43,8 @@ const allowUnavailableProfile = booleanOption(
   true,
 );
 const requestOptionsOverride = buildRequestOptionsOverride();
+const requestOptionArms = parseRequestOptionArms();
+const armCount = requestOptionArms?.length ?? 1;
 const runId = `c1-full-task-pilot-${timestamp()}`;
 const workspace = path.join(artifactRoot, runId, "workspace");
 const configPath = path.join(workspace, configFileName);
@@ -64,6 +66,7 @@ await writeFile(
     repetitions,
     allowUnavailableProfile,
     ...(requestOptionsOverride ? { requestOptionsOverride } : {}),
+    ...(requestOptionArms ? { requestOptionArms } : {}),
     reportPath,
     autoClose: true,
   }, null, 2)}\n`,
@@ -81,6 +84,7 @@ console.log(JSON.stringify({
   maxOutputTokens: maxOutputTokens ?? "profile",
   printCells,
   allowUnavailableProfile,
+  requestOptionArmIds: requestOptionArms?.map((arm) => arm.id) ?? [],
   requestOptionsOverrideKeys: requestOptionsOverride
     ? Object.keys(requestOptionsOverride).sort()
     : [],
@@ -110,6 +114,7 @@ console.log(JSON.stringify({
     ? report.groups.map((group) => ({
       taskId: group.taskId,
       providerProfileId: group.providerProfileId,
+      armId: group.armId,
       runs: group.runs,
       verifiedCorrect: group.verifiedCorrect,
       correctionTriggered: group.correctionTriggered,
@@ -129,6 +134,7 @@ console.log(JSON.stringify({
       repetition: cell.repetition,
       taskId: cell.taskId,
       providerProfileId: cell.providerProfileId,
+      armId: cell.armId,
       runStatus: cell.runStatus,
       verificationStatus: cell.verificationStatus,
       correctionTriggered: cell.correctionTriggered,
@@ -211,6 +217,41 @@ function buildRequestOptionsOverride() {
     ...(thinkingType ? { thinking: { type: thinkingType } } : {}),
   };
   return Object.keys(merged).length ? merged : undefined;
+}
+
+const REQUEST_OPTION_ARM_PRESETS = {
+  "glm-reasoning-effort": [
+    { id: "arm-a-default-reasoning" },
+    {
+      id: "arm-b-reasoning-low",
+      requestOptions: { reasoning_effort: "low" },
+    },
+  ],
+};
+
+function parseRequestOptionArms() {
+  const preset = optionalStringOption("--request-option-arms");
+  if (preset) {
+    const arms = REQUEST_OPTION_ARM_PRESETS[preset];
+    if (!arms) {
+      throw new Error(`Unknown --request-option-arms preset ${preset}.`);
+    }
+    return arms;
+  }
+  const raw = optionalStringOption("--request-option-arms-json");
+  if (!raw) {
+    return undefined;
+  }
+  const parsed = JSON.parse(raw);
+  if (
+    !Array.isArray(parsed) || !parsed.length ||
+    parsed.some((arm) => !arm || typeof arm.id !== "string" || !arm.id)
+  ) {
+    throw new Error(
+      "--request-option-arms-json must be a non-empty array of { id, requestOptions }.",
+    );
+  }
+  return parsed;
 }
 
 async function resolveCodeLauncher() {
