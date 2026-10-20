@@ -380,3 +380,36 @@ export function countC1AssertionLineChanges(unifiedDiff: string): {
   }
   return { assertionLinesAdded, assertionLinesRemoved };
 }
+
+export interface C1FullTaskCellIdentity {
+  repetition: number;
+  taskId: string;
+  providerProfileId: string;
+  armId: string;
+}
+
+export function c1FullTaskCellKey(cell: C1FullTaskCellIdentity): string {
+  return [
+    cell.repetition,
+    cell.taskId,
+    cell.providerProfileId,
+    cell.armId,
+  ].join("::");
+}
+
+export function selectC1ResumedCells<T extends C1FullTaskCellIdentity>(
+  previousCells: T[],
+  plannedKeys: Set<string>,
+): T[] {
+  const resumed = new Map<string, T>();
+  for (const cell of previousCells) {
+    const key = c1FullTaskCellKey(cell);
+    if (!plannedKeys.has(key)) {
+      throw new Error(
+        `Resumed cell ${key} is not part of this run plan; resume with the same tasks, targets, arms and repetitions.`,
+      );
+    }
+    resumed.set(key, cell);
+  }
+  return Array.from(resumed.values());
+}

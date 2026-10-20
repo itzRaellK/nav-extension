@@ -37,10 +37,12 @@ import {
   C1FileDelta,
   C1FullTaskPhase,
   C1FullTaskScore,
+  c1FullTaskCellKey,
   countC1AssertionLineChanges,
   evaluateC1FullTaskOutcome,
   normalizeC1WorkspacePath,
   parseC1NumstatDeltas,
+  selectC1ResumedCells,
   summarizeC1Calls,
   summarizeC1FullTaskCells,
 } from "./c1FullTaskScoring";
@@ -81,6 +83,8 @@ interface ProjectionSmokeConfig {
     id: string;
     requestOptions?: Record<string, unknown>;
   }>;
+  partialReportPath?: string;
+  resumeFromReportPath?: string;
   targets?: string;
   maxProviderCalls?: number;
   timeoutMs?: number;
@@ -1144,12 +1148,87 @@ async function runC1FullTaskPilot(
   );
   const cellTimeoutMs = normalizePositiveInteger(config.cellTimeoutMs, 600_000);
   const callBudget = { used: 0, max: maxProviderCalls, exceeded: false };
-
-  await initializeC1FullTaskRepository(workspaceRoot);
-  const reports: C1FullTaskCellReport[] = [];
+  const plannedKeys = new Set<string>();
   for (let repetition = 1; repetition <= repetitions; repetition += 1) {
     for (const cell of cells) {
       for (const optionArm of optionArms) {
+        plannedKeys.add(c1FullTaskCellKey({
+          repetition,
+          taskId: cell.task.id,
+          providerProfileId: cell.providerProfile.id,
+          armId: optionArm?.id ?? cell.arm.id,
+        }));
+      }
+    }
+  }
+  const resumedCells = config.resumeFromReportPath
+    ? selectC1ResumedCells(
+      (JSON.parse(await fs.readFile(config.resumeFromReportPath, "utf8")) as {
+        cells?: C1FullTaskCellReport[];
+      }).cells ?? [],
+      plannedKeys,
+    )
+    : [];
+  const completedKeys = new Set(resumedCells.map(c1FullTaskCellKey));
+  callBudget.used = resumedCells.reduce(
+    (total, cell) => total + cell.calls.length,
+    0,
+  );
+
+  const reports: C1FullTaskCellReport[] = [...resumedCells];
+  const buildReport = (status: string): Record<string, unknown> => {
+    const infrastructureFailures = reports.filter((cell) =>
+      cell.infrastructureError
+    ).length;
+    return {
+      event: "agent-c1-full-task-pilot",
+      status: status === "finished"
+        ? callBudget.exceeded || infrastructureFailures ? "failed" : "passed"
+        : status,
+      checkedAt,
+      benchmarkId: benchmarkManifest.benchmarkId,
+      benchmarkRevision: benchmarkManifest.revision,
+      protocol: "agent-c1-full-task-pilot-v1",
+      hypothesisId: "h-full-task-completion-variance",
+      repetitions,
+      taskIds: Array.from(taskIds),
+      providerCalls: callBudget.used,
+      maxProviderCalls,
+      callCapExceeded: callBudget.exceeded,
+      cellTimeoutMs,
+      cellCount: reports.length,
+      plannedCellCount: plannedKeys.size,
+      resumedFrom: config.resumeFromReportPath
+        ? path.basename(config.resumeFromReportPath)
+        : undefined,
+      resumedCellCount: resumedCells.length,
+      requestOptionArms: config.requestOptionArms?.map((arm) => ({
+        id: arm.id,
+        requestOptionKeys: Object.keys(arm.requestOptions ?? {}).sort(),
+        requestOptionsHash: sha256(JSON.stringify(arm.requestOptions ?? {})),
+      })),
+      verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
+        .length,
+      infrastructureFailures,
+      totals: summarizeC1Calls(reports.flatMap((cell) => cell.calls)),
+      groups: summarizeC1FullTaskCells(reports),
+      cells: reports,
+    };
+  };
+
+  await initializeC1FullTaskRepository(workspaceRoot);
+  for (let repetition = 1; repetition <= repetitions; repetition += 1) {
+    for (const cell of cells) {
+      for (const optionArm of optionArms) {
+        const armId = optionArm?.id ?? cell.arm.id;
+        if (completedKeys.has(c1FullTaskCellKey({
+          repetition,
+          taskId: cell.task.id,
+          providerProfileId: cell.providerProfile.id,
+          armId,
+        }))) {
+          continue;
+        }
         const profile = constrainC1FullTaskProfile(
           await resolveProfile(
             secretStorage,
@@ -1175,11 +1254,20 @@ async function runC1FullTaskPilot(
           ),
           profile,
           cell,
-          armId: optionArm?.id ?? cell.arm.id,
+          armId,
           repetition,
           callBudget,
           cellTimeoutMs,
         }));
+        if (config.partialReportPath) {
+          await fs.mkdir(path.dirname(config.partialReportPath), {
+            recursive: true,
+          });
+          await fs.writeFile(
+            config.partialReportPath,
+            `${JSON.stringify(buildReport("running"), null, 2)}\n`,
+          );
+        }
         if (callBudget.exceeded) {
           break;
         }
@@ -1193,39 +1281,7 @@ async function runC1FullTaskPilot(
     }
   }
 
-  const infrastructureFailures = reports.filter((cell) =>
-    cell.infrastructureError
-  ).length;
-  return {
-    event: "agent-c1-full-task-pilot",
-    status: callBudget.exceeded || infrastructureFailures
-      ? "failed"
-      : "passed",
-    checkedAt,
-    benchmarkId: benchmarkManifest.benchmarkId,
-    benchmarkRevision: benchmarkManifest.revision,
-    protocol: "agent-c1-full-task-pilot-v1",
-    hypothesisId: "h-full-task-completion-variance",
-    repetitions,
-    taskIds: Array.from(taskIds),
-    providerCalls: callBudget.used,
-    maxProviderCalls,
-    callCapExceeded: callBudget.exceeded,
-    cellTimeoutMs,
-    cellCount: reports.length,
-    plannedCellCount: cells.length * optionArms.length * repetitions,
-    requestOptionArms: config.requestOptionArms?.map((arm) => ({
-      id: arm.id,
-      requestOptionKeys: Object.keys(arm.requestOptions ?? {}).sort(),
-      requestOptionsHash: sha256(JSON.stringify(arm.requestOptions ?? {})),
-    })),
-    verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
-      .length,
-    infrastructureFailures,
-    totals: summarizeC1Calls(reports.flatMap((cell) => cell.calls)),
-    groups: summarizeC1FullTaskCells(reports),
-    cells: reports,
-  };
+  return buildReport("finished");
 }
 
 interface C1FullTaskCellReport {

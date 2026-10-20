@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +59,10 @@ const runId = `c1-full-task-pilot-${timestamp()}`;
 const workspace = path.join(artifactRoot, runId, "workspace");
 const configPath = path.join(workspace, configFileName);
 const reportPath = path.join(artifactRoot, `${runId}.json`);
+const partialReportPath = path.join(artifactRoot, `${runId}.partial.json`);
+const resumeFromReportPath = resolveResumeReport(
+  optionalStringOption("--resume"),
+);
 
 mkdirSync(workspace, { recursive: true });
 await writeFile(
@@ -78,6 +82,8 @@ await writeFile(
     ...(requestOptionsOverride ? { requestOptionsOverride } : {}),
     ...(requestOptionArms ? { requestOptionArms } : {}),
     reportPath,
+    partialReportPath,
+    ...(resumeFromReportPath ? { resumeFromReportPath } : {}),
     autoClose: true,
   }, null, 2)}\n`,
 );
@@ -100,6 +106,8 @@ console.log(JSON.stringify({
     : [],
   configPath,
   reportPath,
+  partialReportPath,
+  resumeFromReportPath: resumeFromReportPath ?? "none",
   isolatedUserData: hasAgentE2EEnvProfile(),
 }, null, 2));
 
@@ -114,6 +122,7 @@ console.log(JSON.stringify({
   providerCalls: report.providerCalls ?? "unavailable",
   repetitions: report.repetitions ?? "unavailable",
   cellCount: report.cellCount ?? "unavailable",
+  resumedCellCount: report.resumedCellCount ?? 0,
   plannedCellCount: report.plannedCellCount ?? "unavailable",
   verifiedCorrectCount: report.verifiedCorrectCount ?? "unavailable",
   infrastructureFailures: report.infrastructureFailures ?? "unavailable",
@@ -227,6 +236,23 @@ function buildRequestOptionsOverride() {
     ...(thinkingType ? { thinking: { type: thinkingType } } : {}),
   };
   return Object.keys(merged).length ? merged : undefined;
+}
+
+function resolveResumeReport(resumeRunId) {
+  if (!resumeRunId) {
+    return undefined;
+  }
+  const candidates = [
+    path.join(artifactRoot, `${resumeRunId}.partial.json`),
+    path.join(artifactRoot, `${resumeRunId}.json`),
+  ];
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (!found) {
+    throw new Error(
+      `No partial or final report found for --resume=${resumeRunId}.`,
+    );
+  }
+  return found;
 }
 
 function parseRequestOptionArms() {

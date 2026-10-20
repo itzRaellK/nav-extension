@@ -7,11 +7,13 @@ import {
   C1FullTaskCallSample,
   C1FullTaskObservedOutcome,
   C1FullTaskScoringTask,
+  c1FullTaskCellKey,
   c1FullTaskStats,
   countC1AssertionLineChanges,
   evaluateC1FullTaskOutcome,
   isC1TestFile,
   parseC1NumstatDeltas,
+  selectC1ResumedCells,
   summarizeC1FullTaskCells,
 } from "../core/dev/c1FullTaskScoring";
 
@@ -268,6 +270,28 @@ suite("C1 full-task scoring", () => {
         ["arm-a-default-reasoning", 1],
         ["arm-b-reasoning-low", 2],
       ],
+    );
+  });
+
+  test("resumes only completed cells that belong to the current plan", () => {
+    const done = {
+      repetition: 1,
+      taskId: "local-edit-cart-count",
+      providerProfileId: "glm-low",
+      armId: "arm-b-reasoning-low",
+    };
+    const planned = new Set([
+      c1FullTaskCellKey(done),
+      c1FullTaskCellKey({ ...done, armId: "arm-a-default-reasoning" }),
+    ]);
+
+    assert.deepStrictEqual(
+      selectC1ResumedCells([done, { ...done }], planned),
+      [done],
+    );
+    assert.throws(
+      () => selectC1ResumedCells([{ ...done, repetition: 6 }], planned),
+      /not part of this run plan/,
     );
   });
 
