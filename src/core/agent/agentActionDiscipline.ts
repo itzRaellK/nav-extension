@@ -204,6 +204,12 @@ const DEFAULT_MUTATING_TOOL_NAMES = new Set([
   "workspace.deleteFile",
 ]);
 
+/**
+ * Only accepted mutation steps count. A change set rejected by a guard, or a
+ * write that failed, changed nothing; giving up after it is still a
+ * premature stop (C1.14: the test-edit guard rejected a plan and GLM then
+ * finished without editing, unnoticed).
+ */
 export function hasAttemptedMutation(
   steps: AgentStep[],
   isMutatingTool: (name: string) => boolean = (name) =>
@@ -211,6 +217,7 @@ export function hasAttemptedMutation(
 ): boolean {
   return steps.some((step) =>
     step.decision.type === "tool" &&
+    !step.observation?.isError &&
     (
       step.decision.name === "workspace.planChanges" ||
       isMutatingTool(step.decision.name)

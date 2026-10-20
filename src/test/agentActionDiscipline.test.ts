@@ -370,6 +370,42 @@ suite("Agent action discipline", () => {
     assert.strictEqual(withCustomWrite.content, "Updated the config.");
   });
 
+  test("runtime nudges a run that gives up after its test edit was blocked", async () => {
+    const executions: unknown[] = [];
+    const driver = new ScriptedDriver([
+      planDecision([
+        "src/ui/LoginForm.mjs",
+        "tests/loginFlow.test.mjs",
+      ]),
+      {
+        type: "final",
+        content: "The login copy needs the multi-factor wording in LoginForm.",
+      },
+      planDecision(["src/ui/LoginForm.mjs"]),
+      { type: "final", content: "Updated LoginForm." },
+    ]);
+    const runtime = new AgentRuntime(
+      driver,
+      new AgentToolRegistry([planTool(executions)]),
+    );
+
+    const result = await runtime.run({
+      goal: "Update the login flow so MFA-required results show multi-factor copy.",
+      autonomy: "autoEdit",
+      maxSteps: 8,
+      prematureStopTrigger: "before_mutation",
+    });
+
+    assert.strictEqual(result.metrics?.unrequestedTestMutationBlocks, 1);
+    assert.strictEqual(result.metrics?.prematureStopNudges, 1);
+    assert.match(
+      driver.requests[2].context ?? "",
+      /describing a fix does not apply it/,
+    );
+    assert.deepStrictEqual(executions.length, 1);
+    assert.strictEqual(result.content, "Updated LoginForm.");
+  });
+
   test("runtime blocks an unrequested test edit before executing the plan", async () => {
     const executions: unknown[] = [];
     const testPlan = planDecision([
