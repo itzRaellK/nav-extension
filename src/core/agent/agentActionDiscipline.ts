@@ -104,7 +104,8 @@ export function getPrematureStopGuidance(options: {
     options.autonomy === "planOnly" ||
     !isExplicitMutationGoal(options.goal) ||
     (trigger === "permission_request" && !asked) ||
-    hasAttemptedMutation(options.steps, options.isMutatingTool)
+    hasAttemptedMutation(options.steps, options.isMutatingTool) ||
+    userDeclinedChange(options.steps)
   ) {
     return undefined;
   }
@@ -194,6 +195,11 @@ function getPlannedTestMutationPaths(input: unknown): string[] {
     }
   }
   return Array.from(paths).sort();
+}
+
+/** A denied approval is the user's decision, never a premature stop. */
+function userDeclinedChange(steps: AgentStep[]): boolean {
+  return steps.some((step) => step.observation?.metadata?.denied === true);
 }
 
 const DEFAULT_MUTATING_TOOL_NAMES = new Set([

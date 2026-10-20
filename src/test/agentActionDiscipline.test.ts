@@ -406,6 +406,38 @@ suite("Agent action discipline", () => {
     assert.strictEqual(result.content, "Updated LoginForm.");
   });
 
+  test("runtime respects a denied edit instead of nudging the agent to apply it", async () => {
+    const deniedWrite: AgentTool = {
+      name: "project.writeFile",
+      description: "Apply a patch.",
+      risk: "write",
+      inputSchema: { type: "object" },
+      execute: async () => ({
+        content: "User denied the proposed workspace edit. Do not claim that files were changed.",
+        isError: true,
+        metadata: { denied: true, files: ["src/priceFormat.mjs"] },
+      }),
+    };
+    const driver = new ScriptedDriver([
+      { type: "tool", name: "project.writeFile", input: {} },
+      { type: "final", content: "Understood, I left priceFormat unchanged." },
+    ]);
+
+    const result = await new AgentRuntime(
+      driver,
+      new AgentToolRegistry([deniedWrite]),
+    ).run({
+      goal: PRICE_GOAL,
+      autonomy: "autoEdit",
+      maxSteps: 4,
+      prematureStopTrigger: "before_mutation",
+    });
+
+    assert.strictEqual(result.content, "Understood, I left priceFormat unchanged.");
+    assert.strictEqual(result.metrics?.prematureStopNudges, 0);
+    assert.strictEqual(driver.requests.length, 2);
+  });
+
   test("runtime blocks an unrequested test edit before executing the plan", async () => {
     const executions: unknown[] = [];
     const testPlan = planDecision([
