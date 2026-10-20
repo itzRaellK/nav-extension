@@ -840,6 +840,18 @@ Evidence: run `c1-full-task-pilot-2026-10-20T15-48-49-671Z`, DeepSeek, guards of
 
 Consequences: C1.12b broadens the premature-stop trigger and revises the contract/consumer benchmark scope. Provider network resilience follows.
 
+### ADR-2026-10-20-58: Default The Premature-Stop Guard To Before-Mutation
+
+Date: 2026-10-20. Status: accepted C1.12b result.
+
+Context: C1.12 showed DeepSeek also stops without editing by explaining a fix, which the permission-request trigger misses. Broadening the trigger first broke 12 runtime and runner tests by nudging continuations, subtasks and custom write tools.
+
+Decision: the premature-stop guard uses `before_mutation` by default, applies only to user-goal runs and corrections (set by the conversation runner), judges intent from `userGoal`, carries `priorMutationAttempted` into continuations and counts any write, destructive or execute tool as a mutation attempt. Benchmark revision 3 allows `src/auth/authTypes.mjs` in `contract-consumer-mfa`.
+
+Evidence: run `c1-full-task-pilot-2026-10-20T16-37-04-004Z`, DeepSeek, 28/30 verified; the broadened trigger nudged once with no false positives or cost increase. The targeted stop mode did not recur, so its direct effect remains unmeasured. See `docs/diagnostics/c1-12b-premature-stop-report-2026-10-20.md`.
+
+Consequences: provider network resilience is next, measured on GLM.
+
 ## Open Work
 
 - Promote only durable decisions here.
