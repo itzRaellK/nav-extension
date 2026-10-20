@@ -852,6 +852,18 @@ Evidence: run `c1-full-task-pilot-2026-10-20T16-37-04-004Z`, DeepSeek, 28/30 ver
 
 Consequences: provider network resilience is next, measured on GLM.
 
+### ADR-2026-10-20-59: Back Off On Provider Network Errors
+
+Date: 2026-10-20. Status: accepted C1.13 result.
+
+Context: C1.10 lost 5 GLM runs to short connectivity drops because a `network` error on a model decision got one retry after 250ms. C1.11 showed GLM default reasoning reaches 5/5 on two tasks when the connection holds.
+
+Decision: model decisions use `providerNetworkRetry: "backoff"` by default: up to 4 retries at 1s, 2s, 4s and 8s for `network` errors, honoring a longer `Retry-After`. Other error categories keep their previous retry policy.
+
+Evidence: run `c1-full-task-pilot-2026-10-20T16-58-26-077Z` with deterministic injected outages on DeepSeek: `single` 0/15 verified (all network-ended), `backoff` 13/15 with no network-ended runs. See `docs/diagnostics/c1-13-network-retry-report-2026-10-20.md`.
+
+Consequences: watch network-ended runs on GLM in the next live runs to confirm on real traffic. Track `package.json` edits as a possible verification-weakening path.
+
 ## Open Work
 
 - Promote only durable decisions here.
