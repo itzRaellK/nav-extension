@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +49,7 @@ const REQUEST_OPTION_ARM_PRESETS = {
 };
 
 const configFileName = ".nav-projection-smoke.json";
+const ACTIVE_RUN_STALE_MS = 60_000;
 const smokeEvent = "agent-c1-full-task-pilot";
 const artifactRoot = path.join(
   repository,
@@ -93,6 +94,8 @@ const workspace = path.join(artifactRoot, runId, "workspace");
 const configPath = path.join(workspace, configFileName);
 const reportPath = path.join(artifactRoot, `${runId}.json`);
 const partialReportPath = path.join(artifactRoot, `${runId}.partial.json`);
+const lockPath = path.join(artifactRoot, ".active-run.json");
+assertNoActiveRun(lockPath);
 const resumeFromReportPath = resolveResumeReport(
   optionalStringOption("--resume"),
 );
@@ -117,6 +120,8 @@ await writeFile(
     ...(networkOutage ? { networkOutage } : {}),
     reportPath,
     partialReportPath,
+    launcherPid: process.pid,
+    lockPath,
     ...(resumeFromReportPath ? { resumeFromReportPath } : {}),
     autoClose: true,
   }, null, 2)}\n`,
@@ -270,6 +275,34 @@ function buildRequestOptionsOverride() {
     ...(thinkingType ? { thinking: { type: thinkingType } } : {}),
   };
   return Object.keys(merged).length ? merged : undefined;
+}
+
+// A development window keeps a heartbeat in this lock while it runs cells.
+// Launching again would reuse that window instead of opening a new one, so
+// refuse while the heartbeat is fresh; the window stops by itself when the
+// launcher that started it exits.
+function assertNoActiveRun(file) {
+  if (!existsSync(file)) {
+    return;
+  }
+  let lock;
+  try {
+    lock = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return;
+  }
+  const ageMs = Date.now() - Date.parse(lock.heartbeatAt ?? "");
+  if (Number.isFinite(ageMs) && ageMs < ACTIVE_RUN_STALE_MS) {
+    throw new Error(
+      `Another C1 run is active (${lock.runId}, ${lock.completedCells}/${lock.plannedCells} cells, heartbeat ${Math.round(ageMs / 1000)}s ago). ` +
+        "Wait for it to finish or close its VS Code development window.",
+    );
+  }
+  console.log(JSON.stringify({
+    event: `${smokeEvent}.stale-lock`,
+    runId: lock.runId,
+    heartbeatAgeMs: Number.isFinite(ageMs) ? ageMs : "unknown",
+  }));
 }
 
 function resolveResumeReport(resumeRunId) {

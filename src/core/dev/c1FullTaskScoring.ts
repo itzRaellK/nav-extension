@@ -519,3 +519,14 @@ export function summarizeC1Trajectory(entries: C1TrajectoryEntry[]) {
     runtimeFailureLabels,
   };
 }
+
+/** Whether a process exists; used to stop a run whose launcher has exited. */
+export function isC1ProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means the process exists but belongs to someone else.
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}

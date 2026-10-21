@@ -46,6 +46,7 @@ import {
   selectC1ResumedCells,
   summarizeC1Calls,
   summarizeC1Trajectory,
+  isC1ProcessAlive,
   summarizeC1FullTaskCells,
 } from "./c1FullTaskScoring";
 import { ConversationPerformanceTrace } from "../performance/conversationPerformance";
@@ -99,6 +100,8 @@ interface ProjectionSmokeConfig {
   }>;
   networkOutage?: { everyDecisionCalls: number; outageMs: number };
   partialReportPath?: string;
+  launcherPid?: number;
+  lockPath?: string;
   resumeFromReportPath?: string;
   targets?: string;
   maxProviderCalls?: number;
@@ -1240,66 +1243,113 @@ async function runC1FullTaskPilot(
   };
 
   await initializeC1FullTaskRepository(workspaceRoot);
-  for (let repetition = 1; repetition <= repetitions; repetition += 1) {
-    for (const cell of cells) {
-      for (const optionArm of optionArms) {
-        const armId = optionArm?.id ?? cell.arm.id;
-        if (completedKeys.has(c1FullTaskCellKey({
-          repetition,
-          taskId: cell.task.id,
-          providerProfileId: cell.providerProfile.id,
-          armId,
-        }))) {
-          continue;
+  // The run belongs to the launcher that started it: keep a heartbeat lock so
+  // a second launch refuses to reuse this window, and stop when the launcher
+  // is gone instead of running on unattended (C1.16/C1.17).
+  const runAbort = new AbortController();
+  let stopReason: string | undefined;
+  const runStartedAt = new Date().toISOString();
+  const writeLock = async () => {
+    if (!config.lockPath) {
+      return;
+    }
+    await fs.writeFile(config.lockPath, `${JSON.stringify({
+      runId: config.runId,
+      startedAt: runStartedAt,
+      heartbeatAt: new Date().toISOString(),
+      completedCells: reports.length,
+      plannedCells: plannedKeys.size,
+    }, null, 2)}
+`).catch(() => undefined);
+  };
+  await writeLock();
+  const heartbeat = setInterval(() => {
+    if (config.launcherPid && !isC1ProcessAlive(config.launcherPid)) {
+      stopReason = "launcher_exited";
+      runAbort.abort();
+    }
+    void writeLock();
+  }, C1_RUN_HEARTBEAT_MS);
+  try {
+    for (let repetition = 1; repetition <= repetitions; repetition += 1) {
+      if (runAbort.signal.aborted) {
+        break;
+      }
+      for (const cell of cells) {
+        if (runAbort.signal.aborted) {
+          break;
         }
-        const profile = constrainC1FullTaskProfile(
-          await resolveProfile(
-            secretStorage,
-            cell.target.provider,
-            cell.target.model,
-            Boolean(config.allowUnavailableProfile),
-          ),
-          {
-            ...config,
-            requestOptionsOverride: optionArm?.requestOptions
-              ? {
-                ...(config.requestOptionsOverride ?? {}),
-                ...optionArm.requestOptions,
-              }
-              : config.requestOptionsOverride,
-          },
-        );
-        if (optionArm?.contextWindow) {
-          profile.contextWindow = optionArm.contextWindow;
-        }
-        reports.push(await runC1FullTaskCell(secretStorage, {
-          workspaceRoot,
-          fixtureDirectory: path.resolve(
-            extensionPath,
-            cell.task.workspace.fixturePath ?? "",
-          ),
-          profile,
-          cell,
-          armId,
-          enableActionDiscipline: optionArm?.enableActionDiscipline,
-          prematureStopTrigger: optionArm?.prematureStopTrigger,
-          providerNetworkRetry: optionArm?.providerNetworkRetry,
-          enableStalledChangeSetGuidance:
-            optionArm?.enableStalledChangeSetGuidance,
-          verificationBudgetPolicy: optionArm?.verificationBudgetPolicy,
-          networkOutage: config.networkOutage,
-          repetition,
-          callBudget,
-          cellTimeoutMs,
-        }));
-        if (config.partialReportPath) {
-          await fs.mkdir(path.dirname(config.partialReportPath), {
-            recursive: true,
-          });
-          await fs.writeFile(
-            config.partialReportPath,
-            `${JSON.stringify(buildReport("running"), null, 2)}\n`,
+        for (const optionArm of optionArms) {
+          if (runAbort.signal.aborted) {
+            break;
+          }
+          const armId = optionArm?.id ?? cell.arm.id;
+          if (completedKeys.has(c1FullTaskCellKey({
+            repetition,
+            taskId: cell.task.id,
+            providerProfileId: cell.providerProfile.id,
+            armId,
+          }))) {
+            continue;
+          }
+          const profile = constrainC1FullTaskProfile(
+            await resolveProfile(
+              secretStorage,
+              cell.target.provider,
+              cell.target.model,
+              Boolean(config.allowUnavailableProfile),
+            ),
+            {
+              ...config,
+              requestOptionsOverride: optionArm?.requestOptions
+                ? {
+                  ...(config.requestOptionsOverride ?? {}),
+                  ...optionArm.requestOptions,
+                }
+                : config.requestOptionsOverride,
+            },
           );
+          if (optionArm?.contextWindow) {
+            profile.contextWindow = optionArm.contextWindow;
+          }
+          const cellReport = await runC1FullTaskCell(secretStorage, {
+            workspaceRoot,
+            fixtureDirectory: path.resolve(
+              extensionPath,
+              cell.task.workspace.fixturePath ?? "",
+            ),
+            profile,
+            cell,
+            armId,
+            enableActionDiscipline: optionArm?.enableActionDiscipline,
+            prematureStopTrigger: optionArm?.prematureStopTrigger,
+            providerNetworkRetry: optionArm?.providerNetworkRetry,
+            enableStalledChangeSetGuidance:
+              optionArm?.enableStalledChangeSetGuidance,
+            verificationBudgetPolicy: optionArm?.verificationBudgetPolicy,
+            networkOutage: config.networkOutage,
+            repetition,
+            callBudget,
+            cellTimeoutMs,
+            runSignal: runAbort.signal,
+          });
+          if (runAbort.signal.aborted) {
+            // The interrupted cell is incomplete; leave it for a resume.
+            break;
+          }
+          reports.push(cellReport);
+          if (config.partialReportPath) {
+            await fs.mkdir(path.dirname(config.partialReportPath), {
+              recursive: true,
+            });
+            await fs.writeFile(
+              config.partialReportPath,
+              `${JSON.stringify(buildReport("running"), null, 2)}\n`,
+            );
+          }
+          if (callBudget.exceeded) {
+            break;
+          }
         }
         if (callBudget.exceeded) {
           break;
@@ -1309,13 +1359,21 @@ async function runC1FullTaskPilot(
         break;
       }
     }
-    if (callBudget.exceeded) {
-      break;
+  } finally {
+    clearInterval(heartbeat);
+    if (config.lockPath) {
+      await fs.rm(config.lockPath, { force: true });
     }
   }
 
-  return buildReport("finished");
+  return {
+    ...buildReport(stopReason ? "stopped" : "finished"),
+    ...(stopReason ? { stopReason } : {}),
+  };
 }
+
+const C1_RUN_HEARTBEAT_MS = 15_000;
+
 
 interface C1FullTaskCellReport {
   repetition: number;
@@ -1403,6 +1461,7 @@ async function runC1FullTaskCell(
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
     cellTimeoutMs: number;
+    runSignal?: AbortSignal;
   },
 ): Promise<C1FullTaskCellReport> {
   const { cell } = options;
@@ -1495,6 +1554,9 @@ async function runC1FullTaskCell(
   ].join("-");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.cellTimeoutMs);
+  options.runSignal?.addEventListener("abort", () => controller.abort(), {
+    once: true,
+  });
   const toolLog: Array<{ name: string; path?: string; failed: boolean }> = [];
   let approvals = 0;
   let correctionTriggered = false;
@@ -1576,6 +1638,8 @@ async function runC1FullTaskCell(
   } catch (error) {
     if (error instanceof AgentConversationRunFailedError) {
       failedResult = error.result;
+    } else if (options.runSignal?.aborted) {
+      errorName = "run_stopped";
     } else if (controller.signal.aborted) {
       errorName = "cell_timeout";
     } else if (options.callBudget.exceeded) {

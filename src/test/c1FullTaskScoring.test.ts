@@ -11,6 +11,7 @@ import {
   c1FullTaskStats,
   countC1AssertionLineChanges,
   evaluateC1FullTaskOutcome,
+  isC1ProcessAlive,
   isC1TestFile,
   parseC1NumstatDeltas,
   selectC1ResumedCells,
@@ -401,6 +402,11 @@ suite("C1 full-task scoring", () => {
     assert.deepStrictEqual(summary.runtimeFailureLabels, {
       "Preservando testes que o pedido não mencionou": 1,
     });
+  });
+
+  test("detects whether the launcher process is still alive", () => {
+    assert.strictEqual(isC1ProcessAlive(process.pid), true);
+    assert.strictEqual(isC1ProcessAlive(2_147_483_646), false);
   });
 
   test("summarizes an empty trajectory without throwing", () => {
