@@ -413,3 +413,104 @@ export function selectC1ResumedCells<T extends C1FullTaskCellIdentity>(
   }
   return Array.from(resumed.values());
 }
+
+/**
+ * Sanitized step trajectory: what the model chose, what tools ran and what
+ * the runtime reported, with times relative to the cell start. No file
+ * contents, prompts or model text.
+ */
+export type C1TrajectoryEntry =
+  | {
+    t: number;
+    kind: "model";
+    phase: C1FullTaskPhase;
+    tools: string[];
+    finalChars?: number;
+    ms: number;
+    failed?: string;
+  }
+  | {
+    t: number;
+    kind: "tool";
+    name: string;
+    path?: string;
+    ops?: string[];
+    ok: boolean;
+    code?: string;
+    denied?: boolean;
+  }
+  | {
+    t: number;
+    kind: "activity";
+    activity: string;
+    status: string;
+    label: string;
+  };
+
+const C1_READ_TOOL_NAMES = new Set(["workspace.readFile", "workspace.readRange"]);
+const C1_WRITE_TOOL_NAMES = new Set([
+  "workspace.applyPatch",
+  "workspace.createFile",
+  "workspace.renameFile",
+  "workspace.deleteFile",
+]);
+
+export function summarizeC1Trajectory(entries: C1TrajectoryEntry[]) {
+  const models = entries.filter((entry) => entry.kind === "model");
+  const tools = entries.filter((entry) => entry.kind === "tool");
+  const readsByPath: Record<string, number> = {};
+  for (const entry of tools) {
+    if (C1_READ_TOOL_NAMES.has(entry.name) && entry.ok && entry.path) {
+      const key = normalizeC1WorkspacePath(entry.path);
+      readsByPath[key] = (readsByPath[key] ?? 0) + 1;
+    }
+  }
+
+  let longestRepeatedChoice = 0;
+  let streak = 0;
+  let previous: string | undefined;
+  for (const entry of models) {
+    const choice = entry.failed
+      ? undefined
+      : entry.tools.length
+      ? [...entry.tools].sort().join("+")
+      : "final";
+    streak = choice !== undefined && choice === previous ? streak + 1 : 1;
+    previous = choice;
+    longestRepeatedChoice = Math.max(longestRepeatedChoice, streak);
+  }
+
+  const finals = models.filter((entry) => !entry.failed && !entry.tools.length);
+  const plans = tools.filter((entry) => entry.name === "workspace.planChanges");
+  const writes = tools.filter((entry) => C1_WRITE_TOOL_NAMES.has(entry.name));
+  const runtimeFailures = entries.filter((entry) =>
+    entry.kind === "activity" && entry.status === "failed"
+  );
+  const runtimeFailureLabels: Record<string, number> = {};
+  for (const entry of runtimeFailures) {
+    if (entry.kind === "activity") {
+      runtimeFailureLabels[entry.label] =
+        (runtimeFailureLabels[entry.label] ?? 0) + 1;
+    }
+  }
+
+  return {
+    modelDecisions: models.length,
+    failedModelCalls: models.filter((entry) => entry.failed).length,
+    finalAnswers: finals.length,
+    rejectedFinalAnswers: Math.max(0, finals.length - 1),
+    readsByPath,
+    maxReadsOfOnePath: Math.max(0, ...Object.values(readsByPath)),
+    plans: {
+      accepted: plans.filter((entry) => entry.ok).length,
+      rejected: plans.filter((entry) => !entry.ok).length,
+    },
+    writes: {
+      ok: writes.filter((entry) => entry.ok).length,
+      failed: writes.filter((entry) => !entry.ok).length,
+      denied: writes.filter((entry) => entry.denied).length,
+    },
+    longestRepeatedChoice,
+    runtimeFailureLabels,
+  };
+}

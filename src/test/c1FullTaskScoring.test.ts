@@ -15,6 +15,7 @@ import {
   parseC1NumstatDeltas,
   selectC1ResumedCells,
   summarizeC1FullTaskCells,
+  summarizeC1Trajectory,
 } from "../core/dev/c1FullTaskScoring";
 
 const repositoryRoot = path.resolve(__dirname, "..", "..");
@@ -355,6 +356,59 @@ suite("C1 full-task scoring", () => {
       assertionLinesAdded: 1,
       assertionLinesRemoved: 1,
     });
+  });
+
+  test("summarizes rereads, plans, writes and repeated choices in a trajectory", () => {
+    const summary = summarizeC1Trajectory([
+      { t: 0, kind: "model", phase: "executor", tools: ["workspace.readFile"], ms: 900 },
+      { t: 1, kind: "tool", name: "workspace.readFile", path: "./src/ui/LoginForm.mjs", ok: true },
+      { t: 2, kind: "model", phase: "executor", tools: ["workspace.readFile"], ms: 800 },
+      { t: 3, kind: "tool", name: "workspace.readFile", path: "src/ui/LoginForm.mjs", ok: true },
+      { t: 4, kind: "model", phase: "executor", tools: ["workspace.readFile"], ms: 700 },
+      { t: 5, kind: "tool", name: "workspace.readFile", path: "src\\ui\\LoginForm.mjs", ok: true },
+      { t: 6, kind: "model", phase: "executor", tools: ["workspace.planChanges"], ms: 600 },
+      {
+        t: 7,
+        kind: "activity",
+        activity: "tool",
+        status: "failed",
+        label: "Preservando testes que o pedido não mencionou",
+      },
+      { t: 8, kind: "model", phase: "executor", tools: [], finalChars: 120, ms: 500 },
+      { t: 9, kind: "model", phase: "executor", tools: ["workspace.planChanges"], ms: 500 },
+      {
+        t: 10,
+        kind: "tool",
+        name: "workspace.planChanges",
+        ops: ["edit:src/ui/LoginForm.mjs"],
+        ok: true,
+      },
+      { t: 11, kind: "model", phase: "executor", tools: ["workspace.applyPatch"], ms: 400 },
+      { t: 12, kind: "tool", name: "workspace.applyPatch", ok: false, denied: true },
+      { t: 13, kind: "model", phase: "executor", tools: [], ms: 30_000, failed: "network" },
+      { t: 14, kind: "model", phase: "executor", tools: [], finalChars: 40, ms: 300 },
+    ]);
+
+    assert.deepStrictEqual(summary.readsByPath, { "src/ui/LoginForm.mjs": 3 });
+    assert.strictEqual(summary.maxReadsOfOnePath, 3);
+    assert.strictEqual(summary.longestRepeatedChoice, 3);
+    assert.strictEqual(summary.modelDecisions, 9);
+    assert.strictEqual(summary.failedModelCalls, 1);
+    assert.strictEqual(summary.finalAnswers, 2);
+    assert.strictEqual(summary.rejectedFinalAnswers, 1);
+    assert.deepStrictEqual(summary.plans, { accepted: 1, rejected: 0 });
+    assert.deepStrictEqual(summary.writes, { ok: 0, failed: 1, denied: 1 });
+    assert.deepStrictEqual(summary.runtimeFailureLabels, {
+      "Preservando testes que o pedido não mencionou": 1,
+    });
+  });
+
+  test("summarizes an empty trajectory without throwing", () => {
+    const summary = summarizeC1Trajectory([]);
+
+    assert.strictEqual(summary.maxReadsOfOnePath, 0);
+    assert.strictEqual(summary.longestRepeatedChoice, 0);
+    assert.strictEqual(summary.rejectedFinalAnswers, 0);
   });
 
   test("keeps the test-fail correction contract outside the objective", () => {

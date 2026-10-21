@@ -37,6 +37,7 @@ import {
   C1FileDelta,
   C1FullTaskPhase,
   C1FullTaskScore,
+  C1TrajectoryEntry,
   c1FullTaskCellKey,
   countC1AssertionLineChanges,
   evaluateC1FullTaskOutcome,
@@ -44,6 +45,7 @@ import {
   parseC1NumstatDeltas,
   selectC1ResumedCells,
   summarizeC1Calls,
+  summarizeC1Trajectory,
   summarizeC1FullTaskCells,
 } from "./c1FullTaskScoring";
 import { ConversationPerformanceTrace } from "../performance/conversationPerformance";
@@ -59,6 +61,7 @@ import {
   AIChatUsage,
   AIProvider,
   createAIProviderError,
+  isAIProviderError,
 } from "../../providers/aiProvider";
 import { OpenAICompatibleProvider } from "../../providers/openaiCompatible/openaiCompatibleProvider";
 import {
@@ -1347,9 +1350,12 @@ interface C1FullTaskCellReport {
   failure?: {
     source?: string;
     providerCategory?: string;
+    message?: string;
     errorName?: string;
   };
   infrastructureError?: Record<string, unknown>;
+  trajectory: C1TrajectoryEntry[];
+  trajectorySummary: ReturnType<typeof summarizeC1Trajectory>;
 }
 
 const C1_FULL_TASK_DEFAULT_TASK_IDS = [
@@ -1386,6 +1392,8 @@ async function runC1FullTaskCell(
   const baseProvider = await createSmokeProvider(secretStorage, options.profile);
   const phase: { current: C1FullTaskPhase } = { current: "executor" };
   const providerErrors: Array<{ phase: C1FullTaskPhase; message: string }> = [];
+  const cellStartedAt = Date.now();
+  const trajectory: C1TrajectoryEntry[] = [];
   const outage = { decisionCalls: 0, until: 0, injectedFailures: 0 };
   const phased = (role: () => C1FullTaskPhase): AIProvider => ({
     capabilities: baseProvider.capabilities,
@@ -1423,16 +1431,35 @@ async function runC1FullTaskCell(
         throw new Error("C1 full-task pilot provider call cap exceeded.");
       }
       options.callBudget.used += 1;
+      const callStartedAt = Date.now();
       try {
-        return await createInstrumentedAIProvider(
+        const response = await createInstrumentedAIProvider(
           baseProvider,
           collector,
           callRole,
         ).chat(request);
+        const toolNames = (response.toolCalls ?? []).map((call) => call.name);
+        trajectory.push({
+          t: callStartedAt - cellStartedAt,
+          kind: "model",
+          phase: callRole,
+          tools: toolNames,
+          finalChars: toolNames.length ? undefined : response.content.length,
+          ms: Date.now() - callStartedAt,
+        });
+        return response;
       } catch (error) {
         providerErrors.push({
           phase: callRole,
           message: String((error as Error)?.message ?? error).slice(0, 200),
+        });
+        trajectory.push({
+          t: callStartedAt - cellStartedAt,
+          kind: "model",
+          phase: callRole,
+          tools: [],
+          ms: Date.now() - callStartedAt,
+          failed: isAIProviderError(error) ? error.category : "unknown",
         });
         throw error;
       }
@@ -1470,7 +1497,9 @@ async function runC1FullTaskCell(
         ...createGitTools(),
         ...createDiagnosticsTools(),
         ...createTestTools(),
-      ].map((tool) => recordC1ToolCalls(tool, toolLog))),
+      ].map((tool) =>
+        recordC1ToolCalls(tool, toolLog, trajectory, cellStartedAt)
+      )),
       recentMessages: [{ role: "user", content: cell.task.objective }],
       enableActionDiscipline: options.enableActionDiscipline,
       prematureStopTrigger: options.prematureStopTrigger,
@@ -1491,7 +1520,23 @@ async function runC1FullTaskCell(
         packagePath: "package.json",
         testScript: "test",
       },
-      onActivity: () => undefined,
+      onActivity: (activity) => {
+        // Keep runtime outcomes, interventions and approvals; skip the
+        // per-decision "thinking" start/finish noise.
+        if (
+          activity.status === "running" ||
+          (activity.kind === "inference" && activity.status === "completed")
+        ) {
+          return;
+        }
+        trajectory.push({
+          t: Date.now() - cellStartedAt,
+          kind: "activity",
+          activity: activity.kind,
+          status: activity.status,
+          label: activity.label.slice(0, 120),
+        });
+      },
       startActivity: async (kind, label) => {
         activityAtEnd = { kind, label };
         if (/Corrigindo falhas de valida/i.test(label)) {
@@ -1611,10 +1656,13 @@ async function runC1FullTaskCell(
       ? {
         source: result?.failure?.source,
         providerCategory: result?.failure?.providerCategory,
+        message: result?.failure?.message?.slice(0, 300),
         errorName,
       }
       : undefined,
     infrastructureError,
+    trajectory,
+    trajectorySummary: summarizeC1Trajectory(trajectory),
   };
 }
 
@@ -1637,6 +1685,8 @@ function constrainC1FullTaskProfile(
 function recordC1ToolCalls(
   tool: AgentTool,
   toolLog: Array<{ name: string; path?: string; failed: boolean }>,
+  trajectory: C1TrajectoryEntry[],
+  cellStartedAt: number,
 ): AgentTool {
   return {
     ...tool,
@@ -1648,11 +1698,42 @@ function recordC1ToolCalls(
         failed: true,
       };
       toolLog.push(entry);
+      const step: Extract<C1TrajectoryEntry, { kind: "tool" }> = {
+        t: Date.now() - cellStartedAt,
+        kind: "tool",
+        name: tool.name,
+        path: entry.path,
+        ops: describeC1PlannedOperations(tool.name, input),
+        ok: false,
+      };
+      trajectory.push(step);
       const output = await tool.execute(input, context);
       entry.failed = Boolean(output.isError);
+      step.ok = !output.isError;
+      const code = output.metadata?.code;
+      step.code = typeof code === "string" ? code : undefined;
+      step.denied = output.metadata?.denied === true || undefined;
       return output;
     },
   };
+}
+
+function describeC1PlannedOperations(
+  toolName: string,
+  input: unknown,
+): string[] | undefined {
+  if (toolName !== "workspace.planChanges") {
+    return undefined;
+  }
+  const operations = (input as { operations?: unknown } | undefined)
+    ?.operations;
+  return Array.isArray(operations)
+    ? operations.map((operation) => {
+      const record = (operation ?? {}) as Record<string, unknown>;
+      const target = record.path ?? record.to ?? record.command ?? "";
+      return `${String(record.kind)}:${String(target)}`.slice(0, 160);
+    })
+    : undefined;
 }
 
 function collectC1ReadPaths(
