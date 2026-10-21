@@ -203,7 +203,6 @@ function userDeclinedChange(steps: AgentStep[]): boolean {
 }
 
 const DEFAULT_MUTATING_TOOL_NAMES = new Set([
-  "workspace.planChanges",
   "workspace.applyPatch",
   "workspace.createFile",
   "workspace.renameFile",
@@ -211,10 +210,9 @@ const DEFAULT_MUTATING_TOOL_NAMES = new Set([
 ]);
 
 /**
- * Only accepted mutation steps count. A change set rejected by a guard, or a
- * write that failed, changed nothing; giving up after it is still a
- * premature stop (C1.14: the test-edit guard rejected a plan and GLM then
- * finished without editing, unnoticed).
+ * Only accepted writes count. A change set is a plan, not an edit (C1.15:
+ * GLM accepted a plan, never applied it and finished unnoticed); a change
+ * set rejected by a guard or a write that failed changed nothing (C1.14).
  */
 export function hasAttemptedMutation(
   steps: AgentStep[],
@@ -224,9 +222,7 @@ export function hasAttemptedMutation(
   return steps.some((step) =>
     step.decision.type === "tool" &&
     !step.observation?.isError &&
-    (
-      step.decision.name === "workspace.planChanges" ||
-      isMutatingTool(step.decision.name)
-    )
+    step.decision.name !== "workspace.planChanges" &&
+    isMutatingTool(step.decision.name)
   );
 }

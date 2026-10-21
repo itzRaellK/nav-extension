@@ -285,6 +285,11 @@ export interface AgentRunRequest {
    * (`backoff`, default).
    */
   providerNetworkRetry?: "single" | "backoff";
+  /**
+   * Guidance that points a stalled agent back at an accepted change set
+   * whose edits are still pending; on by default.
+   */
+  enableStalledChangeSetGuidance?: boolean;
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,

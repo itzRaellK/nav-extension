@@ -480,7 +480,12 @@ export function summarizeC1Trajectory(entries: C1TrajectoryEntry[]) {
     longestRepeatedChoice = Math.max(longestRepeatedChoice, streak);
   }
 
-  const finals = models.filter((entry) => !entry.failed && !entry.tools.length);
+  // Planner and reviewer calls answer without tools by design; only the
+  // executor (and its correction) ends the task with a final answer.
+  const finals = models.filter((entry) =>
+    !entry.failed && !entry.tools.length &&
+    (entry.phase === "executor" || entry.phase === "correction")
+  );
   const plans = tools.filter((entry) => entry.name === "workspace.planChanges");
   const writes = tools.filter((entry) => C1_WRITE_TOOL_NAMES.has(entry.name));
   const runtimeFailures = entries.filter((entry) =>

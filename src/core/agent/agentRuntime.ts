@@ -43,6 +43,7 @@ const MAX_CONSECUTIVE_TOOL_ERROR_OBSERVATIONS = 3;
 const MAX_PROVIDER_DECISION_RETRIES = 1;
 const MAX_EMPTY_RESPONSE_DECISION_RETRIES = 2;
 const MAX_NETWORK_DECISION_RETRIES = 4;
+const STALLED_CHANGE_SET_TOOL_STEPS = 3;
 const NETWORK_RETRY_BASE_DELAY_MS = 1_000;
 const NETWORK_RETRY_MAX_DELAY_MS = 8_000;
 const DEFAULT_PROVIDER_NETWORK_RETRY: ProviderNetworkRetryPolicy = "backoff";
@@ -117,6 +118,11 @@ export class AgentRuntime {
           const runtimeCorrectiveGuidance = [
             runtimeGuidance,
             buildDynamicRuntimeGuidance(steps),
+            request.enableStalledChangeSetGuidance === false
+              ? undefined
+              : buildStalledChangeSetGuidance(steps, (name) =>
+                this.isMutatingTool(name)
+              ),
           ].filter(Boolean).join("\n\n") || undefined;
 
           const selectedTools = selectAgentTurnTools(
@@ -1363,6 +1369,50 @@ function buildDynamicRuntimeGuidance(steps: AgentStep[]): string | undefined {
     candidateGuidance,
     fileListGuidance,
   ].filter((value): value is string => Boolean(value)).join("\n");
+}
+
+/**
+ * An accepted change set whose edits stay pending while the agent keeps
+ * calling non-mutating tools is stalled (C1.15: GLM reread the same three
+ * files 11-12 times each after an accepted plan and never applied it).
+ * Rereading unchanged files adds nothing, so point the agent back at the
+ * pending operations on every turn until it writes or revises the plan.
+ */
+export function buildStalledChangeSetGuidance(
+  steps: AgentStep[],
+  isMutatingTool: (name: string) => boolean,
+): string | undefined {
+  const latest = getLatestChangeSetStep(steps);
+  if (!latest) {
+    return undefined;
+  }
+
+  const pending = getPendingWorkspaceChangeSetOperations(steps);
+  if (!pending.length) {
+    return undefined;
+  }
+
+  const stepsSincePlan = steps.slice(steps.indexOf(latest.step) + 1);
+  const toolStepsSincePlan = stepsSincePlan.filter((step) =>
+    step.decision.type === "tool"
+  );
+  const wroteSincePlan = toolStepsSincePlan.some((step) =>
+    step.decision.type === "tool" && isMutatingTool(step.decision.name)
+  );
+  if (
+    wroteSincePlan ||
+    toolStepsSincePlan.length < STALLED_CHANGE_SET_TOOL_STEPS
+  ) {
+    return undefined;
+  }
+
+  return [
+    `An accepted change set is waiting to be applied: ${pending.map(formatPlannedOperation).join("; ")}.`,
+    `You have made ${toolStepsSincePlan.length} tool call(s) since accepting it without writing.`,
+    "The target files have not changed since you read them, so reading them again adds no information.",
+    "Apply the pending edit(s) now with workspace.applyPatch using the sha256 from your latest read, then verify.",
+    "If the plan is wrong, submit a revised workspace.planChanges instead of reading again.",
+  ].join(" ");
 }
 
 function getKnownMissingFileObservation(

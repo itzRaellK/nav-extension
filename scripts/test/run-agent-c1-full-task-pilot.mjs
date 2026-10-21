@@ -22,6 +22,10 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-a-single-retry", providerNetworkRetry: "single" },
     { id: "arm-b-backoff-retry", providerNetworkRetry: "backoff" },
   ],
+  "stalled-change-set": [
+    { id: "arm-a-no-stall-guidance", enableStalledChangeSetGuidance: false },
+    { id: "arm-b-stall-guidance", enableStalledChangeSetGuidance: true },
+  ],
   "premature-stop-trigger": [
     {
       id: "arm-a-permission-request",

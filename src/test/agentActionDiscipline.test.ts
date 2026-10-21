@@ -117,13 +117,25 @@ suite("Agent action discipline", () => {
       }),
       undefined,
     );
+    const plannedOnly: AgentStep = {
+      index: 0,
+      decision: planDecision(["src/priceFormat.mjs"]),
+      observation: { content: "Change set planned." },
+      startedAt: "",
+      completedAt: "",
+    };
+    assert.match(
+      getPrematureStopGuidance({ ...base, steps: [plannedOnly] }) ?? "",
+      /already asked for this change/,
+      "an accepted plan is not an edit",
+    );
     assert.strictEqual(
       getPrematureStopGuidance({
         ...base,
-        steps: [{
-          index: 0,
-          decision: planDecision(["src/priceFormat.mjs"]),
-          observation: { content: "Change set planned." },
+        steps: [plannedOnly, {
+          index: 1,
+          decision: { type: "tool", name: "workspace.applyPatch", input: {} },
+          observation: { content: "Patched." },
           startedAt: "",
           completedAt: "",
         }],
@@ -436,6 +448,77 @@ suite("Agent action discipline", () => {
     assert.strictEqual(result.content, "Understood, I left priceFormat unchanged.");
     assert.strictEqual(result.metrics?.prematureStopNudges, 0);
     assert.strictEqual(driver.requests.length, 2);
+  });
+
+  test("runtime points a stalled agent back at its pending change set", async () => {
+    const changeSet = {
+      summary: "Render multi-factor copy.",
+      operations: [{
+        kind: "edit" as const,
+        path: "src/ui/LoginForm.mjs",
+        reason: "Consumer copy.",
+      }],
+      verification: [],
+    };
+    const tools: AgentTool[] = [
+      {
+        name: "workspace.planChanges",
+        description: "Plan changes.",
+        risk: "read",
+        inputSchema: { type: "object" },
+        execute: async () => ({
+          content: "Change set planned.",
+          metadata: { changeSet },
+        }),
+      },
+      {
+        name: "workspace.readFile",
+        description: "Read a file.",
+        risk: "read",
+        inputSchema: { type: "object" },
+        execute: async (input) => ({
+          content: `contents of ${(input as { path: string }).path}`,
+        }),
+      },
+    ];
+    const read = (path: string): AgentDecision => ({
+      type: "tool",
+      name: "workspace.readFile",
+      input: { path },
+    });
+    const script = (): AgentDecision[] => [
+      { type: "tool", name: "workspace.planChanges", input: changeSet },
+      read("src/ui/LoginForm.mjs"),
+      read("src/auth/authService.mjs"),
+      read("src/auth/authTypes.mjs"),
+      { type: "final", content: "Done." },
+    ];
+
+    const guided = new ScriptedDriver(script());
+    await new AgentRuntime(guided, new AgentToolRegistry(tools)).run({
+      goal: "Update the login copy for MFA results.",
+      autonomy: "autoEdit",
+      maxSteps: 8,
+    });
+    assert.ok(
+      !/accepted change set is waiting/.test(guided.requests[3].context ?? ""),
+      "two tool calls after the plan are not yet a stall",
+    );
+    assert.match(
+      guided.requests[4].context ?? "",
+      /accepted change set is waiting to be applied: edit src\/ui\/LoginForm\.mjs/,
+    );
+
+    const baseline = new ScriptedDriver(script());
+    await new AgentRuntime(baseline, new AgentToolRegistry(tools)).run({
+      goal: "Update the login copy for MFA results.",
+      autonomy: "autoEdit",
+      maxSteps: 8,
+      enableStalledChangeSetGuidance: false,
+    });
+    assert.ok(
+      !/accepted change set is waiting/.test(baseline.requests[4].context ?? ""),
+    );
   });
 
   test("runtime blocks an unrequested test edit before executing the plan", async () => {

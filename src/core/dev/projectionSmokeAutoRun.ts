@@ -89,6 +89,7 @@ interface ProjectionSmokeConfig {
     enableActionDiscipline?: boolean;
     prematureStopTrigger?: "permission_request" | "before_mutation";
     providerNetworkRetry?: "single" | "backoff";
+    enableStalledChangeSetGuidance?: boolean;
   }>;
   networkOutage?: { everyDecisionCalls: number; outageMs: number };
   partialReportPath?: string;
@@ -1218,6 +1219,8 @@ async function runC1FullTaskPilot(
         enableActionDiscipline: arm.enableActionDiscipline ?? "default",
         prematureStopTrigger: arm.prematureStopTrigger ?? "default",
         providerNetworkRetry: arm.providerNetworkRetry ?? "default",
+        enableStalledChangeSetGuidance:
+          arm.enableStalledChangeSetGuidance ?? "default",
       })),
       verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
         .length,
@@ -1270,6 +1273,8 @@ async function runC1FullTaskPilot(
           enableActionDiscipline: optionArm?.enableActionDiscipline,
           prematureStopTrigger: optionArm?.prematureStopTrigger,
           providerNetworkRetry: optionArm?.providerNetworkRetry,
+          enableStalledChangeSetGuidance:
+            optionArm?.enableStalledChangeSetGuidance,
           networkOutage: config.networkOutage,
           repetition,
           callBudget,
@@ -1379,6 +1384,7 @@ async function runC1FullTaskCell(
     enableActionDiscipline?: boolean;
     prematureStopTrigger?: "permission_request" | "before_mutation";
     providerNetworkRetry?: "single" | "backoff";
+    enableStalledChangeSetGuidance?: boolean;
     networkOutage?: { everyDecisionCalls: number; outageMs: number };
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
@@ -1504,6 +1510,7 @@ async function runC1FullTaskCell(
       enableActionDiscipline: options.enableActionDiscipline,
       prematureStopTrigger: options.prematureStopTrigger,
       providerNetworkRetry: options.providerNetworkRetry,
+      enableStalledChangeSetGuidance: options.enableStalledChangeSetGuidance,
       autonomy: cell.task.autonomy ?? "ask",
       signal: controller.signal,
       performanceTrace: new ConversationPerformanceTrace(runId),
