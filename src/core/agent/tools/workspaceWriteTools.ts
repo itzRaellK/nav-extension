@@ -756,7 +756,11 @@ export function applyExactTextEdits(
 
     after = edit.replaceAll
       ? after.split(edit.oldText).join(edit.newText)
-      : after.replace(edit.oldText, edit.newText);
+      // A replacer function inserts newText literally. A replacement string
+      // would expand "$$", "$&", "$`", "$'" and "$1", corrupting edits to
+      // template literals, shell or regex code (C1.19: "`$${x}`" was
+      // written as "`${x}`", and corrections then produced no change).
+      : after.replace(edit.oldText, () => edit.newText);
   }
 
   return after;

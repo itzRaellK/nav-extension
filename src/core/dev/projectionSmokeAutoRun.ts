@@ -47,6 +47,8 @@ import {
   summarizeC1Calls,
   summarizeC1Trajectory,
   describeC1FinalTextShape,
+  classifyC1ToolError,
+  describeC1PatchShape,
   isC1ProcessAlive,
   summarizeC1FullTaskCells,
 } from "./c1FullTaskScoring";
@@ -1478,6 +1480,7 @@ async function runC1FullTaskCell(
   const providerErrors: Array<{ phase: C1FullTaskPhase; message: string }> = [];
   const cellStartedAt = Date.now();
   const trajectory: C1TrajectoryEntry[] = [];
+  const earlierPatchKeys = new Set<string>();
   const contextWindow = resolveModelContextWindow(options.profile);
   const outage = { decisionCalls: 0, until: 0, injectedFailures: 0 };
   const phased = (role: () => C1FullTaskPhase): AIProvider => ({
@@ -1589,7 +1592,13 @@ async function runC1FullTaskCell(
         ...createDiagnosticsTools(),
         ...createTestTools(),
       ].map((tool) =>
-        recordC1ToolCalls(tool, toolLog, trajectory, cellStartedAt)
+        recordC1ToolCalls(
+          tool,
+          toolLog,
+          trajectory,
+          cellStartedAt,
+          earlierPatchKeys,
+        )
       )),
       recentMessages: [{ role: "user", content: cell.task.objective }],
       enableActionDiscipline: options.enableActionDiscipline,
@@ -1784,6 +1793,7 @@ function recordC1ToolCalls(
   toolLog: Array<{ name: string; path?: string; failed: boolean }>,
   trajectory: C1TrajectoryEntry[],
   cellStartedAt: number,
+  earlierPatchKeys: Set<string>,
 ): AgentTool {
   return {
     ...tool,
@@ -1801,10 +1811,24 @@ function recordC1ToolCalls(
         name: tool.name,
         path: entry.path,
         ops: describeC1PlannedOperations(tool.name, input),
+        patch: tool.name === "workspace.applyPatch"
+          ? describeC1PatchShape(input, earlierPatchKeys)
+          : undefined,
         ok: false,
       };
       trajectory.push(step);
-      const output = await tool.execute(input, context);
+      let output: Awaited<ReturnType<AgentTool["execute"]>>;
+      try {
+        output = await tool.execute(input, context);
+      } catch (error) {
+        step.errorClass = classifyC1ToolError(
+          String((error as Error)?.message ?? error),
+        );
+        throw error;
+      }
+      if (output.isError) {
+        step.errorClass = classifyC1ToolError(output.content);
+      }
       entry.failed = Boolean(output.isError);
       step.ok = !output.isError;
       const code = output.metadata?.code;

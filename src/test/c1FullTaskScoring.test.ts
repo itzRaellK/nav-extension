@@ -10,6 +10,7 @@ import {
   c1FullTaskCellKey,
   c1FullTaskStats,
   countC1AssertionLineChanges,
+  classifyC1ToolError,
   describeC1FinalTextShape,
   evaluateC1FullTaskOutcome,
   isC1ProcessAlive,
@@ -435,6 +436,15 @@ suite("C1 full-task scoring", () => {
     assert.strictEqual(prose.diffLines, 2);
     assert.strictEqual(prose.toolCallTag, false);
     assert.strictEqual(prose.endsWithQuestion, true);
+  });
+
+  test("classifies tool errors without keeping the message", () => {
+    assert.strictEqual(classifyC1ToolError("src/a.mjs has changed since it was read. Expected x"), "stale_sha");
+    assert.strictEqual(classifyC1ToolError("Exact text was not found in src/a.mjs."), "text_not_found");
+    assert.strictEqual(classifyC1ToolError("Exact text is ambiguous in src/a.mjs: found 2"), "ambiguous_text");
+    assert.strictEqual(classifyC1ToolError("Patch produced no change in src/a.mjs."), "no_change");
+    assert.strictEqual(classifyC1ToolError("ERR_CHANGESET_MISMATCH: plan differs"), "changeset");
+    assert.strictEqual(classifyC1ToolError("disk full"), "other");
   });
 
   test("detects whether the launcher process is still alive", () => {

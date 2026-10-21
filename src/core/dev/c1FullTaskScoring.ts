@@ -439,6 +439,8 @@ export type C1TrajectoryEntry =
     ok: boolean;
     code?: string;
     denied?: boolean;
+    errorClass?: C1ToolErrorClass;
+    patch?: C1PatchShape;
   }
   | {
     t: number;
@@ -565,4 +567,80 @@ export function isC1ProcessAlive(pid: number): boolean {
     // EPERM means the process exists but belongs to someone else.
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/**
+ * Structural shape of a workspace.applyPatch input, without its text:
+ * how many edits, how many replace text with identical text, and whether
+ * the same input was already sent earlier in the run.
+ */
+export interface C1PatchShape {
+  edits: number;
+  identicalEdits: number;
+  repeatsEarlierPatch: boolean;
+}
+
+export function describeC1PatchShape(
+  input: unknown,
+  earlierPatchKeys: Set<string>,
+): C1PatchShape {
+  const changes = (input as { changes?: unknown } | undefined)?.changes;
+  const edits = Array.isArray(changes)
+    ? changes.flatMap((change) => {
+      const list = (change as { edits?: unknown } | undefined)?.edits;
+      return Array.isArray(list) ? list : [];
+    })
+    : [];
+  // Same edits re-sent with a fresh sha256 still count as a repeat.
+  const key = JSON.stringify(
+    Array.isArray(changes)
+      ? changes.map((change) => {
+        const record = (change ?? {}) as Record<string, unknown>;
+        return { path: record.path, edits: record.edits };
+      })
+      : input ?? null,
+  );
+  const repeatsEarlierPatch = earlierPatchKeys.has(key);
+  earlierPatchKeys.add(key);
+  return {
+    edits: edits.length,
+    identicalEdits: edits.filter((entry) => {
+      const record = (entry ?? {}) as Record<string, unknown>;
+      return typeof record.oldText === "string" &&
+        record.oldText === record.newText;
+    }).length,
+    repeatsEarlierPatch,
+  };
+}
+
+export type C1ToolErrorClass =
+  | "stale_sha"
+  | "text_not_found"
+  | "ambiguous_text"
+  | "no_change"
+  | "changeset"
+  | "denied"
+  | "other";
+
+/** Classifies a tool error message without keeping it. */
+export function classifyC1ToolError(message: string): C1ToolErrorClass {
+  if (/has changed since it was read|ERR_STALE_SHA/i.test(message)) {
+    return "stale_sha";
+  }
+  if (/Exact text was not found/i.test(message)) {
+    return "text_not_found";
+  }
+  if (/Exact text is ambiguous/i.test(message)) {
+    return "ambiguous_text";
+  }
+  if (/produced no change/i.test(message)) {
+    return "no_change";
+  }
+  if (/ERR_CHANGESET|ERR_PATH_NOT_DECLARED/i.test(message)) {
+    return "changeset";
+  }
+  if (/User denied/i.test(message)) {
+    return "denied";
+  }
+  return "other";
 }
