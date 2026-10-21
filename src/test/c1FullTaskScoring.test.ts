@@ -10,6 +10,7 @@ import {
   c1FullTaskCellKey,
   c1FullTaskStats,
   countC1AssertionLineChanges,
+  describeC1FinalTextShape,
   evaluateC1FullTaskOutcome,
   isC1ProcessAlive,
   isC1TestFile,
@@ -402,6 +403,38 @@ suite("C1 full-task scoring", () => {
     assert.deepStrictEqual(summary.runtimeFailureLabels, {
       "Preservando testes que o pedido não mencionou": 1,
     });
+  });
+
+  test("classifies final text without keeping it", () => {
+    const glmCall = [
+      "<tool_call>workspace.applyPatch",
+      "<arg_key>path</arg_key>",
+      "<arg_value>src/priceFormat.mjs</arg_value>",
+      "</tool_call>",
+    ].join("\n");
+    assert.deepStrictEqual(describeC1FinalTextShape(glmCall), {
+      toolCallTag: true,
+      argKeyMarkup: true,
+      functionCallTag: false,
+      mentionsTool: true,
+      codeFence: false,
+      diffLines: 0,
+      endsWithQuestion: false,
+    });
+
+    const prosePatch = [
+      "Apply this change:",
+      "```diff",
+      "-  return `${cents / 100}`;",
+      "+  return `${sign}${(Math.abs(cents) / 100).toFixed(2)}`;",
+      "```",
+      "Shall I apply it?",
+    ].join("\n");
+    const prose = describeC1FinalTextShape(prosePatch);
+    assert.strictEqual(prose.codeFence, true);
+    assert.strictEqual(prose.diffLines, 2);
+    assert.strictEqual(prose.toolCallTag, false);
+    assert.strictEqual(prose.endsWithQuestion, true);
   });
 
   test("detects whether the launcher process is still alive", () => {

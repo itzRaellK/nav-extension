@@ -426,6 +426,7 @@ export type C1TrajectoryEntry =
     phase: C1FullTaskPhase;
     tools: string[];
     finalChars?: number;
+    finalShape?: C1FinalTextShape;
     ms: number;
     failed?: string;
   }
@@ -446,6 +447,37 @@ export type C1TrajectoryEntry =
     status: string;
     label: string;
   };
+
+/**
+ * Structural signals of a text answer, without its content: whether it
+ * carries tool-call markup (Hermes JSON, GLM arg_key pairs), names a tool,
+ * or contains code or diff lines. Used to tell a real final answer from a
+ * tool call the parser did not recognize.
+ */
+export interface C1FinalTextShape {
+  toolCallTag: boolean;
+  argKeyMarkup: boolean;
+  functionCallTag: boolean;
+  mentionsTool: boolean;
+  codeFence: boolean;
+  diffLines: number;
+  endsWithQuestion: boolean;
+}
+
+export function describeC1FinalTextShape(content: string): C1FinalTextShape {
+  return {
+    toolCallTag: /<tool_call>/i.test(content),
+    argKeyMarkup: /<arg_key>/i.test(content),
+    functionCallTag: /<function_call>/i.test(content),
+    mentionsTool:
+      /\b(workspace\.[a-zA-Z]+|applyPatch|planChanges|tests\.run)\b/.test(
+        content,
+      ),
+    codeFence: content.includes("```"),
+    diffLines: (content.match(/^(?:\+(?!\+\+)|-(?!--)).*\S/gm) ?? []).length,
+    endsWithQuestion: content.trim().endsWith("?"),
+  };
+}
 
 const C1_READ_TOOL_NAMES = new Set(["workspace.readFile", "workspace.readRange"]);
 const C1_WRITE_TOOL_NAMES = new Set([
@@ -504,6 +536,10 @@ export function summarizeC1Trajectory(entries: C1TrajectoryEntry[]) {
     failedModelCalls: models.filter((entry) => entry.failed).length,
     finalAnswers: finals.length,
     rejectedFinalAnswers: Math.max(0, finals.length - 1),
+    finalsWithToolMarkup: finals.filter((entry) =>
+      entry.finalShape?.toolCallTag || entry.finalShape?.argKeyMarkup ||
+      entry.finalShape?.functionCallTag
+    ).length,
     readsByPath,
     maxReadsOfOnePath: Math.max(0, ...Object.values(readsByPath)),
     plans: {

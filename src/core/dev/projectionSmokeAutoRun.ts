@@ -46,6 +46,7 @@ import {
   selectC1ResumedCells,
   summarizeC1Calls,
   summarizeC1Trajectory,
+  describeC1FinalTextShape,
   isC1ProcessAlive,
   summarizeC1FullTaskCells,
 } from "./c1FullTaskScoring";
@@ -1525,6 +1526,9 @@ async function runC1FullTaskCell(
           phase: callRole,
           tools: toolNames,
           finalChars: toolNames.length ? undefined : response.content.length,
+          finalShape: toolNames.length
+            ? undefined
+            : describeC1FinalTextShape(response.content),
           ms: Date.now() - callStartedAt,
         });
         return response;
