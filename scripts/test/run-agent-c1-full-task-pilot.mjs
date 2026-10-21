@@ -22,6 +22,10 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-a-single-retry", providerNetworkRetry: "single" },
     { id: "arm-b-backoff-retry", providerNetworkRetry: "backoff" },
   ],
+  "text-patch-guidance": [
+    { id: "arm-a-no-text-patch-guidance", enableTextPatchGuidance: false },
+    { id: "arm-b-text-patch-guidance", enableTextPatchGuidance: true },
+  ],
   "verification-budget": [
     { id: "arm-a-strict-verification", verificationBudgetPolicy: "strict" },
     { id: "arm-b-post-edit-verification", verificationBudgetPolicy: "post_edit" },

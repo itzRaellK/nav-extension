@@ -29,6 +29,7 @@ import {
   selectAgentWorkingMemory,
 } from "./agentWorkingMemory";
 import { buildToolShapeCardsForDescriptors } from "./agentToolShapeCards";
+import { TEXT_PATCH_PROMPT_RULE } from "./agentActionDiscipline";
 
 export class NativeAgentTurnDriver implements AgentTurnDriver {
   private fallbackOnly = false;
@@ -187,6 +188,9 @@ export function buildNativeAgentMessages(
           : hasWriteTool
           ? "Writing is available only through declared write tools and explicit user approval. Read the current file and use its sha256 before proposing a patch. Do not claim a change occurred unless the tool result confirms it."
           : "This runtime is read-only. Do not claim that you changed or executed anything without a corresponding tool result.",
+        hasWriteTool && !commitOnlyTurn && request.textPatchGuidance !== false
+          ? TEXT_PATCH_PROMPT_RULE
+          : undefined,
         hasWriteTool
           ? "Before the first workspace.applyPatch, workspace.createFile, workspace.renameFile, or workspace.deleteFile call, you must call workspace.planChanges with a concise change set. The change set must cover every file operation you will perform. If later observations require different files or operations, call workspace.planChanges again with the revised change set before writing."
           : undefined,

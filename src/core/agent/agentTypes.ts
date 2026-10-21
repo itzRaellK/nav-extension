@@ -250,6 +250,8 @@ export interface AgentTurnRequest {
   steps: AgentStep[];
   contextProjection?: AgentRuntimeContextProjection;
   signal?: AbortSignal;
+  /** Adds the "do not write patches as text" rule when writes are available. */
+  textPatchGuidance?: boolean;
 }
 
 export interface AgentTurnDriver {
@@ -297,6 +299,11 @@ export interface AgentRunRequest {
    * the agent finish when the budget runs out after its edit is applied.
    */
   verificationBudgetPolicy?: "strict" | "post_edit";
+  /**
+   * Tells the agent not to propose edits as diffs in text and, when a
+   * rejected final answer carries one, says so explicitly; on by default.
+   */
+  enableTextPatchGuidance?: boolean;
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,

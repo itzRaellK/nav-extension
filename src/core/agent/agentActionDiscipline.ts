@@ -226,3 +226,33 @@ export function hasAttemptedMutation(
     isMutatingTool(step.decision.name)
   );
 }
+
+const DIFF_LINE_PATTERN = /^(?:\+(?!\+\+)|-(?!--)).*\S/gm;
+
+/**
+ * A final answer that carries a diff or a code block is a change written as
+ * text (C1.19: every rejected GLM final answer held diff lines, most in a
+ * code block). Text does not edit files.
+ */
+export function looksLikeTextPatch(content: string): boolean {
+  const diffLines = content.match(DIFF_LINE_PATTERN)?.length ?? 0;
+  return content.includes("```") || diffLines >= 2;
+}
+
+export const TEXT_PATCH_PROMPT_RULE =
+  "Never put a diff, patch or edited code in your answer text to propose a change: text does not modify files. To change a file, call workspace.applyPatch (after workspace.planChanges); answer in text only once the write tools have confirmed the change.";
+
+export function withTextPatchCorrection(
+  guidance: string,
+  finalContent: string,
+  enabled: boolean,
+): string {
+  if (!enabled || !looksLikeTextPatch(finalContent)) {
+    return guidance;
+  }
+  return [
+    "Your answer contained a diff or code block as text; text does not edit files and the change is not applied.",
+    "Apply that exact change now with workspace.applyPatch instead of writing it in your answer.",
+    guidance,
+  ].join(" ");
+}

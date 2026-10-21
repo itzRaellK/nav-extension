@@ -8,6 +8,7 @@
 - Agent: when a request asks for a change and the agent finishes before applying any edit, nudge it once to apply the change or state explicitly that none is needed. Never after the user denies an edit, and never in subtasks or plan-only mode.
 - Agent: a change set is a plan, not an edit; once three tool calls follow an accepted change set without a write, each turn names the pending operations and asks to apply or revise them.
 - Agent: status, diff and diagnostics calls before the first edit count as exploration, not verification; running out of verification checks after an edit is applied lets the agent finish instead of failing the run.
+- Agent: the prompt tells the model not to propose changes as diffs or code in its answer, and a rejected answer that carries one is told to apply that change with the edit tool.
 - Benchmark: full-task pilot with interleaved arms, fault injection, partial reports and resume; fixed-task benchmark revision 3.
 
 ## 0.1.14 - 2026-10-19 (UI experiment)

@@ -16,6 +16,7 @@ import {
   interpretAgentTextDecision,
   interpretAgentTextDecisionOrFinal,
 } from "./agentDecisionInterpreter";
+import { TEXT_PATCH_PROMPT_RULE } from "./agentActionDiscipline";
 import {
   AgentPromptBudgetOptions,
   createAgentPromptBudget,
@@ -132,6 +133,9 @@ export function buildAgentDecisionMessages(
       : hasWriteTool
       ? "Writing is available only through declared write tools and explicit user approval. Read the current file and use its sha256 before proposing a patch. Do not claim a change occurred unless the tool observation confirms it."
       : "This runtime is read-only. Do not claim that you edited, created, deleted, renamed, tested, or executed anything unless a corresponding tool observation exists.",
+    hasWriteTool && request.textPatchGuidance !== false
+      ? TEXT_PATCH_PROMPT_RULE
+      : undefined,
     hasWriteTool
       ? "Before the first workspace.applyPatch, workspace.createFile, workspace.renameFile, or workspace.deleteFile call, you must call workspace.planChanges with a concise change set. The change set must cover every file operation you will perform. If later observations require different files or operations, call workspace.planChanges again with the revised change set before writing."
       : undefined,

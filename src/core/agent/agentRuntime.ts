@@ -6,6 +6,7 @@ import {
   ERR_UNREQUESTED_TEST_MUTATION,
   getPrematureStopGuidance,
   getUnrequestedTestMutationObservation,
+  withTextPatchCorrection,
 } from "./agentActionDiscipline";
 import {
   AgentActivity,
@@ -95,6 +96,7 @@ export class AgentRuntime {
     };
     const autonomy = request.autonomy ?? "ask";
     const actionDiscipline = request.enableActionDiscipline !== false;
+    const textPatchGuidance = request.enableTextPatchGuidance !== false;
     let runtimeGuidance: string | undefined;
     const maxSteps = Math.min(
       50,
@@ -153,6 +155,7 @@ export class AgentRuntime {
               steps: [...steps],
               contextProjection: request.contextProjection,
               signal: request.signal,
+              textPatchGuidance,
             },
             decisionActivity,
             request,
@@ -214,7 +217,11 @@ export class AgentRuntime {
           if (prematureStopGuidance) {
             metrics.prematureStopNudges =
               (metrics.prematureStopNudges ?? 0) + 1;
-            runtimeGuidance = prematureStopGuidance;
+            runtimeGuidance = withTextPatchCorrection(
+              prematureStopGuidance,
+              decision.content,
+              textPatchGuidance,
+            );
             continue;
           }
 
@@ -230,7 +237,11 @@ export class AgentRuntime {
             ].join(" ");
 
             if (index < maxSteps - 1) {
-              runtimeGuidance = message;
+              runtimeGuidance = withTextPatchCorrection(
+                message,
+                decision.content,
+                textPatchGuidance,
+              );
               continue;
             }
 
@@ -250,13 +261,17 @@ export class AgentRuntime {
           }
 
           if (pendingWorkspaceOperations.length) {
-            runtimeGuidance = [
-              "The latest change set is only partially applied.",
-              `Pending operation(s): ${pendingWorkspaceOperations
-                .map(formatPlannedOperation)
-                .join("; ")}.`,
-              "Call the matching workspace tool for every pending operation before returning a final answer.",
-            ].join(" ");
+            runtimeGuidance = withTextPatchCorrection(
+              [
+                "The latest change set is only partially applied.",
+                `Pending operation(s): ${pendingWorkspaceOperations
+                  .map(formatPlannedOperation)
+                  .join("; ")}.`,
+                "Call the matching workspace tool for every pending operation before returning a final answer.",
+              ].join(" "),
+              decision.content,
+              textPatchGuidance,
+            );
             continue;
           }
 

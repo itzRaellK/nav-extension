@@ -97,6 +97,7 @@ interface ProjectionSmokeConfig {
     providerNetworkRetry?: "single" | "backoff";
     enableStalledChangeSetGuidance?: boolean;
     verificationBudgetPolicy?: "strict" | "post_edit";
+    enableTextPatchGuidance?: boolean;
     contextWindow?: number;
   }>;
   networkOutage?: { everyDecisionCalls: number; outageMs: number };
@@ -1232,6 +1233,7 @@ async function runC1FullTaskPilot(
         enableStalledChangeSetGuidance:
           arm.enableStalledChangeSetGuidance ?? "default",
         verificationBudgetPolicy: arm.verificationBudgetPolicy ?? "default",
+        enableTextPatchGuidance: arm.enableTextPatchGuidance ?? "default",
         contextWindow: arm.contextWindow ?? "resolved",
       })),
       verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
@@ -1328,6 +1330,7 @@ async function runC1FullTaskPilot(
             enableStalledChangeSetGuidance:
               optionArm?.enableStalledChangeSetGuidance,
             verificationBudgetPolicy: optionArm?.verificationBudgetPolicy,
+            enableTextPatchGuidance: optionArm?.enableTextPatchGuidance,
             networkOutage: config.networkOutage,
             repetition,
             callBudget,
@@ -1458,6 +1461,7 @@ async function runC1FullTaskCell(
     providerNetworkRetry?: "single" | "backoff";
     enableStalledChangeSetGuidance?: boolean;
     verificationBudgetPolicy?: "strict" | "post_edit";
+    enableTextPatchGuidance?: boolean;
     networkOutage?: { everyDecisionCalls: number; outageMs: number };
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
@@ -1593,6 +1597,7 @@ async function runC1FullTaskCell(
       providerNetworkRetry: options.providerNetworkRetry,
       enableStalledChangeSetGuidance: options.enableStalledChangeSetGuidance,
       verificationBudgetPolicy: options.verificationBudgetPolicy,
+      enableTextPatchGuidance: options.enableTextPatchGuidance,
       autonomy: cell.task.autonomy ?? "ask",
       signal: controller.signal,
       performanceTrace: new ConversationPerformanceTrace(runId),
