@@ -50,6 +50,10 @@ import {
 } from "./c1FullTaskScoring";
 import { ConversationPerformanceTrace } from "../performance/conversationPerformance";
 import { ModelProfile } from "../modelRegistry";
+import {
+  ResolvedContextWindow,
+  resolveModelContextWindow,
+} from "../modelContextWindow";
 import { ModelLatencyPreference } from "../modelRequestPolicy";
 import { SecretStorage } from "../secretStorage";
 import { getConfiguredModelProfiles } from "../userModelSettings";
@@ -90,6 +94,7 @@ interface ProjectionSmokeConfig {
     prematureStopTrigger?: "permission_request" | "before_mutation";
     providerNetworkRetry?: "single" | "backoff";
     enableStalledChangeSetGuidance?: boolean;
+    contextWindow?: number;
   }>;
   networkOutage?: { everyDecisionCalls: number; outageMs: number };
   partialReportPath?: string;
@@ -1221,6 +1226,7 @@ async function runC1FullTaskPilot(
         providerNetworkRetry: arm.providerNetworkRetry ?? "default",
         enableStalledChangeSetGuidance:
           arm.enableStalledChangeSetGuidance ?? "default",
+        contextWindow: arm.contextWindow ?? "resolved",
       })),
       verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
         .length,
@@ -1261,6 +1267,9 @@ async function runC1FullTaskPilot(
               : config.requestOptionsOverride,
           },
         );
+        if (optionArm?.contextWindow) {
+          profile.contextWindow = optionArm.contextWindow;
+        }
         reports.push(await runC1FullTaskCell(secretStorage, {
           workspaceRoot,
           fixtureDirectory: path.resolve(
@@ -1359,6 +1368,7 @@ interface C1FullTaskCellReport {
     errorName?: string;
   };
   infrastructureError?: Record<string, unknown>;
+  contextWindow: ResolvedContextWindow;
   trajectory: C1TrajectoryEntry[];
   trajectorySummary: ReturnType<typeof summarizeC1Trajectory>;
 }
@@ -1400,6 +1410,7 @@ async function runC1FullTaskCell(
   const providerErrors: Array<{ phase: C1FullTaskPhase; message: string }> = [];
   const cellStartedAt = Date.now();
   const trajectory: C1TrajectoryEntry[] = [];
+  const contextWindow = resolveModelContextWindow(options.profile);
   const outage = { decisionCalls: 0, until: 0, injectedFailures: 0 };
   const phased = (role: () => C1FullTaskPhase): AIProvider => ({
     capabilities: baseProvider.capabilities,
@@ -1515,7 +1526,7 @@ async function runC1FullTaskCell(
       signal: controller.signal,
       performanceTrace: new ConversationPerformanceTrace(runId),
       promptBudget: {
-        contextWindow: options.profile.contextWindow,
+        contextWindow: contextWindow.contextWindow,
         maxOutputTokens: options.profile.maxTokens,
       },
       subtaskBudget: options.profile.agentSubtaskBudget,
@@ -1668,6 +1679,7 @@ async function runC1FullTaskCell(
       }
       : undefined,
     infrastructureError,
+    contextWindow,
     trajectory,
     trajectorySummary: summarizeC1Trajectory(trajectory),
   };

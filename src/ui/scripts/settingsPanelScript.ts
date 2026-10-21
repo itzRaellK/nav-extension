@@ -227,7 +227,12 @@ export function renderSettingsPanelScript(): string {
                     meta.textContent = [
                         model.id,
                         model.endpoint,
-                        model.contextWindow ? 'ctx ' + model.contextWindow : undefined,
+                        model.contextWindow
+                            ? 'ctx ' + model.contextWindow
+                            : model.effectiveContextWindow
+                                ? 'ctx ' + model.effectiveContextWindow.contextWindow +
+                                    ' (estimated, set it in the model editor)'
+                                : undefined,
                         model.maxTokens ? 'out ' + model.maxTokens : undefined,
                         model.agentSubtaskBudget?.maxSteps
                             ? 'child steps ' + model.agentSubtaskBudget.maxSteps

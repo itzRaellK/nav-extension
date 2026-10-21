@@ -22,6 +22,10 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-a-single-retry", providerNetworkRetry: "single" },
     { id: "arm-b-backoff-retry", providerNetworkRetry: "backoff" },
   ],
+  "context-window": [
+    { id: "arm-a-context-8k", contextWindow: 8_192 },
+    { id: "arm-b-context-resolved" },
+  ],
   "stalled-change-set": [
     { id: "arm-a-no-stall-guidance", enableStalledChangeSetGuidance: false },
     { id: "arm-b-stall-guidance", enableStalledChangeSetGuidance: true },

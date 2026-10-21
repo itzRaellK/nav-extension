@@ -14,6 +14,7 @@ import {
   mergeRequestOptionDefaults,
 } from "../core/modelRequestPolicy";
 import { ModelCapability } from "../core/modelRegistry";
+import { resolveModelContextWindow } from "../core/modelContextWindow";
 import { getNavBrainContextOptions } from "../core/navBrain/navBrainContext";
 import {
   formatNavBrainEmbeddingProfile,
@@ -483,6 +484,7 @@ export class SettingsPanel {
           hasApiKey: model.provider !== "ollama",
           timeoutMs: model.timeoutMs,
           contextWindow: model.contextWindow,
+          effectiveContextWindow: resolveModelContextWindow(model),
           maxTokens: model.maxTokens,
           agentSubtaskBudget: model.agentSubtaskBudget,
           requestOptions: mergeRequestOptionDefaults(

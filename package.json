@@ -608,7 +608,8 @@
     "test:agent:c1-14-glm-baseline": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --repetitions=5 --max-provider-calls=500 --print-cells=false",
     "test:agent:c1-14b-glm-contract": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --tasks=contract-consumer-mfa --cell-timeout-ms=1800000 --repetitions=5 --max-provider-calls=500 --print-cells=false",
     "test:agent:c1-15-glm-trajectory": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --tasks=contract-consumer-mfa --cell-timeout-ms=1800000 --repetitions=2 --max-provider-calls=200 --print-cells=false",
-    "test:agent:c1-16-stalled-change-set": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --tasks=contract-consumer-mfa --request-option-arms=stalled-change-set --cell-timeout-ms=1800000 --repetitions=3 --max-provider-calls=400 --print-cells=false"
+    "test:agent:c1-16-stalled-change-set": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --tasks=contract-consumer-mfa --request-option-arms=stalled-change-set --cell-timeout-ms=1800000 --repetitions=3 --max-provider-calls=400 --print-cells=false",
+    "test:agent:c1-17-context-window": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --tasks=contract-consumer-mfa --request-option-arms=context-window --cell-timeout-ms=1800000 --repetitions=3 --max-provider-calls=400 --print-cells=false"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",

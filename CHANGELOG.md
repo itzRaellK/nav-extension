@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+- Models: a model without a configured context window no longer falls back to 8,192 tokens when it is a cloud model. Known families use their published limit (GLM-5.3: 1,048,576), other cloud models 131,072, local endpoints keep 8,192. The settings list marks estimated windows. This restores step history, repository evidence and exploration for such models.
 - Agent: retry model decisions that fail with a provider network error up to four times with exponential backoff (1s, 2s, 4s, 8s) instead of once after 250ms, so short connectivity drops no longer end the run.
 - Agent: reject once a change set that edits test files the request did not ask to change; resubmitting it is accepted when a test is genuinely wrong. Tests named as a constraint ("keep the tests passing") are a reason not to edit them.
 - Agent: when a request asks for a change and the agent finishes before applying any edit, nudge it once to apply the change or state explicitly that none is needed. Never after the user denies an edit, and never in subtasks or plan-only mode.
+- Agent: a change set is a plan, not an edit; once three tool calls follow an accepted change set without a write, each turn names the pending operations and asks to apply or revise them.
 - Benchmark: full-task pilot with interleaved arms, fault injection, partial reports and resume; fixed-task benchmark revision 3.
 
 ## 0.1.14 - 2026-10-19 (UI experiment)

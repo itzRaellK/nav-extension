@@ -19,6 +19,7 @@ import {
   removeConfiguredModelProfile,
 } from "../core/userModelSettings";
 import { ModelProfile } from "../core/modelRegistry";
+import { resolveModelContextWindow } from "../core/modelContextWindow";
 import { createAIProvider } from "../providers/providerFactory";
 import { NavBrainContextProvider } from "../core/navBrain/navBrainContext";
 import { getNavBrainContextOptions } from "../core/navBrain/navBrainContext";
@@ -704,7 +705,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           {
             ignoreRepositoryEvidence:
               workflow === "agent" &&
-              (route.profile.contextWindow ?? 8_192) <= 8_192,
+              resolveModelContextWindow(route.profile).contextWindow <= 8_192,
           },
         ),
       );
@@ -1375,7 +1376,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           plannerProvider,
           reviewerProvider,
           promptBudget: {
-            contextWindow: route.profile.contextWindow,
+            contextWindow: resolveModelContextWindow(route.profile).contextWindow,
             maxOutputTokens: route.profile.maxTokens,
           },
           subtaskBudget: route.profile.agentSubtaskBudget,
@@ -1398,7 +1399,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           subtaskStateStore: options.subtaskStateStore,
           publishPlan: options.publishPlan,
           enableReadOnlyExploration:
-            (route.profile.contextWindow ?? 8_192) > 16_384,
+            resolveModelContextWindow(route.profile).contextWindow > 16_384,
         });
 
         if (output.result.metrics) {
