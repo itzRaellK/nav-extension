@@ -47,6 +47,11 @@ const STALLED_CHANGE_SET_TOOL_STEPS = 3;
 const NETWORK_RETRY_BASE_DELAY_MS = 1_000;
 const NETWORK_RETRY_MAX_DELAY_MS = 8_000;
 const DEFAULT_PROVIDER_NETWORK_RETRY: ProviderNetworkRetryPolicy = "backoff";
+const DEFAULT_VERIFICATION_BUDGET_POLICY: VerificationBudgetPolicy = "post_edit";
+
+type VerificationBudgetPolicy = NonNullable<
+  AgentRunRequest["verificationBudgetPolicy"]
+>;
 
 export type ProviderNetworkRetryPolicy = NonNullable<
   AgentRunRequest["providerNetworkRetry"]
@@ -462,29 +467,49 @@ export class AgentRuntime {
         metrics.toolCalls += 1;
 
         const tool = this.tools.get(decision.name);
+        const verificationBudget = request.verificationBudgetPolicy ??
+          DEFAULT_VERIFICATION_BUDGET_POLICY;
         const budgetViolation = getRuntimeBudgetViolation(
           decision,
           tool,
           steps,
           runtimeBudget,
+          verificationBudget,
         );
 
         if (budgetViolation) {
           metrics.failedToolCalls += 1;
           metrics.budgetExhaustions += 1;
           const completedAt = new Date().toISOString();
+          const softVerificationLimit = verificationBudget === "post_edit" &&
+            budgetViolation.metadata?.budget === "verification cycles" &&
+            hasAppliedWorkspaceMutation(steps);
 
           steps.push({
             index,
             provenanceId,
             decision,
             observation: withObservationProvenance(
-              budgetViolation,
+              softVerificationLimit
+                ? {
+                  ...budgetViolation,
+                  content:
+                    `${budgetViolation.content} Your edits are already applied and the runner verifies them after you finish; do not run more checks. Finish now with a summary of what changed.`,
+                }
+                : budgetViolation,
               provenanceId,
             ),
             startedAt,
             completedAt,
           });
+
+          if (softVerificationLimit) {
+            // After an applied edit, running out of checks is not a failed
+            // task (C1.16/C1.17: correct edits with passing tests were
+            // reported as failures). Let the agent finish; the conversation
+            // runner's verifier still checks the result.
+            continue;
+          }
 
           return buildRunResult(
             runId,
@@ -1559,9 +1584,18 @@ function getRuntimeBudgetViolation(
   tool: AgentTool | undefined,
   steps: AgentStep[],
   budget: Required<AgentRuntimeBudget>,
+  verificationBudget: VerificationBudgetPolicy = "strict",
 ): AgentToolResult | undefined {
-  const counts = getRuntimeBudgetCounts(steps);
-  const nextKind = getBudgetKind(decision.name, tool);
+  const counts = getRuntimeBudgetCounts(steps, verificationBudget);
+  const kind = getBudgetKind(decision.name, tool);
+  // Status, diff and diagnostics before any edit are exploration, not
+  // verification of a change (C1.16/C1.17: pre-edit git.status calls used up
+  // the verification budget before the agent had changed anything).
+  const nextKind = kind === "verificationCycles" &&
+      verificationBudget === "post_edit" &&
+      !hasAppliedWorkspaceMutation(steps)
+    ? "readOps"
+    : kind;
   const nextCounts = {
     ...counts,
     [nextKind]: counts[nextKind] + 1,
@@ -1613,12 +1647,16 @@ function getRepeatedEquivalentBudgetViolation(
   );
 }
 
-function getRuntimeBudgetCounts(steps: AgentStep[]): {
+function getRuntimeBudgetCounts(
+  steps: AgentStep[],
+  verificationBudget: VerificationBudgetPolicy = "strict",
+): {
   readOps: number;
   mutations: number;
   verificationCycles: number;
   recoveries: number;
 } {
+  let applied = false;
   return steps.reduce(
     (counts, step) => {
       if (step.decision.type !== "tool") {
@@ -1630,7 +1668,16 @@ function getRuntimeBudgetCounts(steps: AgentStep[]): {
       }
 
       const kind = getBudgetKind(step.decision.name, undefined);
-      counts[kind] += 1;
+      counts[
+        kind === "verificationCycles" &&
+          verificationBudget === "post_edit" &&
+          !applied
+          ? "readOps"
+          : kind
+      ] += 1;
+      if (isAppliedWorkspaceMutationStep(step)) {
+        applied = true;
+      }
       return counts;
     },
     {
@@ -1662,6 +1709,17 @@ function getBudgetKind(
   }
 
   return "readOps";
+}
+
+function isAppliedWorkspaceMutationStep(step: AgentStep): boolean {
+  return step.decision.type === "tool" &&
+    isWorkspaceMutationTool(step.decision.name) &&
+    Boolean(step.observation) &&
+    !step.observation?.isError;
+}
+
+function hasAppliedWorkspaceMutation(steps: AgentStep[]): boolean {
+  return steps.some(isAppliedWorkspaceMutationStep);
 }
 
 function isAfterRecoverableError(steps: AgentStep[]): boolean {

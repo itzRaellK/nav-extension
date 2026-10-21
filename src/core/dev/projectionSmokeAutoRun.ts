@@ -94,6 +94,7 @@ interface ProjectionSmokeConfig {
     prematureStopTrigger?: "permission_request" | "before_mutation";
     providerNetworkRetry?: "single" | "backoff";
     enableStalledChangeSetGuidance?: boolean;
+    verificationBudgetPolicy?: "strict" | "post_edit";
     contextWindow?: number;
   }>;
   networkOutage?: { everyDecisionCalls: number; outageMs: number };
@@ -1226,6 +1227,7 @@ async function runC1FullTaskPilot(
         providerNetworkRetry: arm.providerNetworkRetry ?? "default",
         enableStalledChangeSetGuidance:
           arm.enableStalledChangeSetGuidance ?? "default",
+        verificationBudgetPolicy: arm.verificationBudgetPolicy ?? "default",
         contextWindow: arm.contextWindow ?? "resolved",
       })),
       verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
@@ -1284,6 +1286,7 @@ async function runC1FullTaskPilot(
           providerNetworkRetry: optionArm?.providerNetworkRetry,
           enableStalledChangeSetGuidance:
             optionArm?.enableStalledChangeSetGuidance,
+          verificationBudgetPolicy: optionArm?.verificationBudgetPolicy,
           networkOutage: config.networkOutage,
           repetition,
           callBudget,
@@ -1395,6 +1398,7 @@ async function runC1FullTaskCell(
     prematureStopTrigger?: "permission_request" | "before_mutation";
     providerNetworkRetry?: "single" | "backoff";
     enableStalledChangeSetGuidance?: boolean;
+    verificationBudgetPolicy?: "strict" | "post_edit";
     networkOutage?: { everyDecisionCalls: number; outageMs: number };
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
@@ -1522,6 +1526,7 @@ async function runC1FullTaskCell(
       prematureStopTrigger: options.prematureStopTrigger,
       providerNetworkRetry: options.providerNetworkRetry,
       enableStalledChangeSetGuidance: options.enableStalledChangeSetGuidance,
+      verificationBudgetPolicy: options.verificationBudgetPolicy,
       autonomy: cell.task.autonomy ?? "ask",
       signal: controller.signal,
       performanceTrace: new ConversationPerformanceTrace(runId),

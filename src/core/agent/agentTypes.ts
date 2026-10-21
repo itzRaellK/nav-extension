@@ -290,6 +290,13 @@ export interface AgentRunRequest {
    * whose edits are still pending; on by default.
    */
   enableStalledChangeSetGuidance?: boolean;
+  /**
+   * How verification-cycle budget is counted: `strict` counts every status,
+   * diff, diagnostics and test call and fails the run on overflow (pre-C1.18);
+   * `post_edit` (default) counts only calls after an applied edit and lets
+   * the agent finish when the budget runs out after its edit is applied.
+   */
+  verificationBudgetPolicy?: "strict" | "post_edit";
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,
