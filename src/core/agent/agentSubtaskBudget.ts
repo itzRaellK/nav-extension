@@ -1,5 +1,6 @@
 import { AgentPromptBudgetOptions } from "./agentWorkingMemory";
 import { ModelAgentSubtaskBudget } from "../modelRegistry";
+import { LOCAL_DEFAULT_CONTEXT_WINDOW } from "../modelContextWindow";
 
 export interface ResolvedAgentSubtaskBudget {
   contextBudget: AgentPromptBudgetOptions;
@@ -67,7 +68,7 @@ export function getAdaptiveChildContextBudget(
 
   if (!contextWindow) {
     return {
-      contextWindow: 8_192,
+      contextWindow: LOCAL_DEFAULT_CONTEXT_WINDOW,
       maxOutputTokens: maxOutputTokens ?? 2_048,
     };
   }
@@ -95,7 +96,8 @@ export function getAdaptiveChildContextBudget(
 export function getAdaptiveChildStepBudget(
   budget: AgentPromptBudgetOptions | undefined,
 ): number {
-  const contextWindow = budget?.contextWindow ?? 8_192;
+  const contextWindow = budget?.contextWindow ??
+    LOCAL_DEFAULT_CONTEXT_WINDOW;
 
   if (contextWindow <= 8_192) {
     return 8;
@@ -111,7 +113,8 @@ export function getAdaptiveChildStepBudget(
 export function getAdaptiveArtifactsPerTask(
   budget: AgentPromptBudgetOptions | undefined,
 ): number {
-  const contextWindow = budget?.contextWindow ?? 8_192;
+  const contextWindow = budget?.contextWindow ??
+    LOCAL_DEFAULT_CONTEXT_WINDOW;
 
   if (contextWindow <= 8_192) {
     return 1;

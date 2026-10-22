@@ -191,6 +191,14 @@ Não, mas estávamos perto disso. Foram 11 ciclos (C1.10 a C1.20) em 3 dias, com
 4. **Normalizar nomes de ferramenta com markup DSML** no adapter do DeepSeek, se reaparecer no C1.21.
 5. **Faxina:** apagar o branch `ui/minimal-chat`, ignorar e remover `debug.log`, atualizar os cabeçalhos `Updated:` e centralizar os `?? 8_192` residuais.
 
+### Andamento (mesmo dia)
+
+- 1: feito. C1.21 verificou 30/30 e fechou o C1; o C2 (tarefas mais difíceis) verificou 19/20 e também fechou. Ver os relatórios do [C1.21](c1-21-final-baseline-report-2026-10-22.md) e do [C2](c2-harder-task-ladder-report-2026-10-22.md).
+- 2: feito. O harness é um bundle separado (`dist/devHarness.js`), gerado só no build de desenvolvimento, carregado só em `ExtensionMode.Development` e excluído do VSIX. O bundle de produção caiu de 922 KB para 861 KB, sem nenhuma string do harness.
+- 3: medição feita, testes novos pendentes. `npm run test:coverage` roda a suíte com cobertura e `scripts/test/summarize-coverage.mjs` reporta só `src/`, somando como não cobertos os arquivos que nenhum teste carrega e ignorando arquivos só de tipos. Resultado: **70,5% das linhas do projeto**. O harness agora aparece com 0%, porque saiu do bundle carregado pelos testes. Os testes de `workspaceReadTools.ts` e `contextCondenser.ts` continuam pendentes.
+- 4: não reapareceu no C1.21 nem no C2; nada a fazer.
+- 5: feito. O branch foi apagado local e remotamente (sem commits fora do `main`), `debug.log` saiu do git e `*.log` está no `.gitignore`, os cabeçalhos foram atualizados e os seis fallbacks usam `LOCAL_DEFAULT_CONTEXT_WINDOW`; os limites de faixa `<= 8_192` ficaram como estão.
+
 ## Como repetir
 
 ```bash

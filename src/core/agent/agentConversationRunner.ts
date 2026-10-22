@@ -65,6 +65,7 @@ import { getResponseLanguageInstruction } from "../responseLanguage";
 import { createAgentExploration } from "./agentExplorer";
 import { AgentPromptBudgetOptions } from "./agentWorkingMemory";
 import { ModelAgentSubtaskBudget } from "../modelRegistry";
+import { LOCAL_DEFAULT_CONTEXT_WINDOW } from "../modelContextWindow";
 
 const MAX_AGENT_CORRECTION_ATTEMPTS = 1;
 const MAX_AGENT_CONTINUATION_ATTEMPTS = 3;
@@ -753,7 +754,8 @@ function throwIfCanceled(signal: AbortSignal): void {
 function getConversationRuntimeStepBudget(
   budget: AgentPromptBudgetOptions | undefined,
 ): number {
-  const contextWindow = budget?.contextWindow ?? 8_192;
+  const contextWindow = budget?.contextWindow ??
+    LOCAL_DEFAULT_CONTEXT_WINDOW;
 
   if (contextWindow <= 8_192) {
     return 20;

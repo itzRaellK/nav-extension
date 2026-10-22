@@ -3,8 +3,9 @@ import {
   AgentRuntimeDecisionCheckpointProjection,
   AgentStep,
 } from "./agentTypes";
+import { LOCAL_DEFAULT_CONTEXT_WINDOW } from "../modelContextWindow";
 
-const DEFAULT_CONTEXT_WINDOW = 8_192;
+const DEFAULT_CONTEXT_WINDOW = LOCAL_DEFAULT_CONTEXT_WINDOW;
 const DEFAULT_MAX_OUTPUT_TOKENS = 1_024;
 const APPROXIMATE_CHARS_PER_TOKEN = 3;
 

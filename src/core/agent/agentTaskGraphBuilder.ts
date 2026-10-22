@@ -15,6 +15,7 @@ import type {
   PlannedOperation,
 } from "./agentSubtasks";
 import { validateAgentTaskGraph } from "./agentTaskGraphValidator";
+import { LOCAL_DEFAULT_CONTEXT_WINDOW } from "../modelContextWindow";
 
 const DEFAULT_MAX_CHILD_COUNT = 20;
 const DEFAULT_MAX_ARTIFACTS_PER_TASK = 3;
@@ -26,7 +27,7 @@ export function buildAgentTaskGraphFromChangeSet(
   options: AgentTaskGraphBuildOptions,
 ): AgentTaskGraph {
   const contextBudget = options.contextBudget ?? {
-    contextWindow: 8_192,
+    contextWindow: LOCAL_DEFAULT_CONTEXT_WINDOW,
     maxOutputTokens: 2_048,
   };
   const budget: OrchestrationBudget = {
