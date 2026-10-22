@@ -613,7 +613,8 @@
     "test:agent:c1-18-verification-budget": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --request-option-arms=verification-budget --cell-timeout-ms=1800000 --repetitions=2 --max-provider-calls=700 --print-cells=false",
     "test:agent:c1-19-final-shape": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --cell-timeout-ms=1800000 --repetitions=3 --max-provider-calls=600 --print-cells=false",
     "test:agent:c1-19-text-patch-glm": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=zai:glm-5.3-flash --request-option-arms=text-patch-guidance --cell-timeout-ms=1800000 --repetitions=3 --max-provider-calls=900 --print-cells=false",
-    "test:agent:c1-19-text-patch-deepseek": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=deepseek:deepseek-v4-flash --request-option-arms=text-patch-guidance --repetitions=2 --max-provider-calls=500 --print-cells=false"
+    "test:agent:c1-19-text-patch-deepseek": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=deepseek:deepseek-v4-flash --request-option-arms=text-patch-guidance --repetitions=2 --max-provider-calls=500 --print-cells=false",
+    "test:agent:c1-21-final-baseline": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --cell-timeout-ms=1800000 --repetitions=5 --max-provider-calls=1200 --allow-unavailable-profile=false --print-cells=false"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
