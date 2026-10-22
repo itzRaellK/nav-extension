@@ -72,11 +72,11 @@ suite("Agent fixed-task benchmark baseline arms", () => {
     const { baselineArms, manifest } = loadBaselineArmsFixture();
     const cells = expandAgentBenchmarkBaselineRunCells(baselineArms, manifest);
 
-    assert.strictEqual(cells.length, 14);
+    assert.strictEqual(cells.length, 18);
     assert.strictEqual(
       cells.filter((cell) => cell.armId === AGENT_BENCHMARK_ARM_A_RAW_REPLAY)
         .length,
-      12,
+      16,
     );
     assert.deepStrictEqual(
       cells

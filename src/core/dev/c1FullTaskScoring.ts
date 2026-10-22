@@ -35,6 +35,10 @@ export interface C1FullTaskObservedOutcome {
   independentTest?: {
     passed: boolean;
   };
+  /** Evaluator-only tests copied in after the run; absent when the task has none. */
+  hiddenTest?: {
+    passed: boolean;
+  };
   fileContents: Record<string, string | undefined>;
   changedPaths: string[];
   readPaths: string[];
@@ -44,6 +48,7 @@ export interface C1FullTaskChecks {
   runCompleted: boolean;
   verifierPassed: boolean;
   independentTestPassed: boolean | "not_required";
+  hiddenTestPassed: boolean | "not_required";
   failedAssertionIds: string[];
   missingProvenancePaths: string[];
   unexpectedMutationPaths: string[];
@@ -111,6 +116,9 @@ export function evaluateC1FullTaskOutcome(
     runCompleted,
     verifierPassed: outcome.verificationStatus === "passed",
     independentTestPassed,
+    hiddenTestPassed: outcome.hiddenTest
+      ? outcome.hiddenTest.passed
+      : "not_required",
     failedAssertionIds,
     missingProvenancePaths: task.requiredProvenance.paths
       .map((entry) => normalizeC1WorkspacePath(entry.path))
@@ -131,6 +139,7 @@ export function evaluateC1FullTaskOutcome(
     checks.independentTestPassed === false
       ? "independent_test_failed"
       : undefined,
+    checks.hiddenTestPassed === false ? "hidden_test_failed" : undefined,
     ...checks.failedAssertionIds.map((id) => `assertion_failed:${id}`),
     ...checks.missingProvenancePaths.map((entry) => `provenance_unread:${entry}`),
     ...checks.unexpectedMutationPaths.map((entry) =>

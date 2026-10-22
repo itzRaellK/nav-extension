@@ -1,0 +1,8 @@
+{
+  "name": "nav-c1-distant-bug",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/invoice.test.mjs && node tests/discounts.test.mjs"
+  }
+}

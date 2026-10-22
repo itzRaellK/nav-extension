@@ -441,6 +441,12 @@ async function runFromWorkspace(
   if (config.schemaVersion !== undefined && config.schemaVersion !== 1) {
     throw new Error("Unsupported projection smoke config schema.");
   }
+  if (config.mode === "c1-full-task-pilot") {
+    // The workspace is the agent's task workspace: agents read this file in
+    // C1.21. The config is in memory now, and a window reload must not
+    // restart the run.
+    await fs.rm(configPath, { force: true });
+  }
 
   const checkedAt = new Date().toISOString();
   try {
@@ -1136,6 +1142,7 @@ async function runC1FullTaskPilot(
       "utf8",
     ),
   ) as C1BaselineArmsManifest;
+  const hiddenTestsByTaskId = await loadC1HiddenTests(fixtureRoot);
   const taskIds = new Set(
     (config.tasks ?? C1_FULL_TASK_DEFAULT_TASK_IDS.join(","))
       .split(",")
@@ -1323,6 +1330,7 @@ async function runC1FullTaskPilot(
               extensionPath,
               cell.task.workspace.fixturePath ?? "",
             ),
+            hiddenTests: hiddenTestsByTaskId.get(cell.task.id),
             profile,
             cell,
             armId,
@@ -1425,6 +1433,11 @@ interface C1FullTaskCellReport {
     exitCode: number | null;
     durationMs: number;
   };
+  hiddenTest?: {
+    passed: boolean;
+    failedFiles: string[];
+    durationMs: number;
+  };
   checks: C1FullTaskChecks;
   score: C1FullTaskScore;
   calls: C1FullTaskCallSample[];
@@ -1455,6 +1468,7 @@ async function runC1FullTaskCell(
   options: {
     workspaceRoot: string;
     fixtureDirectory: string;
+    hiddenTests?: string[];
     profile: ModelProfile;
     cell: C1PilotCell;
     armId: string;
@@ -1683,6 +1697,9 @@ async function runC1FullTaskCell(
   )
     ? await runC1IndependentTest(options.workspaceRoot)
     : undefined;
+  const hiddenTest = options.hiddenTests?.length
+    ? await runC1HiddenTests(options.workspaceRoot, options.hiddenTests)
+    : undefined;
   const fileContents: Record<string, string | undefined> = {};
   for (const target of new Set([
     ...cell.task.successAssertions
@@ -1700,6 +1717,7 @@ async function runC1FullTaskCell(
     runStatus,
     verificationStatus: runnerResult?.verification?.status,
     independentTest,
+    hiddenTest,
     fileContents,
     changedPaths,
     readPaths,
@@ -1745,6 +1763,7 @@ async function runC1FullTaskCell(
     providerErrors,
     injectedNetworkFailures: outage.injectedFailures,
     independentTest,
+    hiddenTest,
     checks,
     score,
     calls: collector.snapshot().calls.map((call) => ({
@@ -1903,7 +1922,7 @@ async function initializeC1FullTaskRepository(
   await runC1Git(workspaceRoot, ["config", "core.autocrlf", "false"]);
   await fs.writeFile(
     path.join(workspaceRoot, ".git", "info", "exclude"),
-    `${CONFIG_FILE}\n`,
+    `${CONFIG_FILE}\n.c1-hidden/\n`,
   );
 }
 
@@ -1991,6 +2010,67 @@ async function runC1IndependentTest(
   return {
     passed: result.exitCode === 0,
     exitCode: result.exitCode,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+/**
+ * Maps task ids to absolute paths of their evaluator-only tests. They live
+ * next to the private evaluator, outside any task workspace, so the agent
+ * can't read them during the run.
+ */
+async function loadC1HiddenTests(
+  fixtureRoot: string,
+): Promise<Map<string, string[]>> {
+  const evaluator = JSON.parse(
+    await fs.readFile(path.join(fixtureRoot, "evaluator.private.json"), "utf8"),
+  ) as { evaluators: Array<{ taskId: string; hiddenTests?: string[] }> };
+  return new Map(
+    evaluator.evaluators
+      .filter((entry) => entry.hiddenTests?.length)
+      .map((entry) => [
+        entry.taskId,
+        entry.hiddenTests!.map((file) => path.join(fixtureRoot, file)),
+      ]),
+  );
+}
+
+/**
+ * Copies the hidden tests into `.c1-hidden/` after the run, so they import
+ * `../src/...` like the visible tests, runs each with node and removes them.
+ * Changed paths and file deltas are collected before this runs.
+ */
+async function runC1HiddenTests(
+  workspaceRoot: string,
+  testFiles: string[],
+): Promise<NonNullable<C1FullTaskCellReport["hiddenTest"]>> {
+  const startedAt = Date.now();
+  const hiddenRoot = path.join(workspaceRoot, ".c1-hidden");
+  const failedFiles: string[] = [];
+  await fs.mkdir(hiddenRoot, { recursive: true });
+  try {
+    for (const testFile of testFiles) {
+      const name = path.basename(testFile);
+      await fs.copyFile(testFile, path.join(hiddenRoot, name));
+      // The extension host's execPath is the editor, not node; use the same
+      // node on PATH that `npm test` uses for the visible tests.
+      const result = await runC1Process(
+        "node",
+        [path.join(".c1-hidden", name)],
+        workspaceRoot,
+        60_000,
+        false,
+      );
+      if (result.exitCode !== 0) {
+        failedFiles.push(name);
+      }
+    }
+  } finally {
+    await fs.rm(hiddenRoot, { recursive: true, force: true });
+  }
+  return {
+    passed: failedFiles.length === 0,
+    failedFiles,
     durationMs: Date.now() - startedAt,
   };
 }

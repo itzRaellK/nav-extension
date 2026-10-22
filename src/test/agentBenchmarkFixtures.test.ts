@@ -22,6 +22,7 @@ interface C1PrivateEvaluator {
   requiredOutcomePatterns: string[];
   requiredProvenancePaths: string[];
   changedSourceFixturePath?: string;
+  hiddenTests?: string[];
   materialEvidence: Array<{
     path: string;
     reason: string;
@@ -39,8 +40,8 @@ suite("Agent fixed-task benchmark fixtures", () => {
     const manifest = loadPublicManifest();
 
     assert.strictEqual(manifest.benchmarkId, "c1-fixed-task-baseline");
-    assert.strictEqual(manifest.revision, 3);
-    assert.strictEqual(manifest.tasks.length, 6);
+    assert.strictEqual(manifest.revision, 4);
+    assert.strictEqual(manifest.tasks.length, 8);
     assert.deepStrictEqual(
       manifest.tasks.map((task) => task.id),
       [
@@ -50,11 +51,13 @@ suite("Agent fixed-task benchmark fixtures", () => {
         "distractor-user-service-active",
         "stale-feature-flag-invalidation",
         "test-fail-correction-price",
+        "distant-bug-invoice-tax",
+        "multi-file-currency",
       ],
     );
   });
 
-  test("covers the first six C1 task classes without adding mutation-heavy cases yet", () => {
+  test("covers eight C1 task classes, including the harder full-task ladder", () => {
     const manifest = loadPublicManifest();
 
     assert.deepStrictEqual(
@@ -66,9 +69,10 @@ suite("Agent fixed-task benchmark fixtures", () => {
         "distractor_near_duplicate",
         "stale_invalidation",
         "test_fail_correction",
+        "distant_bug",
+        "multi_file_change",
       ]),
     );
-    assert.ok(!manifest.tasks.some((task) => task.class === "multi_file_change"));
     assert.ok(!manifest.tasks.some((task) => task.class === "subtask_handoff"));
   });
 
@@ -154,6 +158,34 @@ suite("Agent fixed-task benchmark fixtures", () => {
           assert.ok(assertion.target, `${assertion.id} must declare a target`);
           assertPathExists(fixtureRoot, assertion.target, assertion.id);
         }
+      }
+    }
+  });
+
+  test("keeps hidden evaluator tests outside every task workspace", () => {
+    const manifest = loadPublicManifest();
+    const privateEvaluator = readJson<C1PrivateEvaluatorManifest>(evaluatorPath);
+    const fixtureRoots = manifest.tasks.map(resolveFixtureRoot);
+    const withHiddenTests = privateEvaluator.evaluators.filter((evaluator) =>
+      evaluator.hiddenTests?.length
+    );
+
+    assert.deepStrictEqual(
+      withHiddenTests.map((evaluator) => evaluator.taskId),
+      ["distant-bug-invoice-tax", "multi-file-currency"],
+    );
+    for (const evaluator of withHiddenTests) {
+      for (const hiddenTest of evaluator.hiddenTests!) {
+        const resolved = path.resolve(
+          repositoryRoot,
+          path.dirname(evaluatorPath),
+          hiddenTest,
+        );
+        assert.ok(fs.existsSync(resolved), `Missing hidden test ${resolved}`);
+        assert.ok(
+          !fixtureRoots.some((root) => resolved.startsWith(root + path.sep)),
+          `${hiddenTest} must not be copied into a task workspace`,
+        );
       }
     }
   });

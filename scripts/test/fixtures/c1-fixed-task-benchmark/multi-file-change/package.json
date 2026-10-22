@@ -1,0 +1,8 @@
+{
+  "name": "nav-c1-multi-file-change",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/money.test.mjs && node tests/currency.test.mjs"
+  }
+}

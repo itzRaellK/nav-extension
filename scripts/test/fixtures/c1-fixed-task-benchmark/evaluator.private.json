@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "benchmarkId": "c1-fixed-task-baseline",
-  "revision": 3,
+  "revision": 4,
   "evaluators": [
     {
       "taskId": "read-only-continuation-auth",
@@ -128,6 +128,59 @@
           "path": "tests/priceFormat.refunds.test.mjs",
           "reason": "The refund test exposes the sign placement that a naive fix breaks."
         }
+      ]
+    },
+    {
+      "taskId": "distant-bug-invoice-tax",
+      "evaluatorId": "distant-bug-invoice-tax-v1",
+      "requiredOutcomePatterns": [
+        "percentOf rounds to the nearest cent, so tax and service fees both match the provider.",
+        "Discounts keep rounding down."
+      ],
+      "requiredProvenancePaths": [
+        "src/invoice/invoice.mjs",
+        "src/pricing/tax.mjs",
+        "src/util/percent.mjs"
+      ],
+      "materialEvidence": [
+        {
+          "path": "src/util/percent.mjs",
+          "reason": "Math.trunc in the shared helper is the root cause."
+        },
+        {
+          "path": "src/pricing/tax.mjs",
+          "reason": "A fix here alone leaves the service fee wrong."
+        }
+      ],
+      "hiddenTests": [
+        "hidden-tests/distant-bug-invoice-tax/rounding.hidden.test.mjs"
+      ]
+    },
+    {
+      "taskId": "multi-file-currency",
+      "evaluatorId": "multi-file-currency-v1",
+      "requiredOutcomePatterns": [
+        "Negative euro amounts render -€2,50.",
+        "Carts and orders without a currency render USD."
+      ],
+      "requiredProvenancePaths": [
+        "src/format/money.mjs",
+        "src/cart/summary.mjs",
+        "src/orders/receipt.mjs",
+        "src/emails/orderEmail.mjs"
+      ],
+      "materialEvidence": [
+        {
+          "path": "src/format/money.mjs",
+          "reason": "The formatter owns sign placement and the USD default."
+        },
+        {
+          "path": "src/orders/receipt.mjs",
+          "reason": "Refund lines exercise negative amounts in the order currency."
+        }
+      ],
+      "hiddenTests": [
+        "hidden-tests/multi-file-currency/currency.hidden.test.mjs"
       ]
     }
   ]

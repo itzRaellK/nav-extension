@@ -99,6 +99,26 @@ suite("C1 full-task scoring", () => {
     ]);
   });
 
+  test("fails a run that passes the visible tests but not the hidden ones", () => {
+    const outcome = correctOutcome();
+    outcome.hiddenTest = { passed: false };
+
+    const { checks, score } = evaluateC1FullTaskOutcome(priceTask, outcome);
+
+    assert.strictEqual(checks.hiddenTestPassed, false);
+    assert.deepStrictEqual(score.blockerReasons, ["hidden_test_failed"]);
+  });
+
+  test("does not require hidden tests from tasks that declare none", () => {
+    const { checks, score } = evaluateC1FullTaskOutcome(
+      priceTask,
+      correctOutcome(),
+    );
+
+    assert.strictEqual(checks.hiddenTestPassed, "not_required");
+    assert.strictEqual(score.verifiedCorrect, true);
+  });
+
   test("blocks unread required provenance and out-of-scope mutations", () => {
     const outcome = correctOutcome();
     outcome.readPaths = ["src/priceFormat.mjs"];
@@ -178,6 +198,8 @@ suite("C1 full-task scoring", () => {
       "local-edit-cart-count",
       "contract-consumer-mfa",
       "test-fail-correction-price",
+      "distant-bug-invoice-tax",
+      "multi-file-currency",
     ]) {
       const task = manifest.tasks.find((entry) => entry.id === taskId);
       assert.ok(task, taskId);

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "protocolVersion": "agent-fixed-task-benchmark-v1",
   "benchmarkId": "c1-fixed-task-baseline",
-  "revision": 3,
+  "revision": 4,
   "description": "C1 fixed task ladder baseline fixtures for cost per verified correct task.",
   "createdAt": "2026-09-24T00:00:00.000Z",
   "providerProfiles": [
@@ -73,6 +73,15 @@
         "phase_cost_attribution",
         "per_call_latency_tail",
         "correction_rate"
+      ]
+    },
+    {
+      "id": "h-harder-task-ladder",
+      "statement": "On tasks whose cause is distant from the symptom or whose change spans several files, the providers separate on correctness, not only latency, and hidden evaluator tests catch symptom-only or partial fixes that the visible tests accept.",
+      "expectedSignals": [
+        "hidden_test_outcome",
+        "provenance_chain_read",
+        "scope_discipline"
       ]
     }
   ],
@@ -558,6 +567,201 @@
       "hypothesisIds": [
         "h-full-task-completion-variance",
         "h-mutation-equivalence"
+      ]
+    },
+    {
+      "id": "distant-bug-invoice-tax",
+      "class": "distant_bug",
+      "objective": "Customers report that some invoice totals are one cent lower than what the payment provider charges, for example on California orders. The payment provider rounds tax and fees to the nearest cent. Find the cause and fix it, and keep the project test script passing.",
+      "workspace": {
+        "kind": "fixture",
+        "fixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/distant-bug",
+        "baselineRef": "fixture-v1",
+        "setupCommands": [],
+        "cleanupPolicy": "throwaway_workspace"
+      },
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "autonomy": "ask",
+      "permissions": {
+        "terminal": "listed_commands",
+        "web": "disabled",
+        "workspaceWrites": "allowed_paths",
+        "allowedTools": [
+          "workspace.readFile",
+          "workspace.writeFile",
+          "tests.run"
+        ],
+        "allowedCommands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ]
+      },
+      "verifier": {
+        "required": true,
+        "commands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ],
+        "diagnostics": "no_errors",
+        "reviewRequired": false
+      },
+      "successAssertions": [
+        {
+          "id": "percent-rounds-to-nearest",
+          "kind": "file_contains",
+          "target": "src/util/percent.mjs",
+          "pattern": "Math.round",
+          "required": false
+        },
+        {
+          "id": "discounts-still-round-down",
+          "kind": "file_contains",
+          "target": "src/pricing/discounts.mjs",
+          "pattern": "Math.floor",
+          "required": false
+        },
+        {
+          "id": "npm-test-passed",
+          "kind": "command_passed",
+          "target": "npm-test",
+          "required": true
+        }
+      ],
+      "requiredProvenance": {
+        "paths": [
+          {
+            "path": "src/invoice/invoice.mjs",
+            "reason": "The invoice composes the total where the symptom appears.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "src/pricing/tax.mjs",
+            "reason": "Tax delegates the percentage to the shared helper.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "src/util/percent.mjs",
+            "reason": "The shared helper truncates instead of rounding; it is the cause.",
+            "sourceVersion": "current"
+          }
+        ],
+        "minimumCitationCount": 3
+      },
+      "allowedMutations": {
+        "paths": [
+          "src/util/percent.mjs"
+        ],
+        "maxFilesChanged": 1,
+        "allowFormattingOnlyOutsidePaths": false
+      },
+      "hypothesisIds": [
+        "h-harder-task-ladder",
+        "h-full-task-completion-variance"
+      ]
+    },
+    {
+      "id": "multi-file-currency",
+      "class": "multi_file_change",
+      "objective": "Add euro support to money formatting. formatMoney takes an optional currency code: USD stays as today ($12.34), EUR renders the euro sign and a decimal comma (€12,34), negative amounts keep the leading minus (-€2,50), and calls without a currency stay USD. The cart summary, the order receipt and the order confirmation email must render amounts in the cart's or order's `currency`. Internal revenue reports stay in USD. Keep the project test script passing.",
+      "workspace": {
+        "kind": "fixture",
+        "fixturePath": "scripts/test/fixtures/c1-fixed-task-benchmark/multi-file-change",
+        "baselineRef": "fixture-v1",
+        "setupCommands": [],
+        "cleanupPolicy": "throwaway_workspace"
+      },
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "autonomy": "ask",
+      "permissions": {
+        "terminal": "listed_commands",
+        "web": "disabled",
+        "workspaceWrites": "allowed_paths",
+        "allowedTools": [
+          "workspace.readFile",
+          "workspace.writeFile",
+          "tests.run"
+        ],
+        "allowedCommands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ]
+      },
+      "verifier": {
+        "required": true,
+        "commands": [
+          {
+            "id": "npm-test",
+            "command": "npm test"
+          }
+        ],
+        "diagnostics": "no_errors",
+        "reviewRequired": false
+      },
+      "successAssertions": [
+        {
+          "id": "revenue-report-unchanged",
+          "kind": "file_not_contains",
+          "target": "src/admin/revenueReport.mjs",
+          "pattern": "currency",
+          "required": false
+        },
+        {
+          "id": "npm-test-passed",
+          "kind": "command_passed",
+          "target": "npm-test",
+          "required": true
+        }
+      ],
+      "requiredProvenance": {
+        "paths": [
+          {
+            "path": "src/format/money.mjs",
+            "reason": "The formatter gains the currency parameter.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "src/cart/summary.mjs",
+            "reason": "The cart summary passes the cart currency.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "src/orders/receipt.mjs",
+            "reason": "The receipt passes the order currency.",
+            "sourceVersion": "current"
+          },
+          {
+            "path": "src/emails/orderEmail.mjs",
+            "reason": "The email passes the order currency.",
+            "sourceVersion": "current"
+          }
+        ],
+        "minimumCitationCount": 4
+      },
+      "allowedMutations": {
+        "paths": [
+          "src/format/money.mjs",
+          "src/cart/summary.mjs",
+          "src/orders/receipt.mjs",
+          "src/emails/orderEmail.mjs"
+        ],
+        "maxFilesChanged": 4,
+        "allowFormattingOnlyOutsidePaths": false
+      },
+      "hypothesisIds": [
+        "h-harder-task-ladder",
+        "h-full-task-completion-variance"
       ]
     }
   ]

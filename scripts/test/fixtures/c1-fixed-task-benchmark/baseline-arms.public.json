@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "protocolVersion": "agent-fixed-task-baseline-arms-v1",
   "benchmarkId": "c1-fixed-task-baseline",
-  "benchmarkRevision": 3,
+  "benchmarkRevision": 4,
   "description": "C1 baseline arms for raw replay versus the narrow B1 lifecycle projection where continuation is in scope.",
   "createdAt": "2026-09-24T00:00:00.000Z",
   "constraints": {
@@ -27,7 +27,9 @@
         "contract-consumer-mfa",
         "distractor-user-service-active",
         "stale-feature-flag-invalidation",
-        "test-fail-correction-price"
+        "test-fail-correction-price",
+        "distant-bug-invoice-tax",
+        "multi-file-currency"
       ],
       "hypothesisIds": [
         "h-lifecycle-context-area",
@@ -35,7 +37,8 @@
         "h-provenance-chain",
         "h-pattern-separation",
         "h-stale-revalidation",
-        "h-full-task-completion-variance"
+        "h-full-task-completion-variance",
+        "h-harder-task-ladder"
       ]
     },
     {
@@ -178,6 +181,46 @@
         "b1LifecycleProjection": "not_applicable",
         "requiresContinuation": false,
         "reason": "The test-fail correction fixture measures the raw verifier and bounded correction path before any projection variable is introduced."
+      },
+      "repetitions": {
+        "diagnosticRunsPerProvider": 1,
+        "stableRepeatedRunsPerProvider": 5
+      }
+    },
+    {
+      "taskId": "distant-bug-invoice-tax",
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "armIds": [
+        "arm-a-raw-replay"
+      ],
+      "comparisonArmIds": [],
+      "projectionEligibility": {
+        "b1LifecycleProjection": "not_applicable",
+        "requiresContinuation": false,
+        "reason": "The distant-bug fixture measures root-cause localization across three hops under raw replay; hidden tests separate root-cause from symptom fixes."
+      },
+      "repetitions": {
+        "diagnosticRunsPerProvider": 1,
+        "stableRepeatedRunsPerProvider": 5
+      }
+    },
+    {
+      "taskId": "multi-file-currency",
+      "providerProfileIds": [
+        "deepseek-default",
+        "glm-low"
+      ],
+      "armIds": [
+        "arm-a-raw-replay"
+      ],
+      "comparisonArmIds": [],
+      "projectionEligibility": {
+        "b1LifecycleProjection": "not_applicable",
+        "requiresContinuation": false,
+        "reason": "The multi-file fixture measures a coordinated four-file change with a distractor under raw replay; hidden tests check behavior the visible tests omit."
       },
       "repetitions": {
         "diagnosticRunsPerProvider": 1,
