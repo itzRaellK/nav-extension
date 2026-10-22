@@ -31,6 +31,15 @@ import { createGitTools } from "../agent/tools/gitTools";
 import { createTestTools } from "../agent/tools/testTools";
 import { createWorkspaceReadTools } from "../agent/tools/workspaceReadTools";
 import { createWorkspaceWriteTools } from "../agent/tools/workspaceWriteTools";
+import { ContextCondenser } from "../context/contextCondenser";
+import { ContextCondenserAttemptRecord } from "../context/contextCondenserLog";
+import { buildRepositoryReferenceBlock } from "../context/contextSources";
+import {
+  composeConversationModelContext,
+  getCondenserRepositoryReferences,
+  RepositoryContextPolicy,
+} from "../context/conversationModelContext";
+import { buildRepoMapContext } from "../context/repoMap";
 import {
   C1FullTaskCallSample,
   C1FullTaskChecks,
@@ -101,6 +110,12 @@ interface ProjectionSmokeConfig {
     verificationBudgetPolicy?: "strict" | "post_edit";
     enableTextPatchGuidance?: boolean;
     contextWindow?: number;
+    /**
+     * Prepare the agent's context the way the chat does (RepoMap, context
+     * condenser, read-only exploration) under this repository policy.
+     * Without it the cell runs with no model context, as in C1/C2.
+     */
+    contextPolicy?: RepositoryContextPolicy;
   }>;
   networkOutage?: { everyDecisionCalls: number; outageMs: number };
   partialReportPath?: string;
@@ -1244,6 +1259,7 @@ async function runC1FullTaskPilot(
         verificationBudgetPolicy: arm.verificationBudgetPolicy ?? "default",
         enableTextPatchGuidance: arm.enableTextPatchGuidance ?? "default",
         contextWindow: arm.contextWindow ?? "resolved",
+        contextPolicy: arm.contextPolicy ?? "none",
       })),
       verifiedCorrectCount: reports.filter((cell) => cell.score.verifiedCorrect)
         .length,
@@ -1341,6 +1357,7 @@ async function runC1FullTaskPilot(
               optionArm?.enableStalledChangeSetGuidance,
             verificationBudgetPolicy: optionArm?.verificationBudgetPolicy,
             enableTextPatchGuidance: optionArm?.enableTextPatchGuidance,
+            contextPolicy: optionArm?.contextPolicy,
             networkOutage: config.networkOutage,
             repetition,
             callBudget,
@@ -1438,6 +1455,7 @@ interface C1FullTaskCellReport {
     failedFiles: string[];
     durationMs: number;
   };
+  contextPreparation?: C1ChatContextReport;
   checks: C1FullTaskChecks;
   score: C1FullTaskScore;
   calls: C1FullTaskCallSample[];
@@ -1478,6 +1496,7 @@ async function runC1FullTaskCell(
     enableStalledChangeSetGuidance?: boolean;
     verificationBudgetPolicy?: "strict" | "post_edit";
     enableTextPatchGuidance?: boolean;
+    contextPolicy?: RepositoryContextPolicy;
     networkOutage?: { everyDecisionCalls: number; outageMs: number };
     repetition: number;
     callBudget: { used: number; max: number; exceeded: boolean };
@@ -1591,11 +1610,24 @@ async function runC1FullTaskCell(
   let infrastructureError: Record<string, unknown> | undefined;
   let errorName: string | undefined;
   const startedAt = Date.now();
+  const contextPreparation = options.contextPolicy
+    ? await prepareC1ChatContext(
+      secretStorage,
+      options.contextPolicy,
+      cell.task.objective,
+      controller.signal,
+    )
+    : undefined;
 
   try {
     runnerResult = await new AgentConversationRunner().run({
       runId,
       goal: cell.task.objective,
+      modelContext: contextPreparation?.modelContext,
+      // The chat explores read-only first above a 16k window.
+      enableReadOnlyExploration: contextPreparation
+        ? contextWindow.contextWindow > 16_384
+        : undefined,
       provider: phased(() => phase.current),
       plannerProvider: phased(() => "planner"),
       reviewerProvider: phased(() => "reviewer"),
@@ -1764,6 +1796,7 @@ async function runC1FullTaskCell(
     injectedNetworkFailures: outage.injectedFailures,
     independentTest,
     hiddenTest,
+    contextPreparation: contextPreparation?.report,
     checks,
     score,
     calls: collector.snapshot().calls.map((call) => ({
@@ -2011,6 +2044,72 @@ async function runC1IndependentTest(
     passed: result.exitCode === 0,
     exitCode: result.exitCode,
     durationMs: Date.now() - startedAt,
+  };
+}
+
+interface C1ChatContextReport {
+  policy: RepositoryContextPolicy;
+  repoMapChars: number;
+  modelContextChars: number;
+  strategy: "condensed" | "literal";
+  reason: string;
+  keepsRepoMapPaths: boolean;
+  durationMs: number;
+  condenser: Array<Omit<ContextCondenserAttemptRecord, "output">>;
+}
+
+/**
+ * Builds the agent's model context the way the chat does for an agent turn:
+ * the RepoMap of the task workspace as a repository reference, the
+ * configured context condenser and the policy's composition. ProjectMemory
+ * and NavBrain are left out; a fixture workspace has neither.
+ */
+async function prepareC1ChatContext(
+  secretStorage: SecretStorage,
+  policy: RepositoryContextPolicy,
+  goal: string,
+  signal: AbortSignal,
+): Promise<{ modelContext?: string; report: C1ChatContextReport }> {
+  const startedAt = Date.now();
+  const repoMap = await buildRepoMapContext();
+  const repositoryReferences = buildRepositoryReferenceBlock([{
+    id: "repoMap",
+    provenanceId: "ctx.repoMap.v1",
+    label: "RepoMap",
+    content: repoMap,
+  }]);
+  const records: ContextCondenserAttemptRecord[] = [];
+  const condenser = new ContextCondenser(
+    secretStorage,
+    (record) => records.push(record),
+  );
+  const preparation = await condenser.prepare({
+    messages: [{ role: "user", content: goal }],
+    repositoryReferences: getCondenserRepositoryReferences(
+      policy,
+      repositoryReferences,
+    ),
+    signal,
+  }).catch(() => undefined);
+  const modelContext = composeConversationModelContext({
+    policy,
+    translatedContext: preparation?.preparedContext?.translatedContext,
+    repositoryReferences,
+    condensed: Boolean(preparation?.preparedContext),
+  });
+  return {
+    modelContext,
+    report: {
+      policy,
+      repoMapChars: repoMap?.length ?? 0,
+      modelContextChars: modelContext?.length ?? 0,
+      strategy: preparation?.strategy ?? "literal",
+      reason: preparation?.reason ?? "fallback-error",
+      // The fixture sources live under src/; a RepoMap that survived lists them.
+      keepsRepoMapPaths: Boolean(modelContext?.includes("src/")),
+      durationMs: Date.now() - startedAt,
+      condenser: records.map(({ output: _output, ...record }) => record),
+    },
   };
 }
 

@@ -617,7 +617,8 @@
     "test:agent:c1-19-text-patch-deepseek": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --targets=deepseek:deepseek-v4-flash --request-option-arms=text-patch-guidance --repetitions=2 --max-provider-calls=500 --print-cells=false",
     "test:agent:c1-21-final-baseline": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --cell-timeout-ms=1800000 --repetitions=5 --max-provider-calls=1200 --print-cells=false",
     "test:agent:c2-harder-tasks-diagnostic": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --tasks=distant-bug-invoice-tax,multi-file-currency --cell-timeout-ms=1800000 --repetitions=1 --max-provider-calls=300 --print-cells=true",
-    "test:agent:c2-harder-tasks": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --tasks=distant-bug-invoice-tax,multi-file-currency --cell-timeout-ms=1800000 --repetitions=5 --max-provider-calls=1200 --print-cells=false"
+    "test:agent:c2-harder-tasks": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --tasks=distant-bug-invoice-tax,multi-file-currency --cell-timeout-ms=1800000 --repetitions=5 --max-provider-calls=1200 --print-cells=false",
+    "test:agent:c3-condenser-context": "npm run compile-tests && npm run compile && node scripts/test/run-agent-c1-full-task-pilot.mjs --tasks=local-edit-cart-count,contract-consumer-mfa,test-fail-correction-price,distant-bug-invoice-tax,multi-file-currency --request-option-arms=condenser-context --cell-timeout-ms=1800000 --repetitions=2 --max-provider-calls=1600 --print-cells=false"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",

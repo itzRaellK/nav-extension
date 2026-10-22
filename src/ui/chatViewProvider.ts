@@ -31,12 +31,16 @@ import { NavBrainStore } from "../core/navBrain/navBrainStore";
 import { getNavBrainWorkspaceStorage } from "../core/navBrain/navBrainWorkspaceStorage";
 import {
   ContextCondenser,
-  formatTranslatedContext,
   getContextCondenserOptions,
   getContextCondenserProfile,
   saveContextCondenserOptions,
 } from "../core/context/contextCondenser";
 import { ContextCondenserLog } from "../core/context/contextCondenserLog";
+import {
+  composeConversationModelContext,
+  getCondenserRepositoryReferences,
+  getRepositoryContextPolicy,
+} from "../core/context/conversationModelContext";
 import {
   ContextPreparationResult,
   ContextCondenserOptions,
@@ -708,34 +712,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const repositoryReferenceSources = contextBundle.sources;
       const repositoryReferences = contextBundle.repositoryReferences;
       await startActivity("context", "Preparando o contexto da conversa…");
+      const repositoryPolicy = getRepositoryContextPolicy(workflow);
       const contextPreparation = await performanceTrace.measure(
         "context",
         () => this.prepareContext(
-          repositoryReferences || undefined,
+          getCondenserRepositoryReferences(
+            repositoryPolicy,
+            repositoryReferences,
+          ),
           abortController.signal,
-          {
-            ignoreRepositoryEvidence:
-              workflow === "agent" &&
-              resolveModelContextWindow(route.profile).contextWindow <= 8_192,
-          },
         ),
       );
       const preparedContext = contextPreparation.preparedContext;
       contextStrategy = contextPreparation.strategy;
       contextReason = contextPreparation.reason;
       contextCacheHit = Boolean(contextPreparation.cacheHit);
-      const translatedContext = preparedContext?.translatedContext ??
-        this.translatedContext;
-      let modelContext = [
-        translatedContext
-          ? formatTranslatedContext(translatedContext)
-          : undefined,
-        !preparedContext && repositoryReferences
-          ? repositoryReferences
-          : undefined,
-      ]
-        .filter((value): value is string => Boolean(value))
-        .join("\n\n") || undefined;
+      let modelContext = composeConversationModelContext({
+        policy: repositoryPolicy,
+        translatedContext: preparedContext?.translatedContext ??
+          this.translatedContext,
+        repositoryReferences,
+        condensed: Boolean(preparedContext),
+      });
       contextDiagnostic = buildContextCompositionDiagnostic({
         sources: repositoryReferenceSources,
         repositoryReferences,

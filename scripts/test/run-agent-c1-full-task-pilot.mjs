@@ -30,6 +30,10 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-a-strict-verification", verificationBudgetPolicy: "strict" },
     { id: "arm-b-post-edit-verification", verificationBudgetPolicy: "post_edit" },
   ],
+  "condenser-context": [
+    { id: "arm-a-condensed-repomap", contextPolicy: "condense" },
+    { id: "arm-b-raw-repomap", contextPolicy: "passthrough" },
+  ],
   "context-window": [
     { id: "arm-a-context-8k", contextWindow: 8_192 },
     { id: "arm-b-context-resolved" },
