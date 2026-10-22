@@ -25,16 +25,21 @@ const esbuildProblemMatcherPlugin = {
 
 async function main() {
 	const ctx = await esbuild.context({
-		entryPoints: [
-			'src/extension.ts'
-		],
+		// The benchmark harness is its own bundle, built only for development
+		// and excluded from the VSIX, so production carries none of it.
+		entryPoints: production
+			? { extension: 'src/extension.ts' }
+			: {
+				extension: 'src/extension.ts',
+				devHarness: 'src/core/dev/projectionSmokeAutoRun.ts',
+			},
 		bundle: true,
 		format: 'cjs',
 		minify: production,
 		sourcemap: !production,
 		sourcesContent: false,
 		platform: 'node',
-		outfile: 'dist/extension.js',
+		outdir: 'dist',
 		external: ['vscode'],
 		logLevel: 'silent',
 		plugins: [

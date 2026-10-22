@@ -24,7 +24,8 @@ import {
   NavBrainSourceChangeEvent,
   onDidReconcileNavBrainSources,
 } from "./core/navBrain/navBrainSourceEvents";
-import { maybeRunProjectionSmokeInDevelopmentHost } from "./core/dev/projectionSmokeAutoRun";
+import * as fs from "fs";
+import * as path from "path";
 
 export interface NavExtensionApi {
   schemaVersion: 1;
@@ -72,7 +73,7 @@ export function activate(context: vscode.ExtensionContext): NavExtensionApi {
   registerNavBrainCommands(context);
   registerProjectMemoryCommands(context);
   registerNavBrainLifecycle(context);
-  maybeRunProjectionSmokeInDevelopmentHost(context, secretStorage);
+  maybeLoadDevelopmentHarness(context, secretStorage);
   registerInternalAgentE2ECommands(context, secretStorage);
   context.subscriptions.push({
     dispose: () => NavBrainStore.clearMemoryCache(),
@@ -97,6 +98,27 @@ export function activate(context: vscode.ExtensionContext): NavExtensionApi {
 }
 
 export function deactivate() {}
+
+/**
+ * The benchmark and smoke harness is a separate bundle (`dist/devHarness.js`)
+ * that only development builds produce and the VSIX never ships, so the
+ * production extension carries none of it.
+ */
+function maybeLoadDevelopmentHarness(
+  context: vscode.ExtensionContext,
+  secretStorage: SecretStorage,
+): void {
+  if (context.extensionMode !== vscode.ExtensionMode.Development) {
+    return;
+  }
+  const harnessPath = path.join(context.extensionPath, "dist", "devHarness.js");
+  if (!fs.existsSync(harnessPath)) {
+    return;
+  }
+  const harness = require(harnessPath) as
+    typeof import("./core/dev/projectionSmokeAutoRun");
+  harness.maybeRunProjectionSmokeInDevelopmentHost(context, secretStorage);
+}
 
 function registerInternalAgentE2ECommands(
   context: vscode.ExtensionContext,
