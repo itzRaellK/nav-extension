@@ -36,6 +36,7 @@ import {
   getContextCondenserProfile,
   saveContextCondenserOptions,
 } from "../core/context/contextCondenser";
+import { ContextCondenserLog } from "../core/context/contextCondenserLog";
 import {
   ContextPreparationResult,
   ContextCondenserOptions,
@@ -237,7 +238,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly globalStorageUri: vscode.Uri,
     private readonly shadowDocuments: ShadowDocumentProvider,
   ) {
-    this.contextCondenser = new ContextCondenser(secretStorage);
+    const condenserLog = new ContextCondenserLog(
+      vscode.Uri.joinPath(
+        globalStorageUri,
+        "diagnostics",
+        "context-condenser.jsonl",
+      ).fsPath,
+    );
+    this.contextCondenser = new ContextCondenser(
+      secretStorage,
+      (record) => condenserLog.append(record),
+    );
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {

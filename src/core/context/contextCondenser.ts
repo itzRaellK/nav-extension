@@ -22,15 +22,31 @@ import {
   getRepositoryReferenceProvenanceIds,
   validateTranslatedContextReferences,
 } from "./contextSources";
+import { resolveModelContextWindow } from "../modelContextWindow";
+import { classifyContextCondenserFailure } from "./contextCondenserFailure";
+import { ContextCondenserAttemptSink } from "./contextCondenserLog";
 
 const DEFAULT_CONDENSER_MAX_TOKENS = 2_048;
 const DEFAULT_CONDENSER_TEMPERATURE = 0.2;
 const DEFAULT_OLLAMA_KEEP_ALIVE = "0";
+/**
+ * Condenser payloads are JSON with escaped newlines, file paths and
+ * Portuguese text; a probe on gemma4:e2b measured ~1.7 characters per token.
+ * 1.6 keeps a margin.
+ */
+const CONDENSER_CHARS_PER_TOKEN = 1.6;
+/** The system prompt and message framing, in tokens. */
+const CONDENSER_PROMPT_OVERHEAD_TOKENS = 400;
+/** The payload floor that buildContextCondenserMessages applies. */
+const MIN_CONDENSER_INPUT_CHARS = 4_000;
 
 export class ContextCondenser {
   private readonly cache = new Map<string, PreparedContext>();
 
-  constructor(private readonly secretStorage: SecretStorage) {}
+  constructor(
+    private readonly secretStorage: SecretStorage,
+    private readonly recordAttempt?: ContextCondenserAttemptSink,
+  ) {}
 
   async prepare(
     input: ContextCondenserInput,
@@ -40,8 +56,14 @@ export class ContextCondenser {
     } = {},
   ): Promise<ContextPreparationResult> {
     const options = getContextCondenserOptions();
+    const startedAt = Date.now();
 
     if (!options.enabled) {
+      this.recordAttempt?.({
+        at: new Date().toISOString(),
+        outcome: "skipped",
+        reason: "disabled",
+      });
       return {
         recentMessages: input.messages,
         strategy: "literal",
@@ -59,6 +81,11 @@ export class ContextCondenser {
         });
 
     if (!decision.shouldCondense) {
+      this.recordAttempt?.({
+        at: new Date().toISOString(),
+        outcome: "skipped",
+        reason: decision.reason,
+      });
       return {
         recentMessages: input.previousContext
           ? selectRecentMessages(input.messages, options.recentMessageCount)
@@ -74,6 +101,11 @@ export class ContextCondenser {
     );
 
     if (!profile) {
+      this.recordAttempt?.({
+        at: new Date().toISOString(),
+        outcome: "skipped",
+        reason: "model-unavailable",
+      });
       return {
         recentMessages: input.messages,
         strategy: "literal",
@@ -82,16 +114,35 @@ export class ContextCondenser {
     }
 
     const condenserProfile = buildContextCondenserProfile(profile, options);
+    const contextWindow = resolveModelContextWindow(condenserProfile)
+      .contextWindow;
+    const inputBudgetChars = getContextCondenserInputBudget(
+      contextWindow,
+      condenserProfile.maxTokens ?? options.maxOutputTokens,
+      options.maxInputChars,
+    );
     const fingerprint = createContextCondenserFingerprint(
       input,
       condenserProfile,
       options,
     );
     const cached = this.cache.get(fingerprint);
+    const attempt = {
+      model: `${condenserProfile.provider}/${condenserProfile.id}`,
+      contextWindow,
+      maxOutputTokens: condenserProfile.maxTokens,
+      inputBudgetChars,
+    };
 
     if (cached) {
       this.cache.delete(fingerprint);
       this.cache.set(fingerprint, cached);
+      this.recordAttempt?.({
+        at: new Date().toISOString(),
+        outcome: "cache_hit",
+        reason: decision.reason,
+        ...attempt,
+      });
       return {
         preparedContext: cached,
         recentMessages: cached.recentMessages,
@@ -101,21 +152,67 @@ export class ContextCondenser {
       };
     }
 
-    const provider = await createAIProvider(condenserProfile, this.secretStorage);
-    const response = await provider.chat({
-      messages: buildContextCondenserMessages(
-        input.messages,
-        input.repositoryReferences,
-        input.previousContext,
-        options.maxInputChars,
-      ),
-      signal: input.signal,
-    });
-
-    const translatedContext = sanitizeTranslatedContextReferences(
-      parseTranslatedContext(response.content),
+    const messages = buildContextCondenserMessages(
+      input.messages,
       input.repositoryReferences,
+      input.previousContext,
+      inputBudgetChars,
     );
+    const inputChars = messages.reduce(
+      (total, message) => total + message.content.length,
+      0,
+    );
+    const sized = {
+      ...attempt,
+      inputChars,
+      estimatedInputTokens: Math.ceil(inputChars / CONDENSER_CHARS_PER_TOKEN),
+    };
+    let responseContent: string | undefined;
+    let usage: { inputTokens?: number; outputTokens?: number } | undefined;
+    let translatedContext: PreparedContext["translatedContext"];
+
+    try {
+      const provider = await createAIProvider(
+        condenserProfile,
+        this.secretStorage,
+      );
+      const response = await provider.chat({
+        messages,
+        signal: input.signal,
+      });
+      responseContent = response.content;
+      usage = response.usage;
+      translatedContext = sanitizeTranslatedContextReferences(
+        parseTranslatedContext(response.content),
+        input.repositoryReferences,
+      );
+    } catch (error) {
+      this.recordAttempt?.({
+        at: new Date().toISOString(),
+        outcome: "failed",
+        reason: decision.reason,
+        ...sized,
+        inputTokens: usage?.inputTokens,
+        outputTokens: usage?.outputTokens,
+        durationMs: Date.now() - startedAt,
+        failure: classifyContextCondenserFailure(error),
+        failureMessage: error instanceof Error ? error.message : undefined,
+        output: responseContent,
+      });
+      throw error;
+    }
+
+    this.recordAttempt?.({
+      at: new Date().toISOString(),
+      outcome: "condensed",
+      reason: decision.reason,
+      ...sized,
+      inputTokens: usage?.inputTokens,
+      outputTokens: usage?.outputTokens,
+      durationMs: Date.now() - startedAt,
+      referencesKept: translatedContext.references.length,
+      output: JSON.stringify(translatedContext),
+    });
     const preparedContext: PreparedContext = {
       translatedContext,
       recentMessages: selectRecentMessages(
@@ -143,6 +240,28 @@ export class ContextCondenser {
       recentMessages: preparedContext.recentMessages,
     };
   }
+}
+
+/**
+ * Characters of payload that fit the condenser's window after its output
+ * reserve and prompt framing. Without it Nav sent up to `maxInputChars`
+ * (30,000) to a 4,096-token window; Ollama cut the prompt, the system
+ * instructions with it, and the model answered in prose.
+ */
+export function getContextCondenserInputBudget(
+  contextWindow: number,
+  maxOutputTokens: number,
+  maxInputChars: number,
+): number {
+  const inputTokens = contextWindow - maxOutputTokens -
+    CONDENSER_PROMPT_OVERHEAD_TOKENS;
+  return Math.min(
+    maxInputChars,
+    Math.max(
+      MIN_CONDENSER_INPUT_CHARS,
+      Math.floor(inputTokens * CONDENSER_CHARS_PER_TOKEN),
+    ),
+  );
 }
 
 export function getContextCondenserProfile(
