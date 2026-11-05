@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.15 - 2026-11-05
+
+- Context: agent turns keep the RepoMap and ProjectMemory literal and condense history only; Chat and Shadow keep the condense policy.
+- Context: the condenser payload is sized to its window, and every attempt is logged to `diagnostics/context-condenser.jsonl`.
 
 - Fix: `workspace.applyPatch` treated `$$`, `$&`, `` $` ``, `$'` and `$1` in replacement text as JavaScript replacement patterns, silently corrupting edits to template literals, shell, PHP or regex code (for example `` `$${x}` `` became `` `${x}` ``). Replacement text is now inserted literally.
 - Models: a model without a configured context window no longer falls back to 8,192 tokens when it is a cloud model. Known families use their published limit (GLM-5.3: 1,048,576), other cloud models 131,072, local endpoints keep 8,192. The settings list marks estimated windows. This restores step history, repository evidence and exploration for such models.
