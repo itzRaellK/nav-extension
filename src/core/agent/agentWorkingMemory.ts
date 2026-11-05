@@ -8,10 +8,17 @@ import { LOCAL_DEFAULT_CONTEXT_WINDOW } from "../modelContextWindow";
 const DEFAULT_CONTEXT_WINDOW = LOCAL_DEFAULT_CONTEXT_WINDOW;
 const DEFAULT_MAX_OUTPUT_TOKENS = 1_024;
 const APPROXIMATE_CHARS_PER_TOKEN = 3;
+const STABLE_HISTORY_KEEP_RATIO = 0.6;
 
 export interface AgentPromptBudgetOptions {
   contextWindow?: number;
   maxOutputTokens?: number;
+  /**
+   * Keep the start of the prompt identical across turns so provider prefix
+   * caches keep matching: per-turn text goes after the replayed steps and
+   * old steps leave in batches instead of one per turn.
+   */
+  stablePrefix?: boolean;
 }
 
 export interface AgentPromptBudget {
@@ -111,6 +118,7 @@ export function selectAgentWorkingMemory(
   budget: AgentPromptBudget,
   availableHistoryChars = budget.maxHistoryChars,
   contextProjection?: AgentRuntimeContextProjection,
+  stablePrefix = false,
 ): AgentWorkingMemory {
   const projection = buildRuntimeProjection(contextProjection);
   const consumedStepIndexes = new Set(
@@ -125,7 +133,21 @@ export function selectAgentWorkingMemory(
   )) - (projection ? projection.text.length + 160 : 0);
   remaining = Math.max(0, remaining);
 
-  for (let index = steps.length - 1; index >= 0; index -= 1) {
+  const batched = stablePrefix
+    ? selectBatchedHistory(
+      steps,
+      consumedStepIndexes,
+      budget.maxObservationChars,
+      remaining,
+    )
+    : undefined;
+  if (batched) {
+    recentSteps.push(...batched.recentSteps);
+    omittedSteps.push(...batched.omittedSteps);
+    skippedConsumedSteps = batched.skippedConsumedSteps;
+  }
+
+  for (let index = batched ? -1 : steps.length - 1; index >= 0; index -= 1) {
     const step = steps[index];
     if (consumedStepIndexes.has(step.index)) {
       skippedConsumedSteps += 1;
@@ -171,6 +193,46 @@ export function selectAgentWorkingMemory(
       checkpointConsumedSteps: skippedConsumedSteps,
       projectedChars: projection?.text.length ?? 0,
     },
+  };
+}
+
+function selectBatchedHistory(
+  steps: AgentStep[],
+  consumedStepIndexes: ReadonlySet<number>,
+  maxObservationChars: number,
+  limit: number,
+) {
+  const candidates = steps.map((step) =>
+    consumedStepIndexes.has(step.index)
+      ? undefined
+      : compactStepObservation(step, maxObservationChars)
+  );
+  const chars = candidates.map((step) => step ? estimateStepChars(step) : 0);
+  let start = 0;
+  let total = 0;
+
+  // Replaying from the first step makes the cut a pure function of the steps,
+  // so it only moves when a whole batch has to leave.
+  for (let index = 0; index < chars.length; index += 1) {
+    total += chars[index];
+    if (total <= limit) {
+      continue;
+    }
+    while (total > limit * STABLE_HISTORY_KEEP_RATIO && start < index) {
+      total -= chars[start];
+      start += 1;
+    }
+  }
+
+  if (total > limit) {
+    return undefined;
+  }
+
+  const kept = candidates.slice(start);
+  return {
+    recentSteps: kept.filter((step): step is AgentStep => Boolean(step)),
+    omittedSteps: steps.slice(0, start),
+    skippedConsumedSteps: kept.filter((step) => !step).length,
   };
 }
 

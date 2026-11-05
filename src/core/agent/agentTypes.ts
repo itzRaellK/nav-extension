@@ -252,6 +252,9 @@ export interface AgentTurnRequest {
   signal?: AbortSignal;
   /** Adds the "do not write patches as text" rule when writes are available. */
   textPatchGuidance?: boolean;
+  /** `context` without this turn's guidance, for drivers that place it later. */
+  stableContext?: string;
+  runtimeGuidance?: string;
 }
 
 export interface AgentTurnDriver {

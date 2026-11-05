@@ -151,6 +151,8 @@ export class AgentRuntime {
                     request.context,
                   ].filter(Boolean).join("\n\n")
                 : request.context,
+              stableContext: request.context ?? "",
+              runtimeGuidance: runtimeCorrectiveGuidance,
               tools: turnTools,
               steps: [...steps],
               contextProjection: request.contextProjection,

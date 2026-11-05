@@ -164,10 +164,14 @@ export function buildNativeAgentMessages(
   const hasWriteTool = !commitOnlyTurn &&
     request.tools.some((tool) => tool.risk === "write");
   const toolShapeCards = buildToolShapeCardsForDescriptors(request.tools);
-  const contextLimit = request.steps.length
+  const stablePrefix = promptBudgetOptions.stablePrefix === true;
+  const contextLimit = request.steps.length && !stablePrefix
     ? budget.maxFollowupContextChars
     : budget.maxInitialContextChars;
-  const context = truncateText(request.context ?? "", contextLimit);
+  const context = truncateText(
+    (stablePrefix ? request.stableContext : undefined) ?? request.context ?? "",
+    contextLimit,
+  );
   const messages: AIMessage[] = [
     {
       role: "system",
@@ -229,13 +233,16 @@ export function buildNativeAgentMessages(
     budget,
     availableHistoryChars,
     request.contextProjection,
+    stablePrefix,
   );
 
-  if (memory.receipts) {
-    messages[1].content = `${messages[1].content}\n\n${memory.receipts}`;
-  }
-  if (memory.projection) {
-    messages[1].content = `${messages[1].content}\n\n${memory.projection}`;
+  if (!stablePrefix) {
+    if (memory.receipts) {
+      messages[1].content = `${messages[1].content}\n\n${memory.receipts}`;
+    }
+    if (memory.projection) {
+      messages[1].content = `${messages[1].content}\n\n${memory.projection}`;
+    }
   }
 
   for (const step of memory.recentSteps) {
@@ -245,6 +252,19 @@ export function buildNativeAgentMessages(
       step,
       reasoningContentByCallId,
     );
+  }
+
+  if (stablePrefix) {
+    const turnState = [
+      memory.receipts,
+      memory.projection,
+      request.runtimeGuidance && request.stableContext !== undefined
+        ? `Runtime corrective feedback:\n${request.runtimeGuidance}`
+        : undefined,
+    ].filter(Boolean).join("\n\n");
+    if (turnState) {
+      messages.push({ role: "user", content: turnState });
+    }
   }
 
   const effectiveRequest = measureAgentEffectiveRequest(

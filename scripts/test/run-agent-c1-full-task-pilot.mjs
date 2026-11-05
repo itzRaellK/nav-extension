@@ -31,7 +31,12 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-b-post-edit-verification", verificationBudgetPolicy: "post_edit" },
   ],
   "prompt-cache": [
-    { id: "arm-literal-context", contextPolicy: "passthrough" },
+    { id: "arm-a-current-prefix", contextPolicy: "passthrough" },
+    {
+      id: "arm-b-stable-prefix",
+      contextPolicy: "passthrough",
+      stablePromptPrefix: true,
+    },
   ],
   "condenser-context": [
     { id: "arm-a-condensed-repomap", contextPolicy: "condense" },
