@@ -10,6 +10,11 @@ import { registerChatHistoryCommand } from "./commands/chatHistoryCommand";
 import { registerModelCommands } from "./commands/modelCommands";
 import { registerNavBrainCommands } from "./commands/navBrainCommands";
 import { registerProjectMemoryCommands } from "./commands/projectMemoryCommands";
+import {
+  getNavRunLogPath,
+  registerRunReportCommand,
+} from "./commands/runReportCommand";
+import { NavRunLog } from "./core/agent/navRunLog";
 import { registerNavBrainLifecycle } from "./core/navBrain/navBrainLifecycle";
 import { NavBrainStore } from "./core/navBrain/navBrainStore";
 import { ModelProfile } from "./core/modelRegistry";
@@ -40,11 +45,13 @@ export function activate(context: vscode.ExtensionContext): NavExtensionApi {
   const secretStorage = new SecretStorage(context.secrets);
   const shadowDocumentProvider = new ShadowDocumentProvider();
   shadowDocumentProvider.register(context);
+  const runLog = new NavRunLog(getNavRunLogPath(context.globalStorageUri));
   const chatViewProvider = new ChatViewProvider(
     context.extensionUri,
     secretStorage,
     context.globalStorageUri,
     shadowDocumentProvider,
+    runLog,
   );
   const settingsPanel = new SettingsPanel(
     context.extensionUri,
@@ -72,6 +79,7 @@ export function activate(context: vscode.ExtensionContext): NavExtensionApi {
   registerModelCommands(context, secretStorage);
   registerNavBrainCommands(context);
   registerProjectMemoryCommands(context);
+  registerRunReportCommand(context, runLog);
   registerNavBrainLifecycle(context);
   maybeLoadDevelopmentHarness(context, secretStorage);
   registerInternalAgentE2ECommands(context, secretStorage);

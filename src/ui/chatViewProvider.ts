@@ -36,6 +36,7 @@ import {
   saveContextCondenserOptions,
 } from "../core/context/contextCondenser";
 import { ContextCondenserLog } from "../core/context/contextCondenserLog";
+import { buildNavRunRecord, NavRunLog } from "../core/agent/navRunLog";
 import {
   composeConversationModelContext,
   getCondenserRepositoryReferences,
@@ -241,6 +242,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly secretStorage: SecretStorage,
     private readonly globalStorageUri: vscode.Uri,
     private readonly shadowDocuments: ShadowDocumentProvider,
+    private readonly runLog: NavRunLog,
   ) {
     const condenserLog = new ContextCondenserLog(
       vscode.Uri.joinPath(
@@ -527,6 +529,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     let activeActivity: AgentActivity | undefined;
     let activitySequence = 0;
     let activityRunFinished = false;
+    const runStartedAtMs = Date.now();
+    let runErrorMessage: string | undefined;
     const activityRunId = `chat-${sessionId}-${Date.now()}`;
     const performanceTrace = new ConversationPerformanceTrace(activityRunId);
     let performanceStatus: "completed" | "failed" | "canceled" = "canceled";
@@ -1041,6 +1045,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
 
       const rawMessage = error instanceof Error ? error.message : "Unknown error.";
+      runErrorMessage = rawMessage;
       const message = formatAgentFailureMessage(agentFailure, rawMessage);
 
       if (rawMessage === "Request canceled.") {
@@ -1094,6 +1099,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           );
         }
       }
+
+      this.runLog.append(buildNavRunRecord({
+        runId: activityRunId,
+        workspace: vscode.workspace.name ?? "no-workspace",
+        content,
+        mode,
+        workflow: selectedWorkflow,
+        status: performanceStatus,
+        provider: selectedProfile?.provider,
+        model: selectedProfile?.id,
+        startedAtMs: runStartedAtMs,
+        nowMs: Date.now(),
+        contextStrategy,
+        agentStatus: agentRunStatus,
+        metrics: agentMetrics,
+        failure: agentFailure,
+        errorMessage: runErrorMessage,
+        history: agentRunHistory,
+        verification: verificationReport?.status,
+        review: reviewReport?.status,
+        reviewFindings: reviewReport?.findings.length,
+      }));
 
       console.info(
         `[Nav performance] ${JSON.stringify(performanceTrace.finish(

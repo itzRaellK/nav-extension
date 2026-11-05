@@ -123,6 +123,11 @@
         "icon": "$(trash)"
       },
       {
+        "command": "nav.showRunReport",
+        "title": "Nav: Show Run Report",
+        "icon": "$(pulse)"
+      },
+      {
         "command": "nav.projectMemoryAdd",
         "title": "Nav: Add ProjectMemory Entry",
         "icon": "$(bookmark)"
