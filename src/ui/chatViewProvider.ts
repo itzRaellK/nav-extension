@@ -103,6 +103,7 @@ import { createTerminalTools } from "../core/agent/tools/terminalTools";
 import { createTestTools } from "../core/agent/tools/testTools";
 import { createVscodeLanguageModelTools } from "../core/agent/tools/vscodeLanguageModelToolAdapter";
 import { createWebTools } from "../core/agent/tools/webTools";
+import { createRunReportTools } from "../core/agent/tools/runReportTools";
 import { createWorkspaceReadTools } from "../core/agent/tools/workspaceReadTools";
 import {
   createVsCodeWorkspacePatchHost,
@@ -770,6 +771,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           ...createTestTools(),
           ...createGitTools(),
           ...createDiagnosticsTools(),
+          ...createRunReportTools({
+            logPath: this.runLog.filePath,
+            workspace: vscode.workspace.name ?? "no-workspace",
+            read: () => this.runLog.read(),
+            writeReport: (markdown) => this.runLog.writeReport(markdown),
+          }),
           ...createBrowserTools(),
           ...(agentSettings.web.enabled
             ? createWebTools(agentSettings.web)

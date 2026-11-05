@@ -33,6 +33,7 @@ export interface NavRunRecord {
     message: string;
   };
   failedTools: Array<{ name: string; error: string }>;
+  failedCommands: Array<{ command: string; exitCode?: number | null; timedOut?: boolean }>;
   changedFiles: string[];
   verification?: string;
   review?: string;
@@ -106,6 +107,19 @@ export function buildNavRunRecord(input: NavRunRecordInput): NavRunRecord {
       }
       : undefined,
     failedTools,
+    failedCommands: (input.history?.commands ?? [])
+      .filter((command) =>
+        command.timedOut || (command.exitCode ?? 0) !== 0
+      )
+      .slice(-MAX_FAILED_TOOLS)
+      .map((command) => ({
+        command: oneLine(
+          command.command ?? command.script ?? command.tool,
+          MAX_GOAL_CHARS,
+        ),
+        exitCode: command.exitCode,
+        timedOut: command.timedOut,
+      })),
     changedFiles: (input.history?.files ?? [])
       .filter((file) => file.operation !== "read")
       .map((file) => file.path)
@@ -137,6 +151,17 @@ export class NavRunLog {
 
   flush(): Promise<void> {
     return this.pending;
+  }
+
+  /** Saves the latest report beside the log and returns its path. */
+  async writeReport(markdown: string): Promise<string> {
+    const reportPath = path.join(
+      path.dirname(this.filePath),
+      "run-report.md",
+    );
+    await fs.mkdir(path.dirname(reportPath), { recursive: true });
+    await fs.writeFile(reportPath, markdown, "utf8");
+    return reportPath;
   }
 
   /** Oldest first, across the rotated and the current file. */
@@ -199,34 +224,71 @@ export function formatNavRunReport(
     );
   }
 
-  const failures = records.flatMap((record) =>
-    record.failure ? [record.failure] : []
-  );
-  if (failures.length) {
-    lines.push("", "## Failures", "");
-    for (const [label, items] of topGroups(failures, describeFailure)) {
-      lines.push(`- ${items.length}x ${label}`);
-    }
-  }
-
-  const failedTools = records.flatMap((record) => record.failedTools);
-  if (failedTools.length) {
-    lines.push("", "## Tool errors", "");
-    for (
-      const [label, items] of topGroups(
-        failedTools,
-        (tool) => `${tool.name}: ${tool.error.slice(0, 120)}`,
+  appendProblems(lines, "Internal Nav problems", [
+    ...records.flatMap((record) =>
+      record.failure ? [describeFailure(record.failure)] : []
+    ),
+    ...records.flatMap((record) =>
+      record.failedTools
+        .filter((tool) => !isDevelopmentTool(tool.name))
+        .map(describeTool)
+    ),
+    ...records.flatMap((record) =>
+      record.budgetExhaustions
+        ? [`runtime budget exhausted (${record.model ?? "unknown model"})`]
+        : []
+    ),
+  ]);
+  appendProblems(lines, "Development flow problems", [
+    ...records.flatMap((record) =>
+      (record.failedCommands ?? []).map((command) =>
+        `command ${command.timedOut ? "timed out" : "failed"}: ${command.command}${
+          command.exitCode ? ` (exit ${command.exitCode})` : ""
+        }`
       )
-    ) {
-      lines.push(`- ${items.length}x ${label}`);
-    }
-  }
+    ),
+    ...records.flatMap((record) =>
+      record.failedTools
+        .filter((tool) => isDevelopmentTool(tool.name))
+        .map(describeTool)
+    ),
+    ...records.flatMap((record) =>
+      record.verification === "failed"
+        ? [`verification failed: "${record.goal}"`]
+        : []
+    ),
+    ...records.flatMap((record) =>
+      record.reviewFindings
+        ? [`review found ${record.reviewFindings} issue(s): "${record.goal}"`]
+        : []
+    ),
+  ]);
 
   lines.push("", "## Recent runs", "");
   for (const record of records.slice(-REPORT_RECENT_RUNS).reverse()) {
     lines.push(formatRecentRun(record));
   }
   return `${lines.join("\n")}\n`;
+}
+
+function appendProblems(lines: string[], title: string, problems: string[]): void {
+  lines.push("", `## ${title}`, "");
+  if (!problems.length) {
+    lines.push("None recorded.");
+    return;
+  }
+  for (const [label, items] of topGroups(problems, (problem) => problem)) {
+    lines.push(`- ${items.length}x ${label}`);
+  }
+}
+
+function isDevelopmentTool(name: string): boolean {
+  return name === "tests.run" || name === "terminal.run" ||
+    name === "diagnostics.get";
+}
+
+function describeTool(tool: { name: string; error: string }): string {
+  return `${tool.name}: ${tool.error.slice(0, 120)}`;
 }
 
 function formatRecentRun(record: NavRunRecord): string {

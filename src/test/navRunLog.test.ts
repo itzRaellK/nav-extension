@@ -9,6 +9,7 @@ import {
   NavRunRecordInput,
 } from "../core/agent/navRunLog";
 import { AgentRunHistorySnapshot } from "../core/agent/agentRunHistory";
+import { createRunReportTools } from "../core/agent/tools/runReportTools";
 
 const BASE: NavRunRecordInput = {
   runId: "run-1",
@@ -32,6 +33,11 @@ function history(): AgentRunHistorySnapshot {
     tools: [
       { index: 0, name: "workspace.readFile", input: {}, status: "completed", content: "SECRET FILE BODY" },
       { index: 1, name: "workspace.applyPatch", input: {}, status: "failed", content: "ERR_STALE:\n sha mismatch" },
+      { index: 2, name: "tests.run", input: {}, status: "failed", content: "2 failing" },
+    ],
+    commands: [
+      { tool: "terminal.run", command: "npm run lint", exitCode: 0 },
+      { tool: "tests.run", command: "npm test", exitCode: 1 },
     ],
   } as unknown as AgentRunHistorySnapshot;
 }
@@ -45,6 +51,10 @@ suite("Nav run log", () => {
     assert.deepStrictEqual(record.changedFiles, ["src/edit.ts"]);
     assert.deepStrictEqual(record.failedTools, [
       { name: "workspace.applyPatch", error: "ERR_STALE: sha mismatch" },
+      { name: "tests.run", error: "2 failing" },
+    ]);
+    assert.deepStrictEqual(record.failedCommands.map((item) => item.command), [
+      "npm test",
     ]);
     assert.doesNotMatch(JSON.stringify(record), /SECRET FILE BODY/);
   });
@@ -82,7 +92,7 @@ suite("Nav run log", () => {
 
   test("summarizes models, failures and tool errors", () => {
     const report = formatNavRunReport([
-      buildNavRunRecord({ ...BASE, history: history() }),
+      buildNavRunRecord({ ...BASE, history: history(), verification: "failed" }),
       buildNavRunRecord({
         ...BASE,
         status: "failed",
@@ -94,8 +104,35 @@ suite("Nav run log", () => {
     assert.match(report, /Runs: 2\. Completed: 1\. Failed: 1\. Canceled: 0\./);
     assert.match(report, /- deepseek-v4-flash: 1 runs, 0 failed, median 1m30s/);
     assert.match(report, /1x Timed out/);
-    assert.match(report, /1x workspace\.applyPatch: ERR_STALE/);
+    const internal = report.split("## Development flow problems")[0];
+    const flow = report.split("## Development flow problems")[1];
+    assert.match(internal, /1x workspace\.applyPatch: ERR_STALE/);
+    assert.match(flow, /1x command failed: npm test \(exit 1\)/);
+    assert.match(flow, /1x tests\.run: 2 failing/);
+    assert.match(flow, /1x verification failed/);
     assert.match(report, /completed \[nextadv\] "Fix the invoice total"/);
+  });
+
+  test("the report tool filters to the workspace and saves the Markdown", async () => {
+    let saved = "";
+    const [tool] = createRunReportTools({
+      logPath: "agent-runs.jsonl",
+      workspace: "nextadv",
+      read: async () => [
+        buildNavRunRecord({ ...BASE, content: "Here" }),
+        buildNavRunRecord({ ...BASE, workspace: "other", content: "Elsewhere" }),
+      ],
+      writeReport: async (markdown) => {
+        saved = markdown;
+        return "run-report.md";
+      },
+    });
+
+    const workspaceReport = await tool.execute({}, {} as never);
+    assert.match(workspaceReport.content, /"Here"/);
+    assert.doesNotMatch(workspaceReport.content, /Elsewhere/);
+    assert.strictEqual(saved, workspaceReport.content);
+    assert.match((await tool.execute({ scope: "all" }, {} as never)).content, /Elsewhere/);
   });
 
   test("explains an empty log", () => {

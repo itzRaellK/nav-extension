@@ -12,11 +12,12 @@ export function registerRunReportCommand(
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("nav.showRunReport", async () => {
-      const document = await vscode.workspace.openTextDocument({
-        language: "markdown",
-        content: formatNavRunReport(await log.read(), log.filePath),
-      });
-      await vscode.window.showTextDocument(document, { preview: false });
+      const report = formatNavRunReport(await log.read(), log.filePath);
+      const reportPath = await log.writeReport(report);
+      await vscode.window.showTextDocument(
+        await vscode.workspace.openTextDocument(reportPath),
+        { preview: false },
+      );
     }),
   );
 }
