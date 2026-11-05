@@ -28,7 +28,7 @@ The new policy sends more input: about 6,156 tokens against 283 on the large Dee
 
 ## RepoMap question
 
-No policy answered it: 0/18 for each. The 2,980-character RepoMap of this 440-file repository does not list the requested file. DeepSeek and GLM said so, and `gemma4:e2b` invented a path. This is a RepoMap coverage limit, not a condenser result. Chat does not receive the RepoMap in production; Shadow and Agent do.
+No policy answered it: 0/8 for each. The 2,980-character RepoMap of this 440-file repository does not list the requested file. DeepSeek and GLM said so, and `gemma4:e2b` invented a path. This is a RepoMap coverage limit, not a condenser result. Chat does not receive the RepoMap in production; Shadow and Agent do.
 
 ## Streaming
 
