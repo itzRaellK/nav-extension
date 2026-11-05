@@ -2,6 +2,7 @@ import {
   AIProvider,
   AIChatRequest,
   AIChatResponse,
+  AIChatStreamEvent,
   AIMessage,
   AIToolCall,
   createAIProviderError,
@@ -44,7 +45,7 @@ type OllamaRequestOptions = Record<string, unknown> & {
 export class OllamaProvider implements AIProvider {
   readonly capabilities = {
     nativeTools: true,
-    streaming: false,
+    streaming: true,
     structuredOutput: false,
     usageMetrics: true,
     warmup: false,
@@ -166,6 +167,95 @@ export class OllamaProvider implements AIProvider {
     }
   }
 
+  async *streamChat(request: AIChatRequest): AsyncGenerator<AIChatStreamEvent> {
+    const timeoutMs = Math.max(
+      this.modelProfile.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+      DEFAULT_REQUEST_TIMEOUT_MS,
+    );
+    const abortController = new AbortController();
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      abortController.abort();
+    }, timeoutMs);
+    request.signal?.addEventListener("abort", () => abortController.abort(), {
+      once: true,
+    });
+
+    let content = "";
+    let finalPayload: OllamaChatResponse | undefined;
+    try {
+      const requestOptions = this.getRequestOptions();
+      const response = await fetch(
+        `${this.getEndpoint().replace(/\/$/, "")}/api/chat`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: this.modelProfile.id,
+            messages: request.messages.map(toOllamaMessage),
+            stream: true,
+            think: requestOptions.think,
+            keep_alive: requestOptions.keepAlive,
+            options: requestOptions.options,
+          }),
+          signal: abortController.signal,
+        },
+      );
+
+      if (!response.ok || !response.body) {
+        throw createAIProviderError({
+          category: response.status === 429 ? "rate_limit" : "unknown",
+          message:
+            `${this.modelProfile.label} returned HTTP ${response.status}.`,
+          provider: "ollama",
+          model: this.modelProfile.id,
+          statusCode: response.status,
+        });
+      }
+
+      for await (const payload of readOllamaStream(response.body)) {
+        if (payload.error) {
+          throw createAIProviderError({
+            category: "unknown",
+            message: payload.error,
+            provider: "ollama",
+            model: this.modelProfile.id,
+          });
+        }
+        const delta = payload.message?.content;
+        if (delta) {
+          content += delta;
+          yield { type: "text-delta", delta };
+        }
+        if (payload.done) {
+          finalPayload = payload;
+        }
+      }
+    } catch (error) {
+      throw this.normalizeProviderError(error, timeoutMs, timedOut);
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    if (!content) {
+      throw createAIProviderError({
+        category: "empty_response",
+        message: `${this.modelProfile.label} returned an empty response.`,
+        provider: "ollama",
+        model: this.modelProfile.id,
+      });
+    }
+
+    yield {
+      type: "completed",
+      response: {
+        content,
+        usage: finalPayload ? normalizeOllamaUsage(finalPayload) : undefined,
+      },
+    };
+  }
+
   private getEndpoint(): string {
     return this.modelProfile.endpoint || DEFAULT_OLLAMA_ENDPOINT;
   }
@@ -269,6 +359,29 @@ export class OllamaProvider implements AIProvider {
       model: this.modelProfile.id,
       cause: error,
     });
+  }
+}
+
+async function* readOllamaStream(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<OllamaChatResponse> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += value ? decoder.decode(value, { stream: true }) : "";
+    const lines = buffer.split("\n");
+    buffer = done ? "" : lines.pop() ?? "";
+    for (const line of lines) {
+      if (line.trim()) {
+        yield JSON.parse(line) as OllamaChatResponse;
+      }
+    }
+    if (done) {
+      return;
+    }
   }
 }
 

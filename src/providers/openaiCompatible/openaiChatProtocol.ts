@@ -164,8 +164,8 @@ function isThinkingDisabled(requestOptions: Record<string, unknown>): boolean {
   );
 }
 
-function parseOpenAIChatUsage(
-  completion: OpenAI.Chat.Completions.ChatCompletion,
+export function parseOpenAIChatUsage(
+  completion: { usage?: unknown },
 ): AIChatUsage | undefined {
   const usage = completion.usage as unknown;
 

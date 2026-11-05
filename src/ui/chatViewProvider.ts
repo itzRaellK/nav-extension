@@ -36,6 +36,7 @@ import {
   saveContextCondenserOptions,
 } from "../core/context/contextCondenser";
 import { ContextCondenserLog } from "../core/context/contextCondenserLog";
+import { chatWithStream } from "../providers/chatWithStream";
 import { buildNavRunRecord, NavRunLog } from "../core/agent/navRunLog";
 import {
   composeConversationModelContext,
@@ -212,6 +213,8 @@ type SettingsAction =
   | "navBrainClearStorage"
   | "openModelSettings"
   | "refreshSettings";
+
+const STREAM_POST_INTERVAL_MS = 80;
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = "nav.chatView";
@@ -717,7 +720,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const repositoryReferenceSources = contextBundle.sources;
       const repositoryReferences = contextBundle.repositoryReferences;
       await startActivity("context", "Preparando o contexto da conversa…");
-      const repositoryPolicy = getRepositoryContextPolicy(workflow);
+      const repositoryPolicy = getRepositoryContextPolicy(workflow, {
+        referenceChars: repositoryReferences?.length ?? 0,
+        contextWindow: resolveModelContextWindow(route.profile).contextWindow,
+      });
       const contextPreparation = await performanceTrace.measure(
         "context",
         () => this.prepareContext(
@@ -972,22 +978,36 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           "inference",
           `Gerando resposta com ${route.profile.label}…`,
         );
+        let lastStreamPostMs = 0;
         const response = await performanceTrace.measure(
           "inference",
-          () => provider.chat({
-            messages: [
-              {
-                role: "system",
-                content: this.buildSystemPrompt(
-                  route.intent,
-                  modelContext,
-                  workflowContent,
-                ),
-              },
-              ...recentMessages,
-            ],
-            signal: abortController.signal,
-          }),
+          () => chatWithStream(
+            provider,
+            {
+              messages: [
+                {
+                  role: "system",
+                  content: this.buildSystemPrompt(
+                    route.intent,
+                    modelContext,
+                    workflowContent,
+                  ),
+                },
+                ...recentMessages,
+              ],
+              signal: abortController.signal,
+            },
+            (text) => {
+              const now = Date.now();
+              if (
+                now - lastStreamPostMs >= STREAM_POST_INTERVAL_MS &&
+                isCurrentRun()
+              ) {
+                lastStreamPostMs = now;
+                void this.postToWebview({ type: "streamText", text });
+              }
+            },
+          ),
         );
         await finishActivity("completed", "Resposta recebida");
         responseContent = response.content;
@@ -1086,6 +1106,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           await finishActivityRun("canceled");
         }
         this.isThinking = false;
+        await this.postToWebview({ type: "streamClear" });
         await vscode.commands.executeCommand("setContext", "nav.chatBusy", false);
         if (this.currentAbortController === abortController) {
           this.currentAbortController = undefined;

@@ -1,9 +1,11 @@
 import OpenAI from "openai";
 
+import { streamOpenAIChat } from "../openaiCompatible/openaiChatStream";
 import {
   AIProvider,
   AIChatRequest,
   AIChatResponse,
+  AIChatStreamEvent,
   NativeToolCallingUnsupportedError,
   normalizeOpenAICompatibleError,
 } from "../aiProvider";
@@ -18,7 +20,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 export class NvidiaProvider implements AIProvider {
   readonly capabilities = {
     nativeTools: true,
-    streaming: false,
+    streaming: true,
     structuredOutput: false,
     usageMetrics: true,
     warmup: false,
@@ -36,6 +38,19 @@ export class NvidiaProvider implements AIProvider {
       baseURL: "https://integrate.api.nvidia.com/v1",
       maxRetries: 0,
     });
+  }
+
+  streamChat(request: AIChatRequest): AsyncGenerator<AIChatStreamEvent> {
+    const timeoutMs =
+      this.modelProfile.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+
+    return streamOpenAIChat(
+      this.client,
+      this.modelProfile,
+      request,
+      timeoutMs,
+      (error) => this.normalizeProviderError(error, timeoutMs),
+    );
   }
 
   async chat(request: AIChatRequest): Promise<AIChatResponse> {

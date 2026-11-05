@@ -112,6 +112,8 @@ export function renderChatInputScript(): string {
                 );
             }
 
+            let streamingMessage;
+
             function scrollToBottom() {
                 messagesContainer.scrollTop = messagesContainer.scrollHeight;
             }
@@ -506,7 +508,29 @@ export function renderChatInputScript(): string {
                 textarea.focus();
             }
 
+            function renderStreamText(text) {
+                if (!streamingMessage) {
+                    streamingMessage = document.createElement('article');
+                    streamingMessage.className = 'chat-message chat-message--assistant';
+                    const streamContent = document.createElement('div');
+                    streamContent.className = 'chat-message__content';
+                    streamingMessage.append(streamContent);
+                    messagesContainer.append(streamingMessage);
+                    hideBootScreen();
+                    updateEmptyState();
+                }
+
+                renderMarkdown(streamingMessage.firstElementChild, text);
+                scrollToBottom();
+            }
+
+            function clearStreamText() {
+                streamingMessage?.remove();
+                streamingMessage = undefined;
+            }
+
             function appendMessage(message) {
+                clearStreamText();
                 const item = document.createElement('article');
                 item.className = 'chat-message chat-message--' + message.role;
 
@@ -2729,6 +2753,14 @@ export function renderChatInputScript(): string {
 
                 if (message.type === 'appendMessage') {
                     appendMessage(message.message);
+                }
+
+                if (message.type === 'streamText') {
+                    renderStreamText(message.text);
+                }
+
+                if (message.type === 'streamClear') {
+                    clearStreamText();
                 }
 
                 if (message.type === 'activityRunStarted') {

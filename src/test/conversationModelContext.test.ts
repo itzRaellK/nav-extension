@@ -82,4 +82,14 @@ suite("Conversation model context", () => {
       undefined,
     );
   });
+
+  test("Chat and Shadow condense only references too large for the window", () => {
+    const fits = { referenceChars: 4_000, contextWindow: 8_192 };
+    const tooLarge = { referenceChars: 60_000, contextWindow: 8_192 };
+
+    assert.strictEqual(getRepositoryContextPolicy("chat", fits), "passthrough");
+    assert.strictEqual(getRepositoryContextPolicy("shadow", fits), "passthrough");
+    assert.strictEqual(getRepositoryContextPolicy("chat", tooLarge), "condense");
+    assert.strictEqual(getRepositoryContextPolicy("agent", tooLarge), "passthrough");
+  });
 });

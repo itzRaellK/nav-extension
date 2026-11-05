@@ -1,9 +1,11 @@
 import OpenAI from "openai";
 
+import { streamOpenAIChat } from "./openaiChatStream";
 import {
   AIProvider,
   AIChatRequest,
   AIChatResponse,
+  AIChatStreamEvent,
   createAIProviderError,
   NativeToolCallingUnsupportedError,
   normalizeOpenAICompatibleError,
@@ -21,7 +23,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 export class OpenAICompatibleProvider implements AIProvider {
   readonly capabilities = {
     nativeTools: true,
-    streaming: false,
+    streaming: true,
     structuredOutput: false,
     usageMetrics: true,
     warmup: false,
@@ -45,6 +47,19 @@ export class OpenAICompatibleProvider implements AIProvider {
       baseURL: modelProfile.endpoint,
       maxRetries: 0,
     });
+  }
+
+  streamChat(request: AIChatRequest): AsyncGenerator<AIChatStreamEvent> {
+    const timeoutMs =
+      this.modelProfile.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+
+    return streamOpenAIChat(
+      this.client,
+      this.modelProfile,
+      request,
+      timeoutMs,
+      (error) => this.normalizeProviderError(error, timeoutMs),
+    );
   }
 
   async chat(request: AIChatRequest): Promise<AIChatResponse> {
