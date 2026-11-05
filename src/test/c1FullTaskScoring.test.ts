@@ -17,6 +17,7 @@ import {
   isC1TestFile,
   parseC1NumstatDeltas,
   selectC1ResumedCells,
+  summarizeC1Calls,
   summarizeC1FullTaskCells,
   summarizeC1Trajectory,
 } from "../core/dev/c1FullTaskScoring";
@@ -75,6 +76,26 @@ function correctOutcome(): C1FullTaskObservedOutcome {
 }
 
 suite("C1 full-task scoring", () => {
+  test("computes the cache hit rate only over calls that report it", () => {
+    const base = {
+      phase: "executor" as const,
+      status: "completed" as const,
+      durationMs: 1,
+      requestChars: 1,
+    };
+    const summary = summarizeC1Calls([
+      { ...base, inputTokens: 100, cachedInputTokens: 75 },
+      { ...base, inputTokens: 100, cachedInputTokens: 0 },
+      { ...base, inputTokens: 800 },
+    ]);
+
+    assert.strictEqual(summary.inputTokens, 1_000);
+    assert.strictEqual(summary.cacheReportedCalls, 2);
+    assert.strictEqual(summary.cachedInputTokens, 75);
+    assert.strictEqual(summary.cacheHitRate, 0.375);
+    assert.strictEqual(summarizeC1Calls([{ ...base }]).cacheHitRate, undefined);
+  });
+
   test("scores a completed, verified, in-scope trajectory as verified correct", () => {
     const { checks, score } = evaluateC1FullTaskOutcome(
       priceTask,

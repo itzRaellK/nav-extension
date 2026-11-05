@@ -67,6 +67,7 @@ export interface C1FullTaskCallSample {
   durationMs: number;
   requestChars: number;
   inputTokens?: number;
+  cachedInputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
   failureCategory?: string;
@@ -238,6 +239,15 @@ export function summarizeC1Calls(calls: C1FullTaskCallSample[]) {
   const inputTokens = sum(calls.map((call) => call.inputTokens ?? 0));
   const outputTokens = sum(calls.map((call) => call.outputTokens ?? 0));
   const reasoningTokens = sum(calls.map((call) => call.reasoningTokens ?? 0));
+  const cacheReported = calls.filter((call) =>
+    call.cachedInputTokens !== undefined && call.inputTokens !== undefined
+  );
+  const cacheReportedInput = sum(
+    cacheReported.map((call) => call.inputTokens ?? 0),
+  );
+  const cachedInputTokens = sum(
+    cacheReported.map((call) => call.cachedInputTokens ?? 0),
+  );
   return {
     calls: calls.length,
     failedCalls: calls.filter((call) => call.status === "failed").length,
@@ -245,6 +255,11 @@ export function summarizeC1Calls(calls: C1FullTaskCallSample[]) {
       call.inputTokens === undefined || call.outputTokens === undefined
     ).length,
     inputTokens,
+    cacheReportedCalls: cacheReported.length,
+    cachedInputTokens,
+    cacheHitRate: cacheReportedInput > 0
+      ? cachedInputTokens / cacheReportedInput
+      : undefined,
     outputTokens,
     reasoningTokens,
     knownModelTokens: inputTokens + outputTokens + reasoningTokens,

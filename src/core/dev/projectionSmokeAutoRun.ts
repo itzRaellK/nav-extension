@@ -1456,6 +1456,7 @@ interface C1FullTaskCellReport {
     durationMs: number;
   };
   contextPreparation?: C1ChatContextReport;
+  continuations: number;
   checks: C1FullTaskChecks;
   score: C1FullTaskScore;
   calls: C1FullTaskCallSample[];
@@ -1610,6 +1611,7 @@ async function runC1FullTaskCell(
   let infrastructureError: Record<string, unknown> | undefined;
   let errorName: string | undefined;
   const startedAt = Date.now();
+  let continuations = 0;
   const contextPreparation = options.contextPolicy
     ? await prepareC1ChatContext(
       secretStorage,
@@ -1653,6 +1655,9 @@ async function runC1FullTaskCell(
       enableStalledChangeSetGuidance: options.enableStalledChangeSetGuidance,
       verificationBudgetPolicy: options.verificationBudgetPolicy,
       enableTextPatchGuidance: options.enableTextPatchGuidance,
+      onContinuationProjectionDecision: async () => {
+        continuations += 1;
+      },
       autonomy: cell.task.autonomy ?? "ask",
       signal: controller.signal,
       performanceTrace: new ConversationPerformanceTrace(runId),
@@ -1797,6 +1802,7 @@ async function runC1FullTaskCell(
     independentTest,
     hiddenTest,
     contextPreparation: contextPreparation?.report,
+    continuations,
     checks,
     score,
     calls: collector.snapshot().calls.map((call) => ({
@@ -1805,6 +1811,7 @@ async function runC1FullTaskCell(
       durationMs: call.durationMs,
       requestChars: call.requestChars,
       inputTokens: call.usage?.inputTokens,
+      cachedInputTokens: call.usage?.cachedInputTokens,
       outputTokens: call.usage?.outputTokens,
       reasoningTokens: call.usage?.reasoningTokens,
       failureCategory: call.failureCategory,
