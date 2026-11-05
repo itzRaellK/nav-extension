@@ -560,6 +560,7 @@
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vscode-test",
+    "clean:benchmark-storage": "node scripts/test/clean-benchmark-storage.mjs",
     "test:coverage": "vscode-test --coverage --coverage-reporter text-summary --coverage-reporter json-summary --coverage-output artifacts/coverage && node scripts/test/summarize-coverage.mjs artifacts/coverage/coverage-summary.json",
     "test:selective-context:fixtures": "node scripts/test/prepare-selective-context-experiment.mjs validate-fixtures",
     "test:navbrain:discovery-fixtures": "npm run compile-tests && node scripts/test/run-navbrain-discovery-evaluation.mjs",

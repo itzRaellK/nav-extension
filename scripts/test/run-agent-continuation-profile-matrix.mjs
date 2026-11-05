@@ -2,6 +2,9 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { registerBenchmarkStorageCleanup } from "./clean-benchmark-storage.mjs";
+
+registerBenchmarkStorageCleanup();
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, "..", "..");
