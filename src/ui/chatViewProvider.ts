@@ -1457,6 +1457,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           performanceTrace: options.performanceTrace,
           verifierPolicy: options.verifierPolicy,
           enableScopeReview: true,
+          enableModelProgress: true,
           onActivity: options.onActivity,
           startActivity: options.startActivity,
           finishActivity: options.finishActivity,

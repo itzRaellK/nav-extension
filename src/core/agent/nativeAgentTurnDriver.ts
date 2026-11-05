@@ -1,4 +1,5 @@
 import {
+  AIChatRequest,
   AIMessage,
   AIProvider,
   providerSupports,
@@ -6,6 +7,7 @@ import {
   NativeToolCallingUnsupportedError,
   isAIProviderError,
 } from "../../providers/aiProvider";
+import { chatWithStream } from "../../providers/chatWithStream";
 import {
   AgentDecision,
   AgentStep,
@@ -63,7 +65,7 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
 
     try {
       const commitOnlyTurn = isCommitOnlyDecisionTurn(request.contextProjection);
-      const response = await this.provider.chat({
+      const chatRequest: AIChatRequest = {
         messages: buildNativeAgentMessages(
           request,
           this.promptBudgetOptions,
@@ -78,7 +80,15 @@ export class NativeAgentTurnDriver implements AgentTurnDriver {
         parallelToolCalls: false,
         signal: request.signal,
         latencyPreference: commitOnlyTurn ? "fast" : undefined,
-      });
+      };
+      const response = request.onModelProgress
+        ? await chatWithStream(
+          this.provider,
+          chatRequest,
+          () => undefined,
+          request.onModelProgress,
+        )
+        : await this.provider.chat(chatRequest);
 
       if (response.reasoningContent !== undefined) {
         for (const toolCall of response.toolCalls ?? []) {

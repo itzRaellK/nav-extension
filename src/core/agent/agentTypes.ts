@@ -255,6 +255,8 @@ export interface AgentTurnRequest {
   /** `context` without this turn's guidance, for drivers that place it later. */
   stableContext?: string;
   runtimeGuidance?: string;
+  /** Streams the model call and reports the characters received so far. */
+  onModelProgress?(chars: number): void;
 }
 
 export interface AgentTurnDriver {
@@ -308,6 +310,7 @@ export interface AgentRunRequest {
    */
   enableTextPatchGuidance?: boolean;
   enableScopeReview?: boolean;
+  enableModelProgress?: boolean;
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,

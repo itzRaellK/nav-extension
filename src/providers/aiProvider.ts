@@ -51,6 +51,8 @@ export interface AIChatUsage {
 
 export interface AIProviderCapabilities {
   streaming: boolean;
+  /** Streams requests that carry tools, not only plain chats. */
+  toolStreaming?: boolean;
   nativeTools: boolean;
   structuredOutput: boolean;
   usageMetrics: boolean;
@@ -64,6 +66,11 @@ export type AIChatStreamEvent =
   | {
       type: "text-delta";
       delta: string;
+    }
+  | {
+      /** Output that is not visible text: reasoning or tool call arguments. */
+      type: "progress";
+      chars: number;
     }
   | {
       type: "completed";

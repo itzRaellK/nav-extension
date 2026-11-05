@@ -33,6 +33,14 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-a-strict-verification", verificationBudgetPolicy: "strict" },
     { id: "arm-b-post-edit-verification", verificationBudgetPolicy: "post_edit" },
   ],
+  "agent-streaming": [
+    { id: "arm-a-plain-request", contextPolicy: "passthrough" },
+    {
+      id: "arm-b-model-progress",
+      contextPolicy: "passthrough",
+      enableModelProgress: true,
+    },
+  ],
   "scope-review": [
     {
       id: "arm-a-no-scope-review",

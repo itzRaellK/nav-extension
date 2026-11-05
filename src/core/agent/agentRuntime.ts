@@ -155,6 +155,12 @@ export class AgentRuntime {
                 : request.context,
               stableContext: request.context ?? "",
               runtimeGuidance: runtimeCorrectiveGuidance,
+              onModelProgress: request.enableModelProgress
+                ? createModelProgressReporter(
+                  decisionActivity,
+                  request.onActivity,
+                )
+                : undefined,
               tools: turnTools,
               steps: [...steps],
               contextProjection: request.contextProjection,
@@ -1050,6 +1056,26 @@ export class AgentRuntime {
       }
     }
   }
+}
+
+const MODEL_PROGRESS_INTERVAL_MS = 1_000;
+
+function createModelProgressReporter(
+  activity: AgentActivity,
+  onActivity: AgentRunRequest["onActivity"],
+): (chars: number) => void {
+  let lastReportMs = 0;
+  return (chars) => {
+    const now = Date.now();
+    if (now - lastReportMs < MODEL_PROGRESS_INTERVAL_MS) {
+      return;
+    }
+    lastReportMs = now;
+    void onActivity?.({
+      ...activity,
+      label: `Modelo respondendo… ${(chars / 1_000).toFixed(1)}k caracteres`,
+    });
+  };
 }
 
 export function selectAgentTurnTools(

@@ -27,6 +27,7 @@ import {
 import { buildAgentDecisionMessages } from "../agent/jsonAgentTurnDriver";
 import { createAgentTurnDriver } from "../agent/nativeAgentTurnDriver";
 import { createDiagnosticsTools } from "../agent/tools/diagnosticsTools";
+import { runChatContextProbe } from "./chatContextProbe";
 import { createGitTools } from "../agent/tools/gitTools";
 import { createTestTools } from "../agent/tools/testTools";
 import { createWorkspaceReadTools } from "../agent/tools/workspaceReadTools";
@@ -92,6 +93,7 @@ const CONFIG_FILE = ".nav-projection-smoke.json";
 interface ProjectionSmokeConfig {
   schemaVersion?: number;
   mode?:
+    | "chat-context-probe"
     | "runtime-projection"
     | "continuation-projection"
     | "conversation-continuation-projection"
@@ -111,6 +113,7 @@ interface ProjectionSmokeConfig {
     enableTextPatchGuidance?: boolean;
     stablePromptPrefix?: boolean;
     enableScopeReview?: boolean;
+    enableModelProgress?: boolean;
     contextWindow?: number;
     /**
      * Prepare the agent's context the way the chat does (RepoMap, context
@@ -458,6 +461,9 @@ async function runFromWorkspace(
   if (config.schemaVersion !== undefined && config.schemaVersion !== 1) {
     throw new Error("Unsupported projection smoke config schema.");
   }
+  if (config.mode === "chat-context-probe") {
+    await fs.rm(configPath, { force: true });
+  }
   if (config.mode === "c1-full-task-pilot") {
     // The workspace is the agent's task workspace: agents read this file in
     // C1.21. The config is in memory now, and a window reload must not
@@ -467,7 +473,9 @@ async function runFromWorkspace(
 
   const checkedAt = new Date().toISOString();
   try {
-    const report = config.mode === "c1-full-task-pilot"
+    const report = config.mode === "chat-context-probe"
+      ? await runChatContextProbeFromConfig(secretStorage, config, checkedAt)
+      : config.mode === "c1-full-task-pilot"
       ? await runC1FullTaskPilot(
         context.extensionPath,
         secretStorage,
@@ -1262,6 +1270,7 @@ async function runC1FullTaskPilot(
         enableTextPatchGuidance: arm.enableTextPatchGuidance ?? "default",
         stablePromptPrefix: arm.stablePromptPrefix ?? "default",
         enableScopeReview: arm.enableScopeReview ?? "default",
+        enableModelProgress: arm.enableModelProgress ?? "default",
         contextWindow: arm.contextWindow ?? "resolved",
         contextPolicy: arm.contextPolicy ?? "none",
       })),
@@ -1363,6 +1372,7 @@ async function runC1FullTaskPilot(
             enableTextPatchGuidance: optionArm?.enableTextPatchGuidance,
             stablePromptPrefix: optionArm?.stablePromptPrefix,
             enableScopeReview: optionArm?.enableScopeReview,
+            enableModelProgress: optionArm?.enableModelProgress,
             contextPolicy: optionArm?.contextPolicy,
             networkOutage: config.networkOutage,
             repetition,
@@ -1463,6 +1473,7 @@ interface C1FullTaskCellReport {
   };
   contextPreparation?: C1ChatContextReport;
   continuations: number;
+  modelProgressEvents: number;
   checks: C1FullTaskChecks;
   score: C1FullTaskScore;
   calls: C1FullTaskCallSample[];
@@ -1505,6 +1516,7 @@ async function runC1FullTaskCell(
     enableTextPatchGuidance?: boolean;
     stablePromptPrefix?: boolean;
     enableScopeReview?: boolean;
+    enableModelProgress?: boolean;
     contextPolicy?: RepositoryContextPolicy;
     networkOutage?: { everyDecisionCalls: number; outageMs: number };
     repetition: number;
@@ -1620,6 +1632,7 @@ async function runC1FullTaskCell(
   let errorName: string | undefined;
   const startedAt = Date.now();
   let continuations = 0;
+  let modelProgressEvents = 0;
   const contextPreparation = options.contextPolicy
     ? await prepareC1ChatContext(
       secretStorage,
@@ -1664,6 +1677,7 @@ async function runC1FullTaskCell(
       verificationBudgetPolicy: options.verificationBudgetPolicy,
       enableTextPatchGuidance: options.enableTextPatchGuidance,
       enableScopeReview: options.enableScopeReview,
+      enableModelProgress: options.enableModelProgress,
       onContinuationProjectionDecision: async () => {
         continuations += 1;
       },
@@ -1685,6 +1699,9 @@ async function runC1FullTaskCell(
         testScript: "test",
       },
       onActivity: (activity) => {
+        if (activity.label.startsWith("Modelo respondendo")) {
+          modelProgressEvents += 1;
+        }
         // Keep runtime outcomes, interventions and approvals; skip the
         // per-decision "thinking" start/finish noise.
         if (
@@ -1813,6 +1830,7 @@ async function runC1FullTaskCell(
     hiddenTest,
     contextPreparation: contextPreparation?.report,
     continuations,
+    modelProgressEvents,
     checks,
     score,
     calls: collector.snapshot().calls.map((call) => ({
@@ -3589,7 +3607,8 @@ function constrainProfile(
 function parseTargets(value: string): SmokeTarget[] {
   const targets = value.split(",").map((entry) => entry.trim()).filter(Boolean)
     .map((entry) => {
-      const [provider, model] = entry.split(":");
+      const [provider, ...modelParts] = entry.split(":");
+      const model = modelParts.join(":");
       if (!provider || !model) {
         throw new Error(`Invalid target '${entry}'. Use provider:model.`);
       }
@@ -3632,8 +3651,35 @@ function assertCompleteUsage(
   }
 }
 
+async function runChatContextProbeFromConfig(
+  secretStorage: SecretStorage,
+  config: ProjectionSmokeConfig,
+  checkedAt: string,
+): Promise<Record<string, unknown>> {
+  const targets = await Promise.all(
+    parseTargets(config.targets ?? "").map(async ({ provider, model }) => {
+      const profile = await resolveProfile(secretStorage, provider, model, true);
+      return {
+        provider,
+        model,
+        profile,
+        createProvider: () => createSmokeProvider(secretStorage, profile),
+      };
+    }),
+  );
+  return runChatContextProbe(
+    secretStorage,
+    targets,
+    config.repetitions ?? 1,
+    checkedAt,
+    new AbortController().signal,
+  );
+}
+
 function getSmokeEvent(config: ProjectionSmokeConfig): string {
-  return config.mode === "c1-full-task-pilot"
+  return config.mode === "chat-context-probe"
+    ? "chat-context-probe"
+    : config.mode === "c1-full-task-pilot"
     ? "agent-c1-full-task-pilot"
     : config.mode === "c1-fixed-task-diagnostic-pilot"
     ? "agent-fixed-task-diagnostic-pilot"

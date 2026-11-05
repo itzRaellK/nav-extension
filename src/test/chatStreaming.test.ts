@@ -9,6 +9,11 @@ import {
 import { chatWithStream } from "../providers/chatWithStream";
 import { OllamaProvider } from "../providers/ollama/ollamaProvider";
 import { ModelProfile } from "../core/modelRegistry";
+import { streamOpenAIChat } from "../providers/openaiCompatible/openaiChatStream";
+import {
+  AIProviderTelemetryCollector,
+  createInstrumentedAIProvider,
+} from "../providers/providerTelemetry";
 
 const REQUEST: AIChatRequest = {
   messages: [{ role: "user", content: "Hi" }],
@@ -128,5 +133,79 @@ suite("Chat streaming", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  test("skips streaming for tools when the provider cannot stream them", async () => {
+    const response = await chatWithStream(provider(async function* () {
+      throw new Error("must not stream");
+    }), {
+      ...REQUEST,
+      tools: [{ name: "x", description: "", inputSchema: {} }],
+    }, () => undefined);
+
+    assert.strictEqual(response.content, "plain");
+  });
+
+  test("rebuilds tool calls split across chunks and counts hidden output", async () => {
+    const chunks = [
+      { choices: [{ delta: { reasoning_content: "think" } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "nav_read", arguments: '{"pa' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"a.ts"}' } }] }, finish_reason: "tool_calls" }] },
+      { choices: [], usage: { prompt_tokens: 7, completion_tokens: 3 } },
+    ];
+    const client = {
+      chat: {
+        completions: {
+          create: async () => (async function* () {
+            yield* chunks;
+          })(),
+        },
+      },
+    };
+    const progress: number[] = [];
+    const response = await chatWithStream({
+      capabilities: { streaming: true, toolStreaming: true },
+      chat: async () => assert.fail("plain request"),
+      streamChat: (request) =>
+        streamOpenAIChat(
+          client as never,
+          { id: "m", label: "M", provider: "deepseek" } as ModelProfile,
+          request,
+          1_000,
+          (error) => error as Error,
+        ),
+    }, {
+      ...REQUEST,
+      tools: [{ name: "nav_read", description: "", inputSchema: {} }],
+    }, () => undefined, (chars) => progress.push(chars));
+
+    assert.deepStrictEqual(response.toolCalls, [
+      { id: "c1", name: "nav_read", input: { path: "a.ts" } },
+    ]);
+    assert.strictEqual(response.reasoningContent, "think");
+    assert.strictEqual(response.usage?.inputTokens, 7);
+    assert.strictEqual(progress[progress.length - 1], 5 + 15);
+  });
+
+  test("records streamed calls in the provider telemetry", async () => {
+    const collector = new AIProviderTelemetryCollector();
+    const instrumented = createInstrumentedAIProvider(
+      provider(async function* () {
+        yield { type: "text-delta", delta: "Hi" };
+        yield {
+          type: "completed",
+          response: { content: "Hi", usage: { inputTokens: 4 } },
+        };
+      }),
+      collector,
+      "executor",
+    );
+
+    await chatWithStream(instrumented, REQUEST, () => undefined);
+
+    const [call] = collector.snapshot().calls;
+    assert.strictEqual(call.status, "completed");
+    assert.strictEqual(call.role, "executor");
+    assert.strictEqual(call.usage?.inputTokens, 4);
   });
 });

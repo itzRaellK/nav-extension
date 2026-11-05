@@ -87,52 +87,83 @@ export function createInstrumentedAIProvider(
   collector: AIProviderTelemetryCollector,
   role = "provider",
 ): AIProvider {
-  const instrumented: AIProvider = {
-    capabilities: provider.capabilities,
-    supportsNativeTools: provider.supportsNativeTools,
-    chat: async (request) => {
-      const sequence = collector.nextSequence();
-      const startedAtMs = Date.now();
-      const startedAt = new Date(startedAtMs).toISOString();
-      const requestMeasurement = measureAIChatRequest(request);
-
-      try {
-        const response = await provider.chat(request);
-        const completedAtMs = Date.now();
+  const startCall = (request: AIChatRequest) => {
+    const sequence = collector.nextSequence();
+    const startedAtMs = Date.now();
+    const base = {
+      sequence,
+      role,
+      startedAt: new Date(startedAtMs).toISOString(),
+      ...measureAIChatRequest(request),
+    };
+    const finish = () => {
+      const completedAtMs = Date.now();
+      return {
+        ...base,
+        completedAt: new Date(completedAtMs).toISOString(),
+        durationMs: Math.max(0, completedAtMs - startedAtMs),
+      };
+    };
+    return {
+      succeed(response: AIChatResponse): void {
         collector.record({
-          sequence,
-          role,
-          startedAt,
-          completedAt: new Date(completedAtMs).toISOString(),
-          durationMs: Math.max(0, completedAtMs - startedAtMs),
+          ...finish(),
           status: "completed",
-          ...requestMeasurement,
           responseChars: measureAIChatResponseChars(response),
           usage: response.usage,
         });
-        return response;
-      } catch (error) {
-        const completedAtMs = Date.now();
+      },
+      fail(error: unknown): void {
         collector.record({
-          sequence,
-          role,
-          startedAt,
-          completedAt: new Date(completedAtMs).toISOString(),
-          durationMs: Math.max(0, completedAtMs - startedAtMs),
+          ...finish(),
           status: "failed",
-          ...requestMeasurement,
           failureCategory: isAIProviderError(error)
             ? error.category
             : "unknown",
           usage: isAIProviderError(error) ? error.usage : undefined,
         });
+      },
+    };
+  };
+  const instrumented: AIProvider = {
+    capabilities: provider.capabilities,
+    supportsNativeTools: provider.supportsNativeTools,
+    chat: async (request) => {
+      const call = startCall(request);
+
+      try {
+        const response = await provider.chat(request);
+        call.succeed(response);
+        return response;
+      } catch (error) {
+        call.fail(error);
         throw error;
       }
     },
   };
 
   if (provider.streamChat) {
-    instrumented.streamChat = provider.streamChat.bind(provider);
+    const streamChat = provider.streamChat.bind(provider);
+    instrumented.streamChat = async function* (request) {
+      const call = startCall(request);
+      let completed = false;
+
+      try {
+        for await (const event of streamChat(request)) {
+          if (event.type === "completed") {
+            completed = true;
+            call.succeed(event.response);
+          }
+          yield event;
+        }
+      } catch (error) {
+        call.fail(error);
+        throw error;
+      }
+      if (!completed) {
+        call.fail(new Error("The stream ended without a response."));
+      }
+    };
   }
 
   if (provider.warmup) {

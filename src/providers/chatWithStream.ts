@@ -23,19 +23,31 @@ export async function chatWithStream(
   provider: AIProvider,
   request: AIChatRequest,
   onText: (text: string) => void,
+  onProgress?: (chars: number) => void,
 ): Promise<AIChatResponse> {
-  if (!provider.streamChat || !provider.capabilities?.streaming) {
+  const capabilities = provider.capabilities;
+  if (
+    !provider.streamChat || !capabilities?.streaming ||
+    (request.tools?.length && !capabilities.toolStreaming)
+  ) {
     return provider.chat(request);
   }
 
   let text = "";
+  let hiddenChars = 0;
   try {
     for await (const event of provider.streamChat(request)) {
       if (event.type === "completed") {
         return event.response;
       }
+      if (event.type === "progress") {
+        hiddenChars += event.chars;
+        onProgress?.(text.length + hiddenChars);
+        continue;
+      }
       text += event.delta;
       onText(text);
+      onProgress?.(text.length + hiddenChars);
     }
   } catch (error) {
     if (text || request.signal?.aborted || !canRetryWithoutStream(error)) {

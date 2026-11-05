@@ -24,6 +24,7 @@ export class OpenAICompatibleProvider implements AIProvider {
   readonly capabilities = {
     nativeTools: true,
     streaming: true,
+    toolStreaming: true,
     structuredOutput: false,
     usageMetrics: true,
     warmup: false,
