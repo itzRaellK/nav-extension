@@ -19,6 +19,7 @@ const repetitions = integerOption("--repetitions", 2);
 const timeoutMs = integerOption("--timeout-ms", 3_600_000);
 const runId = `chat-context-probe-${timestamp()}`;
 const workspace = path.join(artifactRoot, runId, "workspace");
+const configPath = path.join(workspace, configFileName);
 const reportPath = path.join(artifactRoot, `${runId}.json`);
 
 // A real repository: a local clone of this one, so the RepoMap and the
@@ -26,7 +27,7 @@ const reportPath = path.join(artifactRoot, `${runId}.json`);
 mkdirSync(path.dirname(workspace), { recursive: true });
 execFileSync("git", ["clone", "--quiet", "--no-hardlinks", repository, workspace]);
 await writeFile(
-  path.join(workspace, configFileName),
+  configPath,
   `${JSON.stringify({
     schemaVersion: 1,
     mode: "chat-context-probe",

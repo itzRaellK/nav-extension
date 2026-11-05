@@ -1609,6 +1609,58 @@ async function runC1FullTaskCell(
         throw error;
       }
     },
+    streamChat: baseProvider.streamChat
+      ? async function* (request) {
+        const callRole = role();
+        if (options.callBudget.used >= options.callBudget.max) {
+          options.callBudget.exceeded = true;
+          throw new Error("C1 full-task pilot provider call cap exceeded.");
+        }
+        options.callBudget.used += 1;
+        const callStartedAt = Date.now();
+        try {
+          const stream = createInstrumentedAIProvider(
+            baseProvider,
+            collector,
+            callRole,
+          ).streamChat!(request);
+          for await (const event of stream) {
+            if (event.type === "completed") {
+              const toolNames = (event.response.toolCalls ?? [])
+                .map((call) => call.name);
+              trajectory.push({
+                t: callStartedAt - cellStartedAt,
+                kind: "model",
+                phase: callRole,
+                tools: toolNames,
+                finalChars: toolNames.length
+                  ? undefined
+                  : event.response.content.length,
+                finalShape: toolNames.length
+                  ? undefined
+                  : describeC1FinalTextShape(event.response.content),
+                ms: Date.now() - callStartedAt,
+              });
+            }
+            yield event;
+          }
+        } catch (error) {
+          providerErrors.push({
+            phase: callRole,
+            message: String((error as Error)?.message ?? error).slice(0, 200),
+          });
+          trajectory.push({
+            t: callStartedAt - cellStartedAt,
+            kind: "model",
+            phase: callRole,
+            tools: [],
+            ms: Date.now() - callStartedAt,
+            failed: isAIProviderError(error) ? error.category : "unknown",
+          });
+          throw error;
+        }
+      }
+      : undefined,
   });
   const runId = [
     "c1-full",
