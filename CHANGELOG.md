@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.16 - 2026-11-05
+
+- Chat: answers stream as they are generated on OpenAI-compatible, NVIDIA and Ollama providers. Agent turns do not stream.
+- Context: Chat and Shadow keep attachments, NavBrain references and the RepoMap literal unless they exceed 40% of the model window.
+- Agent: a change set of four or more files, some not named by the request, is rejected once and checked against the request.
+- Agent: `diagnostics.runReport` gives the model a Markdown report of real runs, split into internal Nav problems and development flow problems.
+- Diagnostics: every real run is logged to `diagnostics/agent-runs.jsonl`, and `Nav: Show Run Report` opens the summary.
+- Benchmark: cached tokens per call, default-off stable prompt prefix, and cleanup of benchmark NavBrain folders from the real profile.
+
 ## 0.1.15 - 2026-11-05
 
 - Context: agent turns keep the RepoMap and ProjectMemory literal and condense history only; Chat and Shadow keep the condense policy.
