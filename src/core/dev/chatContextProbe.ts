@@ -6,6 +6,7 @@ import { ContextCondenser } from "../context/contextCondenser";
 import { ContextCondenserAttemptRecord } from "../context/contextCondenserLog";
 import { buildRepositoryReferenceBlock } from "../context/contextSources";
 import {
+  clipRepositoryReferences,
   composeConversationModelContext,
   getCondenserRepositoryReferences,
   getRepositoryContextPolicy,
@@ -81,7 +82,7 @@ export async function runChatContextProbe(
   for (const target of targets) {
     for (let repetition = 1; repetition <= repetitions; repetition += 1) {
       for (const probeCase of CASES) {
-        for (const arm of ["old-always-condense", "new-size-policy"] as const) {
+        for (const arm of ["old-always-condense", "new-literal"] as const) {
           cells.push(await runCell(
             secretStorage,
             target,
@@ -111,7 +112,7 @@ async function runCell(
   secretStorage: SecretStorage,
   target: ChatContextProbeTarget,
   probeCase: ProbeCase,
-  arm: "old-always-condense" | "new-size-policy",
+  arm: "old-always-condense" | "new-literal",
   repetition: number,
   repoMap: string | undefined,
   signal: AbortSignal,
@@ -122,27 +123,27 @@ async function runCell(
       toAttachment(probeCase.attachment),
     ])
     : undefined;
-  const repositoryReferences = buildRepositoryReferenceBlock([
-    {
-      id: "repoMap",
-      provenanceId: "ctx.repoMap.v1",
-      label: "RepoMap",
-      content: repoMap,
-    },
+  const contextWindow = resolveModelContextWindow(target.profile).contextWindow;
+  const allReferences = buildRepositoryReferenceBlock([
     {
       id: "attachments",
       provenanceId: "ctx.attachments.v1",
       label: "Workspace Attachments",
       content: attachmentContext,
     },
+    {
+      id: "repoMap",
+      provenanceId: "ctx.repoMap.v1",
+      label: "RepoMap",
+      content: repoMap,
+    },
   ]);
-  const contextWindow = resolveModelContextWindow(target.profile).contextWindow;
   const policy: RepositoryContextPolicy = arm === "old-always-condense"
     ? "condense"
-    : getRepositoryContextPolicy("chat", {
-      referenceChars: repositoryReferences?.length ?? 0,
-      contextWindow,
-    });
+    : getRepositoryContextPolicy("chat");
+  const repositoryReferences = arm === "old-always-condense"
+    ? allReferences
+    : clipRepositoryReferences(allReferences, contextWindow);
   const records: ContextCondenserAttemptRecord[] = [];
   const condenser = new ContextCondenser(
     secretStorage,

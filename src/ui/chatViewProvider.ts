@@ -41,6 +41,7 @@ import { buildNavRunRecord, NavRunLog } from "../core/agent/navRunLog";
 import {
   composeConversationModelContext,
   getCondenserRepositoryReferences,
+  clipRepositoryReferences,
   getRepositoryContextPolicy,
 } from "../core/context/conversationModelContext";
 import {
@@ -718,12 +719,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       });
       navBrainRequested = contextBundle.navBrainRequested;
       const repositoryReferenceSources = contextBundle.sources;
-      const repositoryReferences = contextBundle.repositoryReferences;
+      const repositoryReferences = workflow === "agent"
+        ? contextBundle.repositoryReferences
+        : clipRepositoryReferences(
+          contextBundle.repositoryReferences,
+          resolveModelContextWindow(route.profile).contextWindow,
+        );
       await startActivity("context", "Preparando o contexto da conversa…");
-      const repositoryPolicy = getRepositoryContextPolicy(workflow, {
-        referenceChars: repositoryReferences?.length ?? 0,
-        contextWindow: resolveModelContextWindow(route.profile).contextWindow,
-      });
+      const repositoryPolicy = getRepositoryContextPolicy(workflow);
       const contextPreparation = await performanceTrace.measure(
         "context",
         () => this.prepareContext(

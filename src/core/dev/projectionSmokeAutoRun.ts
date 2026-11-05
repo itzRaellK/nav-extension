@@ -3618,6 +3618,7 @@ async function resolveProfile(
     throw new Error("Requested live-test model is not configured and enabled.");
   }
   if (
+    provider !== "ollama" &&
     !getAgentE2EEnvApiKey(profile) &&
     !(await resolveProviderApiKey(secretStorage, provider, profile.apiKeySecretKey))
   ) {

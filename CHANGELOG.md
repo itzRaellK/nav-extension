@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.17 - 2026-11-05
+
+- Agent: turns stream on OpenAI-compatible and NVIDIA providers and show live progress. Answers appear only after the guards accept them.
+- Context: Chat and Shadow never replace references with the condensed summary. References that do not fit are clipped, attachments first, and the model is told what is missing.
+- Benchmark: chat context probe on a clone of this repository, and streaming through the call-counting wrapper.
+
 ## 0.1.16 - 2026-11-05
 
 - Chat: answers stream as they are generated on OpenAI-compatible, NVIDIA and Ollama providers. Agent turns do not stream.

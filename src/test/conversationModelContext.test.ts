@@ -3,6 +3,7 @@ import * as assert from "assert";
 import {
   composeConversationModelContext,
   getCondenserRepositoryReferences,
+  clipRepositoryReferences,
   getRepositoryContextPolicy,
 } from "../core/context/conversationModelContext";
 import { TranslatedContext } from "../core/context/contextTypes";
@@ -28,8 +29,8 @@ const translated: TranslatedContext = {
 suite("Conversation model context", () => {
   test("passes repository references through on agent turns only", () => {
     assert.strictEqual(getRepositoryContextPolicy("agent"), "passthrough");
-    assert.strictEqual(getRepositoryContextPolicy("chat"), "condense");
-    assert.strictEqual(getRepositoryContextPolicy("shadow"), "condense");
+    assert.strictEqual(getRepositoryContextPolicy("chat"), "passthrough");
+    assert.strictEqual(getRepositoryContextPolicy("shadow"), "passthrough");
   });
 
   test("keeps repository references away from the condenser under passthrough", () => {
@@ -83,13 +84,13 @@ suite("Conversation model context", () => {
     );
   });
 
-  test("Chat and Shadow condense only references too large for the window", () => {
-    const fits = { referenceChars: 4_000, contextWindow: 8_192 };
-    const tooLarge = { referenceChars: 60_000, contextWindow: 8_192 };
+  test("clips references that do not fit and says what is missing", () => {
+    assert.strictEqual(clipRepositoryReferences("short", 8_192), "short");
+    assert.strictEqual(clipRepositoryReferences(undefined, 8_192), undefined);
 
-    assert.strictEqual(getRepositoryContextPolicy("chat", fits), "passthrough");
-    assert.strictEqual(getRepositoryContextPolicy("shadow", fits), "passthrough");
-    assert.strictEqual(getRepositoryContextPolicy("chat", tooLarge), "condense");
-    assert.strictEqual(getRepositoryContextPolicy("agent", tooLarge), "passthrough");
+    const clipped = clipRepositoryReferences("x".repeat(6_000), 4_096) ?? "";
+
+    assert.ok(clipped.startsWith("x".repeat(4_915)));
+    assert.match(clipped, /1085 characters omitted/);
   });
 });

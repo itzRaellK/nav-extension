@@ -115,17 +115,18 @@ export class ContextOrchestrator {
     throwIfCanceled(request.signal);
 
     const sources: ContextReferenceSource[] = [
-      {
-        id: "repoMap",
-        provenanceId: "ctx.repoMap.v1",
-        label: "RepoMap",
-        content: repoMapContext,
-      },
+      // What the user attached comes first, so a clipped context keeps it.
       {
         id: "attachments",
         provenanceId: "ctx.attachments.v1",
         label: "Workspace Attachments",
         content: attachmentContext,
+      },
+      {
+        id: "repoMap",
+        provenanceId: "ctx.repoMap.v1",
+        label: "RepoMap",
+        content: repoMapContext,
       },
       {
         id: "navBrain",

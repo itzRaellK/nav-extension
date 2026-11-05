@@ -17,6 +17,7 @@ const targets = stringOption(
 );
 const repetitions = integerOption("--repetitions", 2);
 const timeoutMs = integerOption("--timeout-ms", 3_600_000);
+const smokeEvent = "chat-context-probe";
 const runId = `chat-context-probe-${timestamp()}`;
 const workspace = path.join(artifactRoot, runId, "workspace");
 const configPath = path.join(workspace, configFileName);
@@ -197,14 +198,6 @@ function launchCode(launcher) {
         NAV_CONTINUATION_PROJECTION_SMOKE_RUN_ID: runId,
         NAV_CONTINUATION_PROJECTION_SMOKE_CONFIG_PATH: configPath,
         NAV_CONTINUATION_PROJECTION_SMOKE_REPORT_PATH: reportPath,
-        NAV_CONTINUATION_PROJECTION_SMOKE_TARGETS: targets,
-        NAV_CONTINUATION_PROJECTION_SMOKE_MAX_PROVIDER_CALLS:
-          String(maxProviderCalls),
-        NAV_CONTINUATION_PROJECTION_SMOKE_TIMEOUT_MS: String(timeoutMs),
-        NAV_CONTINUATION_PROJECTION_SMOKE_MAX_OUTPUT_TOKENS:
-          String(maxOutputTokens),
-        NAV_CONTINUATION_PROJECTION_SMOKE_ALLOW_UNAVAILABLE_PROFILE:
-          allowUnavailableProfile ? "1" : "0",
       },
     },
   );
