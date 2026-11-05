@@ -2,8 +2,10 @@ import * as assert from "assert";
 
 import {
   asksForPermission,
+  ERR_SCOPE_REVIEW,
   ERR_UNREQUESTED_TEST_MUTATION,
   getPrematureStopGuidance,
+  getScopeReviewObservation,
   getUnrequestedTestMutationObservation,
   goalRequestsTestChanges,
   isExplicitMutationGoal,
@@ -550,5 +552,48 @@ suite("Agent action discipline", () => {
     );
     assert.strictEqual(result.steps[0].observation?.isError, true);
     assert.strictEqual(result.metrics?.unrequestedTestMutationBlocks, 1);
+  });
+
+  suite("scope review", () => {
+    const plan = (...paths: string[]) => ({
+      type: "tool" as const,
+      name: "workspace.planChanges",
+      input: {
+        operations: paths.map((path) => ({ kind: "edit", path })),
+      },
+    });
+    const files = ["src/a.ts", "src/b.ts", "src/c.ts", "src/report.ts"];
+
+    test("rejects a broad plan with unnamed files once", () => {
+      const rejection = getScopeReviewObservation(plan(...files), [], "Add euros");
+
+      assert.strictEqual(rejection?.metadata?.code, ERR_SCOPE_REVIEW);
+      assert.match(rejection?.content ?? "", /src\/report\.ts/);
+      assert.strictEqual(
+        getScopeReviewObservation(plan(...files), [
+          { observation: rejection } as never,
+        ], "Add euros"),
+        undefined,
+      );
+    });
+
+    test("accepts small plans, named files and test-only breadth", () => {
+      assert.strictEqual(
+        getScopeReviewObservation(plan("src/a.ts", "src/b.ts", "src/c.ts"), [], "Add euros"),
+        undefined,
+      );
+      assert.strictEqual(
+        getScopeReviewObservation(plan(...files), [], "Change a.ts, b.ts, c.ts and report.ts"),
+        undefined,
+      );
+      assert.strictEqual(
+        getScopeReviewObservation(
+          plan("src/a.ts", "tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts"),
+          [],
+          "Add euros",
+        ),
+        undefined,
+      );
+    });
   });
 });

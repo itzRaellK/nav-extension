@@ -6,6 +6,9 @@ import {
 } from "./agentTypes";
 
 export const ERR_UNREQUESTED_TEST_MUTATION = "ERR_UNREQUESTED_TEST_MUTATION";
+export const ERR_SCOPE_REVIEW = "ERR_SCOPE_REVIEW";
+
+const SCOPE_REVIEW_MIN_FILES = 4;
 
 const TEST_PATH_PATTERN = /(^|\/)(tests?|__tests__|specs?)\/|\.(test|spec)\.[^/]+$/i;
 const GOAL_REQUESTS_TEST_CHANGES_PATTERN = new RegExp(
@@ -171,7 +174,51 @@ export function getUnrequestedTestMutationObservation(
   };
 }
 
+/**
+ * The change-set guard only compares edits with the plan, so a file the agent
+ * wrongly planned passes it. A broad plan is rejected once per run and has to
+ * be justified against the request, which also catches files the request
+ * explicitly says to leave as they are.
+ */
+export function getScopeReviewObservation(
+  decision: Extract<AgentDecision, { type: "tool" }>,
+  steps: AgentStep[],
+  goal: string,
+): AgentToolResult | undefined {
+  if (decision.name !== "workspace.planChanges") {
+    return undefined;
+  }
+  const paths = getPlannedMutationPaths(decision.input)
+    .filter((path) => !isTestFilePath(path));
+  const normalizedGoal = goal.toLowerCase();
+  const unnamed = paths.filter((path) =>
+    !normalizedGoal.includes(path.split("/").pop()!.toLowerCase())
+  );
+  if (
+    paths.length < SCOPE_REVIEW_MIN_FILES ||
+    !unnamed.length ||
+    steps.some((step) => step.observation?.metadata?.code === ERR_SCOPE_REVIEW)
+  ) {
+    return undefined;
+  }
+
+  return {
+    content: [
+      `${ERR_SCOPE_REVIEW}: this change set touches ${paths.length} files, and the request does not name these: ${unnamed.join(", ")}.`,
+      "Reread the request and check each file against it. Keep a file only if the request requires its behavior to change.",
+      "Remove any file the request says must stay as it is, and any file that only uses the same code or looks related.",
+      "Resubmit workspace.planChanges with the files that remain; the next change set is accepted.",
+    ].join(" "),
+    isError: true,
+    metadata: { code: ERR_SCOPE_REVIEW, paths },
+  };
+}
+
 function getPlannedTestMutationPaths(input: unknown): string[] {
+  return getPlannedMutationPaths(input).filter(isTestFilePath);
+}
+
+function getPlannedMutationPaths(input: unknown): string[] {
   const operations = (input as { operations?: unknown } | undefined)
     ?.operations;
   if (!Array.isArray(operations)) {
@@ -189,7 +236,7 @@ function getPlannedTestMutationPaths(input: unknown): string[] {
     }
     for (const key of ["path", "from", "to"]) {
       const value = record[key];
-      if (typeof value === "string" && isTestFilePath(value)) {
+      if (typeof value === "string") {
         paths.add(value.replace(/\\/g, "/"));
       }
     }

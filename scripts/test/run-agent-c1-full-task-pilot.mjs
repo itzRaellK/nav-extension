@@ -33,6 +33,18 @@ const REQUEST_OPTION_ARM_PRESETS = {
     { id: "arm-a-strict-verification", verificationBudgetPolicy: "strict" },
     { id: "arm-b-post-edit-verification", verificationBudgetPolicy: "post_edit" },
   ],
+  "scope-review": [
+    {
+      id: "arm-a-no-scope-review",
+      contextPolicy: "passthrough",
+      enableScopeReview: false,
+    },
+    {
+      id: "arm-b-scope-review",
+      contextPolicy: "passthrough",
+      enableScopeReview: true,
+    },
+  ],
   "prompt-cache": [
     { id: "arm-a-current-prefix", contextPolicy: "passthrough" },
     {

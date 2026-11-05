@@ -118,6 +118,7 @@ export interface AgentConversationRunRequest {
   enableStalledChangeSetGuidance?: boolean;
   verificationBudgetPolicy?: "strict" | "post_edit";
   enableTextPatchGuidance?: boolean;
+  enableScopeReview?: boolean;
   enableContinuationContextProjection?: boolean;
   enableContinuationDecisionLifecycleProjection?: boolean;
   continuationProjectionEconomicPolicy?:
@@ -245,6 +246,7 @@ export class AgentConversationRunner {
                 effectiveRequest.verificationBudgetPolicy,
               enableTextPatchGuidance:
                 effectiveRequest.enableTextPatchGuidance,
+              enableScopeReview: effectiveRequest.enableScopeReview,
               prematureStopTrigger: effectiveRequest.prematureStopTrigger ??
                 DEFAULT_PREMATURE_STOP_TRIGGER,
               maxSteps: runtimeStepBudget,
@@ -541,6 +543,7 @@ export class AgentConversationRunner {
             enableStalledChangeSetGuidance: request.enableStalledChangeSetGuidance,
             verificationBudgetPolicy: request.verificationBudgetPolicy,
             enableTextPatchGuidance: request.enableTextPatchGuidance,
+            enableScopeReview: request.enableScopeReview,
             prematureStopTrigger: request.prematureStopTrigger ??
               DEFAULT_PREMATURE_STOP_TRIGGER,
             maxSteps: correctionStepBudget,

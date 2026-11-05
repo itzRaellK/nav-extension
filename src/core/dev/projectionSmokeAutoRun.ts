@@ -110,6 +110,7 @@ interface ProjectionSmokeConfig {
     verificationBudgetPolicy?: "strict" | "post_edit";
     enableTextPatchGuidance?: boolean;
     stablePromptPrefix?: boolean;
+    enableScopeReview?: boolean;
     contextWindow?: number;
     /**
      * Prepare the agent's context the way the chat does (RepoMap, context
@@ -1260,6 +1261,7 @@ async function runC1FullTaskPilot(
         verificationBudgetPolicy: arm.verificationBudgetPolicy ?? "default",
         enableTextPatchGuidance: arm.enableTextPatchGuidance ?? "default",
         stablePromptPrefix: arm.stablePromptPrefix ?? "default",
+        enableScopeReview: arm.enableScopeReview ?? "default",
         contextWindow: arm.contextWindow ?? "resolved",
         contextPolicy: arm.contextPolicy ?? "none",
       })),
@@ -1360,6 +1362,7 @@ async function runC1FullTaskPilot(
             verificationBudgetPolicy: optionArm?.verificationBudgetPolicy,
             enableTextPatchGuidance: optionArm?.enableTextPatchGuidance,
             stablePromptPrefix: optionArm?.stablePromptPrefix,
+            enableScopeReview: optionArm?.enableScopeReview,
             contextPolicy: optionArm?.contextPolicy,
             networkOutage: config.networkOutage,
             repetition,
@@ -1501,6 +1504,7 @@ async function runC1FullTaskCell(
     verificationBudgetPolicy?: "strict" | "post_edit";
     enableTextPatchGuidance?: boolean;
     stablePromptPrefix?: boolean;
+    enableScopeReview?: boolean;
     contextPolicy?: RepositoryContextPolicy;
     networkOutage?: { everyDecisionCalls: number; outageMs: number };
     repetition: number;
@@ -1659,6 +1663,7 @@ async function runC1FullTaskCell(
       enableStalledChangeSetGuidance: options.enableStalledChangeSetGuidance,
       verificationBudgetPolicy: options.verificationBudgetPolicy,
       enableTextPatchGuidance: options.enableTextPatchGuidance,
+      enableScopeReview: options.enableScopeReview,
       onContinuationProjectionDecision: async () => {
         continuations += 1;
       },

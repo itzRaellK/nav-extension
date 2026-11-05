@@ -3,8 +3,10 @@ import {
   type AIProviderError,
 } from "../../providers/aiProvider";
 import {
+  ERR_SCOPE_REVIEW,
   ERR_UNREQUESTED_TEST_MUTATION,
   getPrematureStopGuidance,
+  getScopeReviewObservation,
   getUnrequestedTestMutationObservation,
   withTextPatchCorrection,
 } from "./agentActionDiscipline";
@@ -331,6 +333,13 @@ export class AgentRuntime {
             steps,
             request.userGoal ?? request.goal,
           )
+          : undefined) ?? (actionDiscipline &&
+            request.enableScopeReview === true
+          ? getScopeReviewObservation(
+            decision,
+            steps,
+            request.userGoal ?? request.goal,
+          )
           : undefined);
         if (
           knownMissingFileObservation?.metadata?.code ===
@@ -364,6 +373,8 @@ export class AgentRuntime {
             label: knownMissingFileObservation.metadata?.code ===
                 ERR_UNREQUESTED_TEST_MUTATION
               ? "Preservando testes que o pedido não mencionou"
+              : knownMissingFileObservation.metadata?.code === ERR_SCOPE_REVIEW
+              ? "Revisando o escopo do plano contra o pedido"
               : `Evitando caminho inexistente em ${decision.name}`,
             detail: this.getObservationDetail(knownMissingFileObservation.content),
             startedAt,

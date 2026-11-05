@@ -307,6 +307,7 @@ export interface AgentRunRequest {
    * rejected final answer carries one, says so explicitly; on by default.
    */
   enableTextPatchGuidance?: boolean;
+  enableScopeReview?: boolean;
   onActivity?(activity: AgentActivity): void | Promise<void>;
   requestApproval?(
     request: AgentApprovalRequest,
