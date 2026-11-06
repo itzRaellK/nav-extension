@@ -2,8 +2,17 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { AIMessage } from "../../providers/aiProvider";
-import { ContextCondenser, formatTranslatedContext } from "../context/contextCondenser";
+import {
+  buildContextCondenserProfile,
+  ContextCondenser,
+  formatTranslatedContext,
+} from "../context/contextCondenser";
 import { ContextCondenserAttemptRecord } from "../context/contextCondenserLog";
+import {
+  buildContextCondenserMessages,
+  parseTranslatedContext,
+  selectRecentMessages,
+} from "../context/contextCondenserText";
 import { SecretStorage } from "../secretStorage";
 import { ChatContextProbeTarget } from "./chatContextProbe";
 
@@ -12,6 +21,9 @@ type LongHistoryArm = "literal" | "gemma-summary" | "clip-replies";
 const ARMS: LongHistoryArm[] = ["literal", "gemma-summary", "clip-replies"];
 const HISTORY_CHARS = [8_000, 25_000, 100_000, 190_000];
 const CLIPPED_REPLY_CHARS = 500;
+const MAX_INPUT_CHARS = 200_000;
+// Reasoning models spend this budget before any visible output.
+const SUMMARY_OUTPUT_TOKENS = 16_384;
 
 /** Each fact is stated once, by the user, in the old part of the conversation. */
 const FACTS: Array<{ question: string; value: string; statement: string }> = [
@@ -29,12 +41,20 @@ const FACTS: Array<{ question: string; value: string; statement: string }> = [
   { question: "cutover date", value: "2027-03-19", statement: "A data de corte combinada é 2027-03-19." },
 ];
 
+/** Said by the assistant at the end of a long reply, where clipping cuts. */
+const REPLY_FACTS: typeof FACTS = [
+  { question: "root cause of the duplicate invoices", value: "idempotency_key", statement: "Achado: a causa das faturas duplicadas é a coluna idempotency_key sem índice único." },
+  { question: "command that reproduces the failure", value: "npm run replay:ledger", statement: "Achado: a falha se reproduz com npm run replay:ledger." },
+  { question: "file where the retry bug lives", value: "src/billing/retryQueue.ts", statement: "Achado: o erro de retentativa está em src/billing/retryQueue.ts." },
+  { question: "measured p95 latency in ms", value: "1284", statement: "Achado: medi p95 de 1284 ms no ambiente de homologação." },
+];
+
 const BASE_PROMPT =
   "You are Nav, an AI programming assistant inside VS Code. Answer from the conversation; if a value is not there, reply unknown for it.";
 
 const QUESTION = [
   "Give the exact value of each item, one per line. Reply unknown when the conversation does not state it.",
-  ...FACTS.map((fact, index) => `${index + 1}. ${fact.question}`),
+  ...[...FACTS, ...REPLY_FACTS].map((fact, index) => `${index + 1}. ${fact.question}`),
 ].join("\n");
 
 /**
@@ -145,9 +165,8 @@ async function runCell(
 
     return {
       ...report,
-      factsCorrect: FACTS.filter((fact) =>
-        answer.includes(fact.value.toLowerCase())
-      ).length,
+      factsCorrect: countFacts(FACTS, answer),
+      replyFactsCorrect: countFacts(REPLY_FACTS, answer),
       answerChars: response.content.length,
       inputTokens: response.usage?.inputTokens,
       inferenceMs: Date.now() - inferenceStartedAt,
@@ -161,6 +180,148 @@ async function runCell(
       totalMs: Date.now() - startedAt,
     };
   }
+}
+
+/**
+ * Each listed model condenses with the production prompt and validator, and
+ * the first model answers every arm, so a difference comes from the summary.
+ */
+export async function runCloudCondenserProbe(
+  targets: ChatContextProbeTarget[],
+  repetitions: number,
+  checkedAt: string,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const code = readRepositoryCode();
+  const answerer = targets[0];
+  const cells: Array<Record<string, unknown>> = [];
+
+  for (const historyChars of HISTORY_CHARS) {
+    for (let repetition = 1; repetition <= repetitions; repetition += 1) {
+      const history = buildHistory(historyChars, code, repetition);
+      const shared = { historyChars, repetition };
+      cells.push({
+        ...shared,
+        arm: "literal",
+        ...await ask(answerer, BASE_PROMPT, history, signal),
+      });
+      cells.push({
+        ...shared,
+        arm: "clip-replies",
+        ...await ask(answerer, BASE_PROMPT, clipReplies(history), signal),
+      });
+      for (const condenser of targets) {
+        const summary = await summarize(condenser, history, signal);
+        cells.push({
+          ...shared,
+          arm: `summary:${condenser.model}`,
+          ...summary.report,
+          ...await ask(
+            answerer,
+            summary.context
+              ? `${BASE_PROMPT}\n\n${summary.context}`
+              : BASE_PROMPT,
+            summary.context ? selectRecentMessages(history, 6) : history,
+            signal,
+          ),
+        });
+      }
+    }
+  }
+
+  return {
+    event: "chat-context-probe",
+    probe: "cloud-condenser",
+    status: "passed",
+    checkedAt,
+    repetitions,
+    userFacts: FACTS.length,
+    replyFacts: REPLY_FACTS.length,
+    answerer: answerer.model,
+    cells,
+  };
+}
+
+async function summarize(
+  target: ChatContextProbeTarget,
+  history: AIMessage[],
+  signal: AbortSignal,
+): Promise<{ context?: string; report: Record<string, unknown> }> {
+  const startedAt = Date.now();
+  const profile = buildContextCondenserProfile(target.profile, {
+    enabled: true,
+    recentMessageCount: 6,
+    maxInputChars: MAX_INPUT_CHARS,
+    maxOutputTokens: SUMMARY_OUTPUT_TOKENS,
+    temperature: 0.2,
+    keepAlive: "0",
+  });
+  let raw: string | undefined;
+  try {
+    const provider = await target.createProvider(profile);
+    const response = await provider.chat({
+      messages: buildContextCondenserMessages(history, undefined, undefined, MAX_INPUT_CHARS),
+      signal,
+    });
+    raw = response.content;
+    const context = formatTranslatedContext(parseTranslatedContext(raw));
+    return {
+      context,
+      report: {
+        summaryOutcome: "condensed",
+        summaryMs: Date.now() - startedAt,
+        summaryChars: context.length,
+        summaryInputTokens: response.usage?.inputTokens,
+        summaryOutputTokens: response.usage?.outputTokens,
+      },
+    };
+  } catch (error) {
+    return {
+      report: {
+        summaryOutcome: "failed",
+        summaryMs: Date.now() - startedAt,
+        summaryError: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+        summaryStart: raw?.slice(0, 300),
+      },
+    };
+  }
+}
+
+async function ask(
+  target: ChatContextProbeTarget,
+  system: string,
+  conversation: AIMessage[],
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const startedAt = Date.now();
+  try {
+    const provider = await target.createProvider();
+    const response = await provider.chat({
+      messages: [
+        { role: "system", content: system },
+        ...conversation,
+        { role: "user", content: QUESTION },
+      ],
+      signal,
+    });
+    const answer = response.content.toLowerCase();
+    return {
+      factsCorrect: countFacts(FACTS, answer),
+      replyFactsCorrect: countFacts(REPLY_FACTS, answer),
+      inputTokens: response.usage?.inputTokens,
+      inferenceMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    return {
+      factsCorrect: 0,
+      replyFactsCorrect: 0,
+      error: error instanceof Error ? error.message.slice(0, 300) : "unknown",
+    };
+  }
+}
+
+function countFacts(facts: typeof FACTS, answer: string): number {
+  return facts.filter((fact) => answer.includes(fact.value.toLowerCase())).length;
 }
 
 function clipReplies(messages: AIMessage[]): AIMessage[] {
@@ -192,10 +353,13 @@ function buildHistory(
       nextFact += 1;
     }
     const start = (pair * replyChars + repetition * 7_919) % (code.length - replyChars);
+    const replyFact = REPLY_FACTS.find((_, index) =>
+      Math.floor((pairs * (index + 1)) / (REPLY_FACTS.length + 1)) === pair
+    );
     messages.push({ role: "user", content: request });
     messages.push({
       role: "assistant",
-      content: `Trecho analisado:\n\`\`\`ts\n${code.slice(start, start + replyChars)}\n\`\`\`\nNenhuma mudança necessária.`,
+      content: `Trecho analisado:\n\`\`\`ts\n${code.slice(start, start + replyChars)}\n\`\`\`\nNenhuma mudança necessária.${replyFact ? ` ${replyFact.statement}` : ""}`,
     });
   }
   for (let turn = 1; turn <= 3; turn += 1) {

@@ -5,6 +5,10 @@ import { renderSettingsHub } from "./components/settingsHub";
 import { renderChatInputScript } from "./scripts/chatInputScript";
 import { formatDurationMs } from "./scripts/activityTiming";
 import { SecretStorage } from "../core/secretStorage";
+import {
+  ConversationInfo,
+  ConversationStore,
+} from "../core/conversations/conversationStore";
 import { AIMessage, isAIProviderError } from "../providers/aiProvider";
 import {
   AgentRoleRoutes,
@@ -234,6 +238,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   >();
   private translatedContext?: TranslatedContext;
   private translatedContextMessageCount = 0;
+  /** Settles to the open conversation; unset until its first message. */
+  private conversationId?: Promise<string>;
+  private conversationRestored = false;
   private backgroundContextTimer?: NodeJS.Timeout;
   private backgroundContextAbortController?: AbortController;
   private activePanel: "chat" | "settings" = "chat";
@@ -248,6 +255,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly globalStorageUri: vscode.Uri,
     private readonly shadowDocuments: ShadowDocumentProvider,
     private readonly runLog: NavRunLog,
+    private readonly conversations: ConversationStore,
   ) {
     const condenserLog = new ContextCondenserLog(
       vscode.Uri.joinPath(
@@ -298,6 +306,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.stopResponse();
     this.chatSessionId += 1;
     this.messages.length = 0;
+    this.conversationId = undefined;
+    this.conversationRestored = true;
     this.translatedContext = undefined;
     this.translatedContextMessageCount = 0;
     this.isThinking = false;
@@ -317,6 +327,72 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       type: "setBusy",
       isBusy: false,
     });
+  }
+
+  listConversations(): Promise<ConversationInfo[]> {
+    return this.conversations.list();
+  }
+
+  async openConversation(id: string): Promise<void> {
+    this.startNewChat();
+    await this.loadConversation(id);
+    await this.postToWebview({
+      type: "replaceMessages",
+      messages: this.messages,
+    });
+  }
+
+  renameConversation(id: string, title: string): Promise<void> {
+    return this.conversations.rename(id, title);
+  }
+
+  async deleteConversation(id: string): Promise<void> {
+    const isOpen = await this.conversationId?.catch(() => undefined) === id;
+    await this.conversations.delete(id);
+    if (isOpen) {
+      this.startNewChat();
+    }
+  }
+
+  private async restoreLatestConversation(): Promise<void> {
+    if (this.conversationRestored) {
+      return;
+    }
+    this.conversationRestored = true;
+    const [latest] = await this.conversations.list();
+    if (latest) {
+      await this.loadConversation(latest.id);
+    }
+  }
+
+  private async loadConversation(id: string): Promise<void> {
+    const sessionId = this.chatSessionId;
+    const { messages } = await this.conversations.read(id);
+    // A message sent while reading belongs to a new conversation.
+    if (sessionId !== this.chatSessionId || this.messages.length) {
+      return;
+    }
+    this.messages.push(...messages.map(({ role, content, attachments }) => ({
+      role,
+      content,
+      attachments,
+    })));
+    this.conversationId = Promise.resolve(id);
+  }
+
+  /** A failed write must not cost the user the reply on screen. */
+  private persistMessage(message: ChatMessage, model?: string): void {
+    const opening = this.conversationId ??= this.conversations
+      .create(message.content)
+      .then((info) => info.id);
+    void opening
+      .then((id) => this.conversations.append(id, { ...message, model }))
+      .catch((error: unknown) => {
+        if (this.conversationId === opening) {
+          this.conversationId = undefined;
+        }
+        console.warn("Nav could not save the conversation.", error);
+      });
   }
 
   stopResponse(): void {
@@ -411,6 +487,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private async handleWebviewMessage(message: ChatWebviewMessage) {
     if (message.type === "ready") {
+      await this.restoreLatestConversation().catch((error: unknown) => {
+        console.warn("Nav could not restore the conversation.", error);
+      });
       await this.postToWebview({
         type: "replaceMessages",
         messages: this.messages,
@@ -521,6 +600,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     };
 
     this.messages.push(userMessage);
+    this.persistMessage(userMessage);
 
     await this.postToWebview({
       type: "appendMessage",
@@ -1026,6 +1106,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       };
 
       this.messages.push(assistantMessage);
+      this.persistMessage(assistantMessage, selectedProfile?.id);
 
       await this.postToWebview({
         type: "appendMessage",

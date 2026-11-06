@@ -15,6 +15,7 @@ import {
   registerRunReportCommand,
 } from "./commands/runReportCommand";
 import { NavRunLog } from "./core/agent/navRunLog";
+import { ConversationStore } from "./core/conversations/conversationStore";
 import { registerNavBrainLifecycle } from "./core/navBrain/navBrainLifecycle";
 import { NavBrainStore } from "./core/navBrain/navBrainStore";
 import { ModelProfile } from "./core/modelRegistry";
@@ -52,6 +53,12 @@ export function activate(context: vscode.ExtensionContext): NavExtensionApi {
     context.globalStorageUri,
     shadowDocumentProvider,
     runLog,
+    new ConversationStore(
+      vscode.Uri.joinPath(
+        context.storageUri ?? context.globalStorageUri,
+        "conversations",
+      ).fsPath,
+    ),
   );
   const settingsPanel = new SettingsPanel(
     context.extensionUri,
@@ -72,7 +79,7 @@ export function activate(context: vscode.ExtensionContext): NavExtensionApi {
       settingsPanel.open(),
     ),
   );
-  registerChatHistoryCommand(context);
+  registerChatHistoryCommand(context, chatViewProvider);
 
   registerSetNvidiaApiKeyCommand(context, secretStorage);
   registerTestNvidiaCommand(context, secretStorage);

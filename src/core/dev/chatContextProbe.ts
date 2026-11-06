@@ -25,7 +25,7 @@ export interface ChatContextProbeTarget {
   provider: string;
   model: string;
   profile: ModelProfile;
-  createProvider(): Promise<AIProvider>;
+  createProvider(profile?: ModelProfile): Promise<AIProvider>;
 }
 
 interface ProbeCase {
