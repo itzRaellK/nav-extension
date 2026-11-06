@@ -26,6 +26,11 @@ export interface ContextCondenserInput {
   repositoryReferences?: string;
   previousContext?: TranslatedContext;
   previousContextMessageCount?: number;
+  /**
+   * The window of the model that answers. With it, the history condenses by
+   * size; without it, by message count.
+   */
+  contextWindow?: number;
   signal?: AbortSignal;
 }
 

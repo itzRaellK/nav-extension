@@ -8,11 +8,13 @@ import {
   formatTranslatedContext,
 } from "../context/contextCondenser";
 import { ContextCondenserAttemptRecord } from "../context/contextCondenserLog";
+import { TranslatedContext } from "../context/contextTypes";
 import {
   buildContextCondenserMessages,
   parseTranslatedContext,
   selectRecentMessages,
 } from "../context/contextCondenserText";
+import { resolveModelContextWindow } from "../modelContextWindow";
 import { SecretStorage } from "../secretStorage";
 import { ChatContextProbeTarget } from "./chatContextProbe";
 
@@ -22,6 +24,8 @@ const ARMS: LongHistoryArm[] = ["literal", "gemma-summary", "clip-replies"];
 const HISTORY_CHARS = [8_000, 25_000, 100_000, 190_000];
 const CLIPPED_REPLY_CHARS = 500;
 const MAX_INPUT_CHARS = 200_000;
+const ROLLING_HISTORY_CHARS = 700_000;
+const ROLLING_TURNS = 12;
 // Reasoning models spend this budget before any visible output.
 const SUMMARY_OUTPUT_TOKENS = 16_384;
 
@@ -242,6 +246,88 @@ export async function runCloudCondenserProbe(
   };
 }
 
+/**
+ * A long conversation condensed several times by the configured condenser:
+ * each summary carries the previous one, so a fact has to survive every round.
+ */
+export async function runRollingCondenserProbe(
+  secretStorage: SecretStorage,
+  targets: ChatContextProbeTarget[],
+  repetitions: number,
+  checkedAt: string,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const code = readRepositoryCode();
+  const answerer = targets[0];
+  const contextWindow = resolveModelContextWindow(answerer.profile).contextWindow;
+  const cells: Array<Record<string, unknown>> = [];
+
+  for (let repetition = 1; repetition <= repetitions; repetition += 1) {
+    const history = buildHistory(ROLLING_HISTORY_CHARS, code, repetition);
+    const records: ContextCondenserAttemptRecord[] = [];
+    const condenser = new ContextCondenser(
+      secretStorage,
+      (record) => records.push(record),
+    );
+    let previousContext: TranslatedContext | undefined;
+    let previousContextMessageCount = 0;
+    let recent = history;
+    let rounds = 0;
+    const batch = Math.ceil(history.length / ROLLING_TURNS);
+
+    for (let end = batch; ; end = Math.min(end + batch, history.length)) {
+      const preparation = await condenser.prepare({
+        messages: history.slice(0, end),
+        previousContext,
+        previousContextMessageCount,
+        contextWindow,
+        signal,
+      });
+      recent = preparation.recentMessages;
+      if (preparation.preparedContext) {
+        previousContext = preparation.preparedContext.translatedContext;
+        previousContextMessageCount = end;
+        rounds += 1;
+      }
+      if (end === history.length) {
+        break;
+      }
+    }
+
+    cells.push({
+      repetition,
+      rounds,
+      contextWindow,
+      attempts: records.map(({ outcome, inputChars, durationMs, reason }) => ({
+        outcome,
+        inputChars,
+        durationMs,
+        reason,
+      })),
+      ...await ask(
+        answerer,
+        previousContext
+          ? `${BASE_PROMPT}\n\n${formatTranslatedContext(previousContext)}`
+          : BASE_PROMPT,
+        recent,
+        signal,
+      ),
+    });
+  }
+
+  return {
+    event: "chat-context-probe",
+    probe: "rolling-condenser",
+    status: "passed",
+    checkedAt,
+    repetitions,
+    answerer: answerer.model,
+    userFacts: FACTS.length,
+    replyFacts: REPLY_FACTS.length,
+    cells,
+  };
+}
+
 async function summarize(
   target: ChatContextProbeTarget,
   history: AIMessage[],
@@ -308,6 +394,9 @@ async function ask(
     return {
       factsCorrect: countFacts(FACTS, answer),
       replyFactsCorrect: countFacts(REPLY_FACTS, answer),
+      missingFacts: [...FACTS, ...REPLY_FACTS]
+        .filter((fact) => !answer.includes(fact.value.toLowerCase()))
+        .map((fact) => fact.question),
       inputTokens: response.usage?.inputTokens,
       inferenceMs: Date.now() - startedAt,
     };

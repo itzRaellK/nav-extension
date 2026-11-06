@@ -8,6 +8,7 @@ import {
   buildContextCondenserMessages,
   parseTranslatedContext,
   selectRecentMessages,
+  selectUncoveredMessages,
 } from "./contextCondenserText";
 import {
   ContextPreparationResult,
@@ -22,7 +23,10 @@ import {
   getRepositoryReferenceProvenanceIds,
   validateTranslatedContextReferences,
 } from "./contextSources";
-import { resolveModelContextWindow } from "../modelContextWindow";
+import {
+  isLocalModelProfile,
+  resolveModelContextWindow,
+} from "../modelContextWindow";
 import { classifyContextCondenserFailure } from "./contextCondenserFailure";
 import { ContextCondenserAttemptSink } from "./contextCondenserLog";
 
@@ -35,6 +39,8 @@ const DEFAULT_OLLAMA_KEEP_ALIVE = "0";
  * 1.6 keeps a margin.
  */
 const CONDENSER_CHARS_PER_TOKEN = 1.6;
+/** Live DeepSeek runs measured about 3.3 on the same payload. */
+const CLOUD_CONDENSER_CHARS_PER_TOKEN = 3;
 /** The system prompt and message framing, in tokens. */
 const CONDENSER_PROMPT_OVERHEAD_TOKENS = 400;
 /** The payload floor that buildContextCondenserMessages applies. */
@@ -88,7 +94,11 @@ export class ContextCondenser {
       });
       return {
         recentMessages: input.previousContext
-          ? selectRecentMessages(input.messages, options.recentMessageCount)
+          ? selectUncoveredMessages(
+            input.messages,
+            input.previousContextMessageCount ?? 0,
+            options.recentMessageCount,
+          )
           : input.messages,
         strategy: "literal",
         reason: decision.reason,
@@ -120,6 +130,9 @@ export class ContextCondenser {
       contextWindow,
       condenserProfile.maxTokens ?? options.maxOutputTokens,
       options.maxInputChars,
+      isLocalModelProfile(condenserProfile)
+        ? CONDENSER_CHARS_PER_TOKEN
+        : CLOUD_CONDENSER_CHARS_PER_TOKEN,
     );
     const fingerprint = createContextCondenserFingerprint(
       input,
@@ -252,6 +265,7 @@ export function getContextCondenserInputBudget(
   contextWindow: number,
   maxOutputTokens: number,
   maxInputChars: number,
+  charsPerToken = CONDENSER_CHARS_PER_TOKEN,
 ): number {
   const inputTokens = contextWindow - maxOutputTokens -
     CONDENSER_PROMPT_OVERHEAD_TOKENS;
@@ -259,7 +273,7 @@ export function getContextCondenserInputBudget(
     maxInputChars,
     Math.max(
       MIN_CONDENSER_INPUT_CHARS,
-      Math.floor(inputTokens * CONDENSER_CHARS_PER_TOKEN),
+      Math.floor(inputTokens * charsPerToken),
     ),
   );
 }

@@ -18,6 +18,20 @@ export function selectRecentMessages(
   return messages.slice(-Math.max(1, count));
 }
 
+/**
+ * What a summary does not cover, and never less than the recent messages. A
+ * message between the two would reach the model in neither form.
+ */
+export function selectUncoveredMessages(
+  messages: AIMessage[],
+  coveredMessageCount: number,
+  recentMessageCount: number,
+): AIMessage[] {
+  const recentStart = messages.length - Math.max(1, recentMessageCount);
+
+  return messages.slice(Math.max(0, Math.min(coveredMessageCount, recentStart)));
+}
+
 export function buildContextCondenserMessages(
   messages: AIMessage[],
   repositoryReferences: string | undefined,
@@ -25,8 +39,13 @@ export function buildContextCondenserMessages(
   maxInputChars: number,
 ): AIMessage[] {
   const safeLimit = Math.max(4_000, maxInputChars);
-  const repositoryBudget = Math.min(10_000, Math.floor(safeLimit * 0.35));
-  const previousBudget = Math.min(8_000, Math.floor(safeLimit * 0.25));
+  // Space held for a source that is absent would drop the oldest messages.
+  const repositoryBudget = repositoryReferences
+    ? Math.min(10_000, Math.floor(safeLimit * 0.35))
+    : 0;
+  const previousBudget = previousContext
+    ? Math.min(8_000, Math.floor(safeLimit * 0.25))
+    : 0;
   const conversationBudget = Math.max(
     2_000,
     safeLimit - repositoryBudget - previousBudget,

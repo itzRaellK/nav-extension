@@ -79,6 +79,23 @@ suite("Context condenser text", () => {
     );
   });
 
+  test("does not reserve space for sources that are absent", () => {
+    const messages = Array.from({ length: 20 }, () => ({
+      role: "user" as const,
+      content: "x".repeat(1_000),
+    }));
+
+    const [, request] = buildContextCondenserMessages(
+      messages,
+      undefined,
+      undefined,
+      25_000,
+    );
+
+    const payload = JSON.parse(request.content) as { conversation: unknown[] };
+    assert.strictEqual(payload.conversation.length, 20);
+  });
+
   test("labels repository context sources and reports composition", () => {
     const sources = [
       {

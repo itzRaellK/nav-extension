@@ -1,5 +1,9 @@
 import * as assert from "assert";
-import { decideContextCondensation } from "../core/context/contextCondenserPolicy";
+import {
+  decideContextCondensation,
+  getHistoryCondensationThreshold,
+} from "../core/context/contextCondenserPolicy";
+import { selectUncoveredMessages } from "../core/context/contextCondenserText";
 import { TranslatedContext } from "../core/context/contextTypes";
 
 suite("Context condenser policy", () => {
@@ -130,5 +134,58 @@ suite("Context condenser policy", () => {
       shouldCondense: false,
       reason: "literal-history-sufficient",
     });
+  });
+
+  test("condenses by size when the answering model's window is known", () => {
+    const history = (chars: number) => Array.from({ length: 10 }, (_, index) => ({
+      role: index % 2 ? "assistant" as const : "user" as const,
+      content: "x".repeat(chars / 10),
+    }));
+
+    assert.strictEqual(getHistoryCondensationThreshold(64_000), 51_200);
+    assert.strictEqual(getHistoryCondensationThreshold(1_048_576), 60_000);
+    assert.strictEqual(
+      decideContextCondensation(
+        { messages: history(150_000), contextWindow: 64_000 },
+        6,
+      ).shouldCondense,
+      false,
+    );
+    assert.strictEqual(
+      decideContextCondensation(
+        { messages: history(160_000), contextWindow: 64_000 },
+        6,
+      ).reason,
+      "history-overflow",
+    );
+  });
+
+  test("counts only what the last summary does not cover", () => {
+    const messages = Array.from({ length: 10 }, () => ({
+      role: "user" as const,
+      content: "x".repeat(20_000),
+    }));
+
+    const decision = decideContextCondensation({
+      messages,
+      previousContext: {} as never,
+      previousContextMessageCount: 9,
+      contextWindow: 64_000,
+    }, 6);
+
+    assert.strictEqual(decision.shouldCondense, false);
+  });
+
+  test("keeps every message a summary does not cover", () => {
+    const messages = Array.from({ length: 20 }, (_, index) => ({
+      role: "user" as const,
+      content: String(index),
+    }));
+    const start = (covered: number) =>
+      selectUncoveredMessages(messages, covered, 6)[0].content;
+
+    assert.strictEqual(start(0), "0");
+    assert.strictEqual(start(8), "8");
+    assert.strictEqual(start(19), "14");
   });
 });

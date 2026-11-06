@@ -31,6 +31,7 @@ import { runChatContextProbe } from "./chatContextProbe";
 import {
   runCloudCondenserProbe,
   runLongHistoryProbe,
+  runRollingCondenserProbe,
 } from "./longHistoryProbe";
 import { createGitTools } from "../agent/tools/gitTools";
 import { createTestTools } from "../agent/tools/testTools";
@@ -104,7 +105,7 @@ interface ProjectionSmokeConfig {
     | "c1-fixed-task-diagnostic-pilot"
     | "c1-full-task-pilot";
   runId?: string;
-  probe?: "long-history" | "cloud-condenser";
+  probe?: "long-history" | "cloud-condenser" | "rolling-condenser";
   tasks?: string;
   cellTimeoutMs?: number;
   requestOptionArms?: Array<{
@@ -3726,6 +3727,15 @@ async function runChatContextProbeFromConfig(
       };
     }),
   );
+  if (config.probe === "rolling-condenser") {
+    return runRollingCondenserProbe(
+      secretStorage,
+      targets,
+      config.repetitions ?? 1,
+      checkedAt,
+      new AbortController().signal,
+    );
+  }
   if (config.probe === "cloud-condenser") {
     return runCloudCondenserProbe(
       targets,

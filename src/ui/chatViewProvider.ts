@@ -40,6 +40,8 @@ import {
   saveContextCondenserOptions,
 } from "../core/context/contextCondenser";
 import { ContextCondenserLog } from "../core/context/contextCondenserLog";
+import { decideContextCondensation } from "../core/context/contextCondenserPolicy";
+import { selectUncoveredMessages } from "../core/context/contextCondenserText";
 import { chatWithStream } from "../providers/chatWithStream";
 import { buildNavRunRecord, NavRunLog } from "../core/agent/navRunLog";
 import {
@@ -815,6 +817,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             repositoryReferences,
           ),
           abortController.signal,
+          { contextWindow: resolveModelContextWindow(route.profile).contextWindow },
         ),
       );
       const preparedContext = contextPreparation.preparedContext;
@@ -1204,9 +1207,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           isBusy: false,
         });
 
-        if (completedSuccessfully) {
+        if (completedSuccessfully && selectedProfile) {
           this.scheduleBackgroundContextRollup(
             sessionId,
+            resolveModelContextWindow(selectedProfile).contextWindow,
             agentObservationContext,
           );
         }
@@ -1700,7 +1704,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async prepareContext(
     repositoryReferences: string | undefined,
     signal: AbortSignal,
-    options: { ignoreRepositoryEvidence?: boolean } = {},
+    options: {
+      contextWindow?: number;
+      ignoreRepositoryEvidence?: boolean;
+    } = {},
   ): Promise<ContextPreparationResult> {
     try {
       const result = await this.contextCondenser.prepare({
@@ -1708,6 +1715,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         repositoryReferences,
         previousContext: this.translatedContext,
         previousContextMessageCount: this.translatedContextMessageCount,
+        contextWindow: options.contextWindow,
         signal,
       }, options);
 
@@ -1728,7 +1736,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const options = getContextCondenserOptions();
       return {
         recentMessages: this.translatedContext
-          ? this.messages.slice(-options.recentMessageCount)
+          ? selectUncoveredMessages(
+            this.messages,
+            this.translatedContextMessageCount,
+            options.recentMessageCount,
+          )
           : this.messages,
         strategy: "literal",
         reason: "fallback-error",
@@ -1739,6 +1751,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private scheduleBackgroundContextRollup(
     sessionId: number,
+    contextWindow: number,
     repositoryReferences?: string,
   ): void {
     this.cancelBackgroundContextRollup();
@@ -1753,8 +1766,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       !options.enabled ||
       !profile ||
       this.messages.length <= this.translatedContextMessageCount ||
-      (!this.translatedContext &&
-        this.messages.length < options.recentMessageCount)
+      !decideContextCondensation({
+        messages: this.messages,
+        previousContext: this.translatedContext,
+        previousContextMessageCount: this.translatedContextMessageCount,
+        contextWindow,
+      }, options.recentMessageCount).shouldCondense
     ) {
       return;
     }
