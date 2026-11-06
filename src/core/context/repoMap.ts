@@ -1,9 +1,8 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { classifyWorkspaceItem, WorkspaceItemKind } from "../workspaceAttachments";
+import { WORKSPACE_EXCLUDE_PATTERN } from "../workspaceExclusions";
 
-const EXCLUDE_PATTERN =
-  "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test,nav.tmp}/**";
 const MAX_FILES = 120;
 const MAX_PACKAGE_FILES = 8;
 const MAX_IMPORT_FILES = 16;
@@ -31,7 +30,7 @@ export async function buildRepoMapContext(
   const maxFiles = Math.max(20, Math.min(options.maxFiles ?? MAX_FILES, 300));
   const uris = await vscode.workspace.findFiles(
     "**/*",
-    EXCLUDE_PATTERN,
+    WORKSPACE_EXCLUDE_PATTERN,
     maxFiles * 8,
   );
   const entries = uris

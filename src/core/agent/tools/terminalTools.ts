@@ -1,3 +1,4 @@
+import { mentionsNavPrivateDirectory } from "../../workspaceExclusions";
 import { spawn } from "child_process";
 import * as vscode from "vscode";
 import {
@@ -100,6 +101,19 @@ function createTerminalRunTool(
     execute: async (input, context) => {
       const request = parseTerminalRunRequest(input);
       const renderedCommand = renderCommand(request);
+      if (mentionsNavPrivateDirectory(renderedCommand)) {
+        return {
+          content:
+            "terminal.run blocked this command: the folder it names is private to Nav and off limits to tools.",
+          isError: true,
+          metadata: {
+            blockedByPolicy: true,
+            command: request.command,
+            args: request.args,
+            cwd: request.cwd,
+          },
+        };
+      }
       const autoApproved = isTerminalCommandAutoApproved(renderedCommand, policy);
       const packageInstall = isPackageInstallCommand(request);
       const approval = autoApproved

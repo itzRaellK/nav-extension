@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.18 - 2026-11-06
+
+- Chat: conversations are saved as JSONL in the project's `nav.tmp` folder, named by timestamp and id, and reopen when VS Code starts.
+- Chat: `Nav: Chat History` lists conversations to open, rename or delete.
+- Privacy: `nav.tmp` stays out of Git, RepoMap, NavBrain, search and agent tools. The terminal refuses commands that name it, and agent prompts explain the folder in case a broad command surfaces it.
+- Context: history condenses at 80% of the answering model's window, capped at 60,000 tokens, instead of after six messages. The background rollup follows the same trigger.
+- Context: messages a summary does not cover now reach the model, and the condenser input no longer reserves space for absent sources.
+- Context: `gemma4:e2b` failed every history summary, so a cloud condenser is recommended; `deepseek-v4-flash` kept 16 of 16 facts across four summaries of a 700,000-character conversation.
+- Benchmark: long-history, cloud-condenser and rolling-condenser probes.
+
 ## 0.1.17 - 2026-11-05
 
 - Agent: turns stream on OpenAI-compatible and NVIDIA providers and show live progress. Answers appear only after the guards accept them.

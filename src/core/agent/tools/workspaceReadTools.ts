@@ -3,9 +3,11 @@ import { createHash } from "crypto";
 import * as vscode from "vscode";
 import { AgentTool, AgentToolResult } from "../agentTypes";
 import { isNavBrainIndexablePath } from "../../navBrain/navBrainIndexer";
+import {
+  isNavPrivatePath,
+  WORKSPACE_EXCLUDE_PATTERN,
+} from "../../workspaceExclusions";
 
-const EXCLUDE_PATTERN =
-  "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test,nav.tmp}/**";
 const DEFAULT_MAX_READ_CHARS = 12_000;
 const MAX_LIST_RESULTS = 200;
 const MAX_SEARCH_RESULTS = 100;
@@ -71,7 +73,7 @@ function createListFilesTool(): AgentTool {
       );
       const uris = await vscode.workspace.findFiles(
         "**/*",
-        EXCLUDE_PATTERN,
+        WORKSPACE_EXCLUDE_PATTERN,
         MAX_LIST_RESULTS * 5,
       );
       const paths: string[] = [];
@@ -160,7 +162,7 @@ function createSearchTextTool(): AgentTool {
       const needle = caseSensitive ? query : query.toLowerCase();
       const uris = await vscode.workspace.findFiles(
         "**/*",
-        EXCLUDE_PATTERN,
+        WORKSPACE_EXCLUDE_PATTERN,
         MAX_SEARCH_FILES,
       );
       const matches: string[] = [];
@@ -468,6 +470,10 @@ export function validateWorkspaceRelativePath(candidatePath: string): string {
     throw new Error("Agent tools require a safe workspace-relative path.");
   }
 
+  if (isNavPrivatePath(normalized)) {
+    throw new Error("This folder is private to Nav and off limits to tools.");
+  }
+
   return normalized;
 }
 
@@ -540,7 +546,7 @@ async function findFilePathCandidates(
 
   const uris = await vscode.workspace.findFiles(
     "**/*",
-    EXCLUDE_PATTERN,
+    WORKSPACE_EXCLUDE_PATTERN,
     MAX_LIST_RESULTS * 5,
   );
   const matches: string[] = [];

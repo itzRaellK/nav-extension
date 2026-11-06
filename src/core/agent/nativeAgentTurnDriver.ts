@@ -1,3 +1,4 @@
+import { NAV_PRIVATE_FOLDER_GUIDANCE } from "../workspaceExclusions";
 import {
   AIChatRequest,
   AIMessage,
@@ -188,6 +189,7 @@ export function buildNativeAgentMessages(
       content: [
         "You are Nav's repository agent.",
         getCurrentDatePrompt(),
+        NAV_PRIVATE_FOLDER_GUIDANCE,
         commitOnlyTurn
           ? "BoundedDecisionTurn: COMMIT. Return the final grounded answer only."
           : "Choose exactly one next action: call one declared tool or return the final answer.",

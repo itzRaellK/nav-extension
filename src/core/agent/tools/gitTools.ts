@@ -1,3 +1,4 @@
+import { isNavPrivatePath } from "../../workspaceExclusions";
 import { spawn } from "child_process";
 import * as vscode from "vscode";
 import { AgentTool } from "../agentTypes";
@@ -314,7 +315,9 @@ async function getUntrackedDiff(
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
     .filter((line) => line.startsWith("?? "))
-    .map((line) => validateWorkspaceRelativePath(line.slice(3).trim()))
+    .map((line) => line.slice(3).trim())
+    .filter((path) => !isNavPrivatePath(path))
+    .map(validateWorkspaceRelativePath)
     .filter((path) => !pathFilter.length || pathFilter.includes(path))
     .slice(0, MAX_PATHS);
   const chunks: string[] = [];

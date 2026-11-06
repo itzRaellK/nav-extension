@@ -1,3 +1,4 @@
+import { NAV_PRIVATE_DIRECTORY } from "../workspaceExclusions";
 import * as path from "path";
 import * as vscode from "vscode";
 import { buildTermFrequency } from "./navBrainText";
@@ -9,7 +10,7 @@ const CHUNK_MAX_LINES = 90;
 const CHUNK_OVERLAP_LINES = 12;
 
 export const NAV_BRAIN_EXCLUDE_PATTERN =
-  "**/{.git,.nav-agent-e2e,.tmp,.vscode,.vscode-test,node_modules,dist,out,build,coverage,.next,nav.tmp}/**";
+  `**/{.git,.nav-agent-e2e,.tmp,.vscode,.vscode-test,node_modules,dist,out,build,coverage,.next,${NAV_PRIVATE_DIRECTORY}}/**`;
 const EXCLUDED_DIRECTORY_NAMES = new Set([
   ".git",
   ".nav-agent-e2e",
@@ -22,7 +23,7 @@ const EXCLUDED_DIRECTORY_NAMES = new Set([
   "coverage",
   ".next",
   ".vscode-test",
-  "nav.tmp",
+  NAV_PRIVATE_DIRECTORY,
 ]);
 
 const TEXT_EXTENSIONS = new Set([

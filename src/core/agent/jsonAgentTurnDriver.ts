@@ -1,3 +1,4 @@
+import { NAV_PRIVATE_FOLDER_GUIDANCE } from "../workspaceExclusions";
 import {
   AIChatResponse,
   AIMessage,
@@ -115,6 +116,7 @@ export function buildAgentDecisionMessages(
   const system = [
     "You are Nav's repository agent decision engine.",
     getCurrentDatePrompt(),
+    NAV_PRIVATE_FOLDER_GUIDANCE,
     commitOnlyTurn
       ? "BoundedDecisionTurn: COMMIT. Return one final JSON decision only."
       : "Choose exactly one next action. Return JSON only, without Markdown, commentary, or code fences.",

@@ -1,3 +1,4 @@
+import { NAV_PRIVATE_DIRECTORY } from "./workspaceExclusions";
 import * as path from "path";
 import * as vscode from "vscode";
 
@@ -267,7 +268,7 @@ async function listFolder(uri: vscode.Uri, limit: number): Promise<string> {
 
       if (
         isDirectory && !name.startsWith(".") &&
-        name !== "node_modules" && name !== "nav.tmp"
+        name !== "node_modules" && name !== NAV_PRIVATE_DIRECTORY
       ) {
         queue.push(child);
       }

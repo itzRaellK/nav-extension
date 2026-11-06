@@ -4,9 +4,6 @@ import * as path from "path";
 import { AIMessage } from "../../providers/aiProvider";
 import { WorkspaceAttachment } from "../workspaceAttachments";
 
-/** The folder a workspace keeps its conversations in. */
-export const CONVERSATIONS_DIRECTORY = "nav.tmp";
-
 const INDEX_FILE = "index.json";
 const INDEX_SCHEMA_VERSION = 1;
 const MAX_TITLE_CHARS = 60;
