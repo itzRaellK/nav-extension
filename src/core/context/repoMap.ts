@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import { classifyWorkspaceItem, WorkspaceItemKind } from "../workspaceAttachments";
 
 const EXCLUDE_PATTERN =
-  "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test}/**";
+  "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test,nav.tmp}/**";
 const MAX_FILES = 120;
 const MAX_PACKAGE_FILES = 8;
 const MAX_IMPORT_FILES = 16;

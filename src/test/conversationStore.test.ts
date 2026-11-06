@@ -4,6 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import {
   ConversationStore,
+  createConversationId,
   toConversationTitle,
 } from "../core/conversations/conversationStore";
 
@@ -88,7 +89,10 @@ suite("Conversation store", () => {
     await store.delete(id);
 
     assert.deepStrictEqual(await store.list(), []);
-    assert.deepStrictEqual(await fs.readdir(rootDir), ["index.json"]);
+    assert.deepStrictEqual(
+      (await fs.readdir(rootDir)).sort(),
+      [".gitignore", "index.json"],
+    );
     await assert.rejects(store.read(id), /not found/);
   });
 
@@ -96,6 +100,40 @@ suite("Conversation store", () => {
     const store = new ConversationStore(rootDir);
 
     await assert.rejects(store.delete("../index"), /Invalid conversation id/);
+  });
+
+  test("names each file after a timestamptz and an id", async () => {
+    const store = new ConversationStore(rootDir);
+    const { id } = await store.create("Oi");
+
+    assert.match(id, /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}[+-]\d{4}_[0-9a-f]{8}$/);
+    assert.ok((await fs.readdir(rootDir)).includes(`${id}.jsonl`));
+  });
+
+  test("writes the local offset into the id", () => {
+    const date = new Date(2026, 10, 6, 15, 4, 5);
+    const offset = -date.getTimezoneOffset();
+    const sign = offset < 0 ? "-" : "+";
+    const hours = String(Math.floor(Math.abs(offset) / 60)).padStart(2, "0");
+    const minutes = String(Math.abs(offset) % 60).padStart(2, "0");
+
+    assert.ok(
+      createConversationId(date).startsWith(
+        `2026-11-06T15-04-05${sign}${hours}${minutes}_`,
+      ),
+    );
+  });
+
+  test("keeps the folder out of Git and leaves its ignore file alone", async () => {
+    const ignorePath = path.join(rootDir, ".gitignore");
+    await new ConversationStore(rootDir).create("Oi");
+
+    assert.match(await fs.readFile(ignorePath, "utf8"), /^\*$/m);
+
+    await fs.writeFile(ignorePath, "custom\n");
+    await new ConversationStore(rootDir).create("Outra");
+
+    assert.strictEqual(await fs.readFile(ignorePath, "utf8"), "custom\n");
   });
 
   test("makes short single-line titles", () => {

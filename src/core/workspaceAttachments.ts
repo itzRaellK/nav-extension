@@ -265,7 +265,10 @@ async function listFolder(uri: vscode.Uri, limit: number): Promise<string> {
       const isDirectory = Boolean(type & vscode.FileType.Directory);
       lines.push(`${isDirectory ? "folder" : "file"}: ${relative}`);
 
-      if (isDirectory && !name.startsWith(".") && name !== "node_modules") {
+      if (
+        isDirectory && !name.startsWith(".") &&
+        name !== "node_modules" && name !== "nav.tmp"
+      ) {
         queue.push(child);
       }
     }

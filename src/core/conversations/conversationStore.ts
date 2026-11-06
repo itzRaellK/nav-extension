@@ -1,13 +1,18 @@
-import { randomUUID } from "crypto";
+import { randomBytes } from "crypto";
 import { promises as fs } from "fs";
 import * as path from "path";
 import { AIMessage } from "../../providers/aiProvider";
 import { WorkspaceAttachment } from "../workspaceAttachments";
 
+/** The folder a workspace keeps its conversations in. */
+export const CONVERSATIONS_DIRECTORY = "nav.tmp";
+
 const INDEX_FILE = "index.json";
 const INDEX_SCHEMA_VERSION = 1;
 const MAX_TITLE_CHARS = 60;
-const ID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}[+-]\d{4}_[0-9a-f]{8}$/;
+/** Keeps the folder out of Git without touching the project's own ignore file. */
+const IGNORE_EVERYTHING = "# Nav conversations: local and private.\n*\n";
 
 export interface ConversationInfo {
   id: string;
@@ -49,7 +54,7 @@ export class ConversationStore {
     return this.enqueue(async () => {
       const at = new Date().toISOString();
       const info: ConversationInfo = {
-        id: randomUUID(),
+        id: createConversationId(new Date()),
         title: toConversationTitle(firstMessage),
         createdAt: at,
         updatedAt: at,
@@ -200,7 +205,7 @@ export class ConversationStore {
       conversations: [...(this.index?.values() ?? [])],
     }, null, 2);
     const temporaryPath = `${this.indexPath()}.tmp`;
-    await fs.mkdir(this.rootDir, { recursive: true });
+    await this.ensureRootDir();
     await fs.writeFile(temporaryPath, content, "utf8");
     await fs.rename(temporaryPath, this.indexPath());
   }
@@ -209,8 +214,22 @@ export class ConversationStore {
     id: string,
     record: ConversationRecord,
   ): Promise<void> {
-    await fs.mkdir(this.rootDir, { recursive: true });
+    await this.ensureRootDir();
     await fs.appendFile(this.filePath(id), `${JSON.stringify(record)}\n`, "utf8");
+  }
+
+  private async ensureRootDir(): Promise<void> {
+    await fs.mkdir(this.rootDir, { recursive: true });
+    await fs
+      .writeFile(path.join(this.rootDir, ".gitignore"), IGNORE_EVERYTHING, {
+        encoding: "utf8",
+        flag: "wx",
+      })
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") {
+          throw error;
+        }
+      });
   }
 
   private async readRecords(id: string): Promise<ConversationRecord[]> {
@@ -240,6 +259,24 @@ export class ConversationStore {
   private indexPath(): string {
     return path.join(this.rootDir, INDEX_FILE);
   }
+}
+
+/**
+ * A timestamptz followed by a random suffix. Windows forbids `:` in file
+ * names, so time fields use `-`: 2026-11-06T15-04-05-0300_9f2c41ab.
+ */
+export function createConversationId(date: Date): string {
+  const pad = (value: number, length = 2) => String(value).padStart(length, "0");
+  const offsetMinutes = -date.getTimezoneOffset();
+  const offset = Math.abs(offsetMinutes);
+  const stamp = [
+    `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+    `T${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`,
+    offsetMinutes < 0 ? "-" : "+",
+    `${pad(Math.floor(offset / 60))}${pad(offset % 60)}`,
+  ].join("");
+
+  return `${stamp}_${randomBytes(4).toString("hex")}`;
 }
 
 export function toConversationTitle(text: string): string {

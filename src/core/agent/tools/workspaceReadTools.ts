@@ -5,7 +5,7 @@ import { AgentTool, AgentToolResult } from "../agentTypes";
 import { isNavBrainIndexablePath } from "../../navBrain/navBrainIndexer";
 
 const EXCLUDE_PATTERN =
-  "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test}/**";
+  "**/{.git,node_modules,dist,out,build,coverage,.next,.vscode-test,nav.tmp}/**";
 const DEFAULT_MAX_READ_CHARS = 12_000;
 const MAX_LIST_RESULTS = 200;
 const MAX_SEARCH_RESULTS = 100;
