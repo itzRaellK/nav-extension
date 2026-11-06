@@ -740,7 +740,13 @@ export function applyExactTextEdits(
   let after = before;
 
   for (const edit of edits) {
-    const occurrences = countOccurrences(after, edit.oldText);
+    // Models write \n. On Windows, checkouts use \r\n, so a multi-line oldText
+    // never matched and a newText left mixed endings.
+    const oldText = after.includes(edit.oldText)
+      ? edit.oldText
+      : matchLineEndings(edit.oldText, after);
+    const newText = matchLineEndings(edit.newText, after);
+    const occurrences = countOccurrences(after, oldText);
 
     if (!occurrences) {
       throw new Error(
@@ -755,15 +761,21 @@ export function applyExactTextEdits(
     }
 
     after = edit.replaceAll
-      ? after.split(edit.oldText).join(edit.newText)
+      ? after.split(oldText).join(newText)
       // A replacer function inserts newText literally. A replacement string
       // would expand "$$", "$&", "$`", "$'" and "$1", corrupting edits to
       // template literals, shell or regex code (C1.19: "`$${x}`" was
       // written as "`${x}`", and corrections then produced no change).
-      : after.replace(edit.oldText, () => edit.newText);
+      : after.replace(oldText, () => newText);
   }
 
   return after;
+}
+
+function matchLineEndings(text: string, content: string): string {
+  return content.includes("\r\n")
+    ? text.replace(/\r?\n/g, "\r\n")
+    : text.replace(/\r\n/g, "\n");
 }
 
 export function createVsCodeWorkspacePatchHost(): WorkspacePatchHost {

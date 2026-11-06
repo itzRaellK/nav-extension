@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.19 - 2026-11-06
+
+- Fix: `workspace.applyPatch` never matched multi-line text in CRLF files, the default on Windows, and left mixed line endings in new text.
+- Chat: an agent turn shows one activity row, even when it explores, plans or corrects under its own run ids.
+- Chat: `Nav: Chat History` reopens the list after a rename.
+- Privacy: a refused `nav.tmp` access tells the model that nothing was read, so it is not reported as file content.
+- Benchmark: chat flow probe from the webview boundary in the real profile.
+
 ## 0.1.18 - 2026-11-06
 
 - Chat: conversations are saved as JSONL in the project's `nav.tmp` folder, named by timestamp and id, and reopen when VS Code starts.

@@ -56,7 +56,7 @@ const REPLY_FACTS: typeof FACTS = [
 const BASE_PROMPT =
   "You are Nav, an AI programming assistant inside VS Code. Answer from the conversation; if a value is not there, reply unknown for it.";
 
-const QUESTION = [
+export const LONG_HISTORY_QUESTION = [
   "Give the exact value of each item, one per line. Reply unknown when the conversation does not state it.",
   ...[...FACTS, ...REPLY_FACTS].map((fact, index) => `${index + 1}. ${fact.question}`),
 ].join("\n");
@@ -161,7 +161,7 @@ async function runCell(
       messages: [
         { role: "system", content: system },
         ...conversation,
-        { role: "user", content: QUESTION },
+        { role: "user", content: LONG_HISTORY_QUESTION },
       ],
       signal,
     });
@@ -386,7 +386,7 @@ async function ask(
       messages: [
         { role: "system", content: system },
         ...conversation,
-        { role: "user", content: QUESTION },
+        { role: "user", content: LONG_HISTORY_QUESTION },
       ],
       signal,
     });
@@ -409,6 +409,18 @@ async function ask(
   }
 }
 
+export function countAllFacts(answer: string): {
+  user: number;
+  replies: number;
+} {
+  const lower = answer.toLowerCase();
+
+  return {
+    user: countFacts(FACTS, lower),
+    replies: countFacts(REPLY_FACTS, lower),
+  };
+}
+
 function countFacts(facts: typeof FACTS, answer: string): number {
   return facts.filter((fact) => answer.includes(fact.value.toLowerCase())).length;
 }
@@ -424,7 +436,7 @@ function clipReplies(messages: AIMessage[]): AIMessage[] {
   );
 }
 
-function buildHistory(
+export function buildHistory(
   totalChars: number,
   code: string,
   repetition: number,
@@ -459,7 +471,7 @@ function buildHistory(
   return messages;
 }
 
-function readRepositoryCode(): string {
+export function readRepositoryCode(): string {
   const root = path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, "src");
   const files: string[] = [];
   const visit = (directory: string): void => {

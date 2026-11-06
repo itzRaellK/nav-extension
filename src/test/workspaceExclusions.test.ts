@@ -84,7 +84,7 @@ suite("Nav private folder", () => {
     );
 
     assert.strictEqual(result.isError, true);
-    assert.match(result.content, /private/);
+    assert.match(result.content, /Access denied/);
     assert.strictEqual(ran, false);
   });
 });

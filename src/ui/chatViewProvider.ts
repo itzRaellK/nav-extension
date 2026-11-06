@@ -895,15 +895,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               return;
             }
 
+            // Exploration, planning and corrections run under their own ids.
             await this.postToWebview({
               type: "activityUpdate",
-              activity,
+              activity: { ...activity, runId: activityRunId },
             });
           },
           startActivity,
           finishActivity,
           requestApproval: (request) =>
-            this.requestAgentApproval(request, abortController.signal),
+            this.requestAgentApproval(
+              { ...request, runId: activityRunId },
+              abortController.signal,
+            ),
           subtaskStateStore: new AgentSubtaskStateStore(
             vscode.Uri.joinPath(this.globalStorageUri, "agent-subtasks"),
           ),

@@ -58,10 +58,10 @@ async function showConversationHistory(
     }
   });
   picker.onDidTriggerItemButton(({ button, item }) => {
-    const action = button === RENAME_BUTTON
+    void run(button === RENAME_BUTTON
       ? renameConversation(host, item.conversation)
-      : deleteConversation(host, item.conversation);
-    void run(action.then(refresh));
+        .then(() => showConversationHistory(host))
+      : deleteConversation(host, item.conversation).then(refresh));
   });
   picker.onDidHide(() => picker.dispose());
   picker.show();

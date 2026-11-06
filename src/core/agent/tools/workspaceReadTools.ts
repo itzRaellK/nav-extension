@@ -5,6 +5,7 @@ import { AgentTool, AgentToolResult } from "../agentTypes";
 import { isNavBrainIndexablePath } from "../../navBrain/navBrainIndexer";
 import {
   isNavPrivatePath,
+  NAV_PRIVATE_ACCESS_DENIED,
   WORKSPACE_EXCLUDE_PATTERN,
 } from "../../workspaceExclusions";
 
@@ -471,7 +472,7 @@ export function validateWorkspaceRelativePath(candidatePath: string): string {
   }
 
   if (isNavPrivatePath(normalized)) {
-    throw new Error("This folder is private to Nav and off limits to tools.");
+    throw new Error(NAV_PRIVATE_ACCESS_DENIED);
   }
 
   return normalized;

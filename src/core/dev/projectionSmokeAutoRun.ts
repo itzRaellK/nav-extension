@@ -28,6 +28,7 @@ import { buildAgentDecisionMessages } from "../agent/jsonAgentTurnDriver";
 import { createAgentTurnDriver } from "../agent/nativeAgentTurnDriver";
 import { createDiagnosticsTools } from "../agent/tools/diagnosticsTools";
 import { runChatContextProbe } from "./chatContextProbe";
+import { runChatFlowProbe } from "./chatFlowProbe";
 import {
   runCloudCondenserProbe,
   runLongHistoryProbe,
@@ -105,7 +106,11 @@ interface ProjectionSmokeConfig {
     | "c1-fixed-task-diagnostic-pilot"
     | "c1-full-task-pilot";
   runId?: string;
-  probe?: "long-history" | "cloud-condenser" | "rolling-condenser";
+  probe?:
+    | "long-history"
+    | "cloud-condenser"
+    | "rolling-condenser"
+    | "chat-flow";
   tasks?: string;
   cellTimeoutMs?: number;
   requestOptionArms?: Array<{
@@ -3727,6 +3732,9 @@ async function runChatContextProbeFromConfig(
       };
     }),
   );
+  if (config.probe === "chat-flow") {
+    return runChatFlowProbe(secretStorage, targets, checkedAt);
+  }
   if (config.probe === "rolling-condenser") {
     return runRollingCondenserProbe(
       secretStorage,

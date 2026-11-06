@@ -1,4 +1,7 @@
-import { mentionsNavPrivateDirectory } from "../../workspaceExclusions";
+import {
+  mentionsNavPrivateDirectory,
+  NAV_PRIVATE_ACCESS_DENIED,
+} from "../../workspaceExclusions";
 import { spawn } from "child_process";
 import * as vscode from "vscode";
 import {
@@ -103,8 +106,7 @@ function createTerminalRunTool(
       const renderedCommand = renderCommand(request);
       if (mentionsNavPrivateDirectory(renderedCommand)) {
         return {
-          content:
-            "terminal.run blocked this command: the folder it names is private to Nav and off limits to tools.",
+          content: NAV_PRIVATE_ACCESS_DENIED,
           isError: true,
           metadata: {
             blockedByPolicy: true,
