@@ -28,6 +28,7 @@ import { buildAgentDecisionMessages } from "../agent/jsonAgentTurnDriver";
 import { createAgentTurnDriver } from "../agent/nativeAgentTurnDriver";
 import { createDiagnosticsTools } from "../agent/tools/diagnosticsTools";
 import { runChatContextProbe } from "./chatContextProbe";
+import { runLongHistoryProbe } from "./longHistoryProbe";
 import { createGitTools } from "../agent/tools/gitTools";
 import { createTestTools } from "../agent/tools/testTools";
 import { createWorkspaceReadTools } from "../agent/tools/workspaceReadTools";
@@ -100,6 +101,7 @@ interface ProjectionSmokeConfig {
     | "c1-fixed-task-diagnostic-pilot"
     | "c1-full-task-pilot";
   runId?: string;
+  probe?: "long-history";
   tasks?: string;
   cellTimeoutMs?: number;
   requestOptionArms?: Array<{
@@ -3720,7 +3722,10 @@ async function runChatContextProbeFromConfig(
       };
     }),
   );
-  return runChatContextProbe(
+  const runProbe = config.probe === "long-history"
+    ? runLongHistoryProbe
+    : runChatContextProbe;
+  return runProbe(
     secretStorage,
     targets,
     config.repetitions ?? 1,

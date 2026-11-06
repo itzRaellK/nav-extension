@@ -16,6 +16,7 @@ const targets = stringOption(
   "deepseek:deepseek-v4-flash,zai:glm-5.3-flash,ollama:gemma4:e2b",
 );
 const repetitions = integerOption("--repetitions", 2);
+const probe = optionalStringOption("--probe");
 const timeoutMs = integerOption("--timeout-ms", 3_600_000);
 const smokeEvent = "chat-context-probe";
 const runId = `chat-context-probe-${timestamp()}`;
@@ -32,6 +33,7 @@ await writeFile(
   `${JSON.stringify({
     schemaVersion: 1,
     mode: "chat-context-probe",
+    probe,
     runId,
     targets,
     repetitions,

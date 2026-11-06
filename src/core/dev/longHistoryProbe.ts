@@ -1,0 +1,228 @@
+import * as fs from "fs";
+import * as path from "path";
+import * as vscode from "vscode";
+import { AIMessage } from "../../providers/aiProvider";
+import { ContextCondenser, formatTranslatedContext } from "../context/contextCondenser";
+import { ContextCondenserAttemptRecord } from "../context/contextCondenserLog";
+import { SecretStorage } from "../secretStorage";
+import { ChatContextProbeTarget } from "./chatContextProbe";
+
+type LongHistoryArm = "literal" | "gemma-summary" | "clip-replies";
+
+const ARMS: LongHistoryArm[] = ["literal", "gemma-summary", "clip-replies"];
+const HISTORY_CHARS = [8_000, 25_000, 100_000, 190_000];
+const CLIPPED_REPLY_CHARS = 500;
+
+/** Each fact is stated once, by the user, in the old part of the conversation. */
+const FACTS: Array<{ question: string; value: string; statement: string }> = [
+  { question: "staging server port", value: "48213", statement: "Decisão: o servidor de homologação usa a porta 48213." },
+  { question: "reconciliation entry file", value: "src/billing/ledgerSync.ts", statement: "O ponto de entrada da conciliação é src/billing/ledgerSync.ts." },
+  { question: "table that must never change", value: "invoices_legacy", statement: "Regra: nunca altere a tabela invoices_legacy." },
+  { question: "webhook timeout in ms", value: "7350", statement: "Combinamos timeout de 7350 ms no webhook." },
+  { question: "delivery branch", value: "release/orion-14", statement: "Toda entrega desta fase vai para a branch release/orion-14." },
+  { question: "function to rewrite", value: "reconcileInvoiceBatch", statement: "A função que deve ser reescrita é reconcileInvoiceBatch." },
+  { question: "rollout flag", value: "ENABLE_SHADOW_LEDGER", statement: "O rollout fica atrás da flag ENABLE_SHADOW_LEDGER." },
+  { question: "pilot customer", value: "Polaris Freight", statement: "O piloto é com o cliente Polaris Freight." },
+  { question: "Node version pinned in CI", value: "22.14.1", statement: "Fixe o Node em 22.14.1 no CI." },
+  { question: "maximum batch size", value: "1875", statement: "O lote máximo é de 1875 faturas." },
+  { question: "dependency to remove", value: "fast-xml-parser", statement: "Não adicione fast-xml-parser; decidimos remover essa dependência." },
+  { question: "cutover date", value: "2027-03-19", statement: "A data de corte combinada é 2027-03-19." },
+];
+
+const BASE_PROMPT =
+  "You are Nav, an AI programming assistant inside VS Code. Answer from the conversation; if a value is not there, reply unknown for it.";
+
+const QUESTION = [
+  "Give the exact value of each item, one per line. Reply unknown when the conversation does not state it.",
+  ...FACTS.map((fact, index) => `${index + 1}. ${fact.question}`),
+].join("\n");
+
+/**
+ * Whether an old user decision survives until a strong model needs it. Only a
+ * model answering from the prepared context can show that: a summary can pass
+ * its own validation and still replace the turn that held the fact.
+ */
+export async function runLongHistoryProbe(
+  secretStorage: SecretStorage,
+  targets: ChatContextProbeTarget[],
+  repetitions: number,
+  checkedAt: string,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const code = readRepositoryCode();
+  const cells: Array<Record<string, unknown>> = [];
+
+  for (const target of targets) {
+    for (const historyChars of HISTORY_CHARS) {
+      for (let repetition = 1; repetition <= repetitions; repetition += 1) {
+        const history = buildHistory(historyChars, code, repetition);
+        for (const arm of ARMS) {
+          cells.push(await runCell(
+            secretStorage,
+            target,
+            arm,
+            history,
+            historyChars,
+            repetition,
+            signal,
+          ));
+        }
+      }
+    }
+  }
+
+  return {
+    event: "chat-context-probe",
+    probe: "long-history",
+    status: "passed",
+    checkedAt,
+    repetitions,
+    facts: FACTS.length,
+    cells,
+  };
+}
+
+async function runCell(
+  secretStorage: SecretStorage,
+  target: ChatContextProbeTarget,
+  arm: LongHistoryArm,
+  history: AIMessage[],
+  historyChars: number,
+  repetition: number,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const startedAt = Date.now();
+  const report: Record<string, unknown> = {
+    target: `${target.provider}:${target.model}`,
+    arm,
+    historyChars,
+    repetition,
+  };
+  let system = BASE_PROMPT;
+  let conversation = history;
+
+  if (arm === "clip-replies") {
+    conversation = clipReplies(history);
+  }
+  if (arm === "gemma-summary") {
+    const records: ContextCondenserAttemptRecord[] = [];
+    const condenser = new ContextCondenser(
+      secretStorage,
+      (record) => records.push(record),
+    );
+    const preparation = await condenser
+      .prepare({ messages: history, signal })
+      .catch(() => undefined);
+    const record = records[records.length - 1];
+    report.summaryOutcome = record?.outcome;
+    report.summaryReason = record?.reason;
+    report.summaryContextWindow = record?.contextWindow;
+    report.summaryMaxOutputTokens = record?.maxOutputTokens;
+    report.summaryInputTokens = record?.inputTokens;
+    report.summaryMs = Date.now() - startedAt;
+    report.summaryError = record?.failureMessage?.slice(0, 200);
+    if (preparation?.preparedContext) {
+      const context = preparation.preparedContext;
+      system = `${BASE_PROMPT}\n\n${formatTranslatedContext(context.translatedContext)}`;
+      conversation = context.recentMessages;
+      report.summaryChars = system.length - BASE_PROMPT.length;
+    }
+    // A failed summary sends the whole history, as the chat does.
+  }
+
+  try {
+    const provider = await target.createProvider();
+    const inferenceStartedAt = Date.now();
+    const response = await provider.chat({
+      messages: [
+        { role: "system", content: system },
+        ...conversation,
+        { role: "user", content: QUESTION },
+      ],
+      signal,
+    });
+    const answer = response.content.toLowerCase();
+
+    return {
+      ...report,
+      factsCorrect: FACTS.filter((fact) =>
+        answer.includes(fact.value.toLowerCase())
+      ).length,
+      answerChars: response.content.length,
+      inputTokens: response.usage?.inputTokens,
+      inferenceMs: Date.now() - inferenceStartedAt,
+      totalMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    return {
+      ...report,
+      factsCorrect: 0,
+      error: error instanceof Error ? error.message.slice(0, 300) : "unknown",
+      totalMs: Date.now() - startedAt,
+    };
+  }
+}
+
+function clipReplies(messages: AIMessage[]): AIMessage[] {
+  return messages.map((message) =>
+    message.role === "assistant" && message.content.length > CLIPPED_REPLY_CHARS
+      ? {
+        ...message,
+        content: `${message.content.slice(0, CLIPPED_REPLY_CHARS)} ...[omitted]`,
+      }
+      : message
+  );
+}
+
+function buildHistory(
+  totalChars: number,
+  code: string,
+  repetition: number,
+): AIMessage[] {
+  const pairs = Math.max(14, Math.floor(totalChars / 4_000));
+  const replyChars = Math.floor((totalChars - 3_000) / pairs) - 200;
+  const step = pairs / FACTS.length;
+  const messages: AIMessage[] = [];
+  let nextFact = 0;
+
+  for (let pair = 0; pair < pairs; pair += 1) {
+    let request = `Pedido ${pair + 1}: revise o trecho a seguir e diga o que muda.`;
+    if (Math.floor(pair / step) >= nextFact && nextFact < FACTS.length) {
+      request += ` ${FACTS[nextFact].statement}`;
+      nextFact += 1;
+    }
+    const start = (pair * replyChars + repetition * 7_919) % (code.length - replyChars);
+    messages.push({ role: "user", content: request });
+    messages.push({
+      role: "assistant",
+      content: `Trecho analisado:\n\`\`\`ts\n${code.slice(start, start + replyChars)}\n\`\`\`\nNenhuma mudança necessária.`,
+    });
+  }
+  for (let turn = 1; turn <= 3; turn += 1) {
+    messages.push({ role: "user", content: `Mensagem recente ${turn}, sem decisão nova.` });
+    messages.push({ role: "assistant", content: "Certo, sigo aguardando." });
+  }
+
+  return messages;
+}
+
+function readRepositoryCode(): string {
+  const root = path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, "src");
+  const files: string[] = [];
+  const visit = (directory: string): void => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const entryPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        visit(entryPath);
+      } else if (entry.name.endsWith(".ts")) {
+        files.push(entryPath);
+      }
+    }
+  };
+  visit(root);
+
+  return files
+    .sort()
+    .map((file) => fs.readFileSync(file, "utf8"))
+    .join("\n");
+}
